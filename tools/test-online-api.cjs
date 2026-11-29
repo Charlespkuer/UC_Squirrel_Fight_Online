@@ -1618,20 +1618,29 @@ async function main() {
   {
     // 改密码用例已经用新口令登录过一次，旧 token 会被踢；这里用最后一次登录的 token。
     const refToken = newLogin.token || token;
-    let late = null;
-    for (let i = 0; i < 60 && !late; i++) {
-      const data = await call('GET', '/api/opponents?kind=random', undefined, refToken);
-      late = data.opponents.find((x) => x.player && x.snapshotRef) || null;
+    /* 随机池默认混 30 个人机空签；只剩 1 个真人候选时每轮只有约 10% 抽中，60 轮仍可能空。
+     * 这里临时把空签压到 1，保证真人候选在 limit 内被抽到，测的是 snapshotRef 而不是运气。 */
+    const cfg = require('../server/config').config;
+    const savedBotSlots = cfg.randomBotSlots;
+    cfg.randomBotSlots = 1;
+    try {
+      let late = null;
+      for (let i = 0; i < 60 && !late; i++) {
+        const data = await call('GET', '/api/opponents?kind=random', undefined, refToken);
+        late = data.opponents.find((x) => x.player && x.snapshotRef) || null;
+      }
+      const stLate = await call('GET', '/api/state', undefined, refToken);
+      const refFight = late ? await call('POST', '/api/battle', {
+        kind: 'random', snapshotId: late.snapshotRef, rev: stLate.rev, idemKey: 'raw-snapshot-ref',
+      }, refToken) : { ok: false, error: '没有真人候选' };
+      ok('随机挑战可用原始快照号（snapshotRef）继续战斗：重启 / offer 过期后同一颗快照仍能打',
+        !!late && refFight.ok && refFight.opponent
+        && refFight.opponent.snapshotId === late.snapshotRef
+        && refFight.opponent.accountId === late.accountId,
+        { ref: late && late.snapshotRef, offer: late && late.snapshotId, err: refFight.error });
+    } finally {
+      cfg.randomBotSlots = savedBotSlots;
     }
-    const stLate = await call('GET', '/api/state', undefined, refToken);
-    const refFight = late ? await call('POST', '/api/battle', {
-      kind: 'random', snapshotId: late.snapshotRef, rev: stLate.rev, idemKey: 'raw-snapshot-ref',
-    }, refToken) : { ok: false, error: '没有真人候选' };
-    ok('随机挑战可用原始快照号（snapshotRef）继续战斗：重启 / offer 过期后同一颗快照仍能打',
-      !!late && refFight.ok && refFight.opponent
-      && refFight.opponent.snapshotId === late.snapshotRef
-      && refFight.opponent.accountId === late.accountId,
-      { ref: late && late.snapshotRef, offer: late && late.snapshotId, err: refFight.error });
   }
 
   /* 汇总 */
