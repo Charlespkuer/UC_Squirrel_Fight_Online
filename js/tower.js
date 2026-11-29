@@ -156,18 +156,20 @@
     return true;
   }
   function mondayKey() { return State.rankWeekKey(); }
-  // 联机版无尽塔周奖励的只读账本（周一 00:00 换周；服务端 `claimEndlessTower` 是权威写入口）。
-  // 本机时钟只用于预览：换周后最多把上一周的已用额度先当成 0，服务端回包会再校正。
+  // 联机版无尽塔累计奖励的只读账本（服务端 `claimEndlessTower` 是权威写入口）。
+  // 本机只做预览：起始周之前的旧周账不计入；额度按 `TowerRewards.capForWeek` 随周增长，不重置。
   function onlineWeekState() {
     const tr = (typeof window !== 'undefined' && window.TowerRewards) || null;
-    const cap = Math.max(1, Math.floor(Number(tr && tr.WEEK_CAP) || 10));
+    const week = mondayKey();
+    const cap = tr && typeof tr.capForWeek === 'function'
+      ? tr.capForWeek(week)
+      : Math.max(1, Math.floor(Number(tr && tr.WEEK_CAP) || 10));
     const s = S();
     const box = (s && s.towerWeek && typeof s.towerWeek === 'object') ? s.towerWeek : {};
-    const week = mondayKey();
-    const same = String(box.week || '') === week;
-    const used = same ? Math.max(0, Math.min(cap, Math.floor(Number(box.tickets) || 0))) : 0;
-    const trueEndBonusUsed = same && box.trueEndBonus === true;
-    return { week, used, cap, left: Math.max(0, cap - used), trueEndBonusUsed };
+    const start = String((tr && tr.START_WEEK) || '');
+    const counted = !start || String(box.week || '') >= start;
+    const used = counted ? Math.max(0, Math.min(cap, Math.floor(Number(box.tickets) || 0))) : 0;
+    return { week, used, cap, left: Math.max(0, cap - used) };
   }
   // 同名增益可以并排占多个背包栏位，于是「同名」≠「同一条」：
   // · 成长进度记在行上（`row.grow`），run 上的旧字段只是「各栏求和」的镜像；
@@ -1233,10 +1235,9 @@
       Number(run.finished.layer) === Number(run.layer) && Number(run.finished.count) === run.plan.length && run.runStats &&
       Number(run.runStats.victoryLayer) === Number(run.layer));
   }
-  // 百层奖励只看本局已通过层数（bestLayer），从 >=100 层起结算，不再要求整百层胜利结局。
+  // 单机版通过 >=100 层的额外奖励门槛；联机版已取消这项额外奖励。
   function endlessBonusMinLayer() {
-    const n = Number(window.TowerRewards && window.TowerRewards.BONUS_MIN_LAYER);
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 100;
+    return 100;
   }
 
   function buildEndlessSummary(run, outcome, reason) {
@@ -1261,9 +1262,6 @@
       mintConverted: pv.mintConverted, mintForfeited: pv.mintForfeited, mintTicketCap: pv.mintCap,
       rawTickets: pv.rawTickets, weekTickets: pv.weekTickets, weekCap: pv.weekCap,
       weekLeft: pv.weekLeft, ticketsCapped: pv.capped === true,
-      trueEnd: Math.max(0, Math.floor(Number(pv.bestLayer) || 0)) >= endlessBonusMinLayer(),
-      victoryBonus: Math.max(0, Math.floor(Number(pv.victoryBonus) || 0)),
-      victoryBonusUsed: pv.victoryBonusUsed === true,
       freeDraws: 0,
       uiMode: S().settings && S().settings.uiMode === 'modern' ? 'modern' : 'classic',
       buffs, buffCount: buffs.reduce((sum, b) => sum + b.count, 0),
@@ -3501,22 +3499,16 @@
         : { bestLayer, mintCount: mint, layerTickets: Math.floor(bestLayer / 10),
             mintBonus: mint > 10 ? 1 : 0, raw: Math.floor(bestLayer / 10) + (mint > 10 ? 1 : 0) };
       const week = onlineWeekState();
-      const trueEnd = calc.bestLayer >= endlessBonusMinLayer();
-      const victoryBonus = trueEnd && !week.trueEndBonusUsed
-        ? Math.max(0, Math.floor(Number(tr && tr.TRUE_END_BONUS_TICKETS) || 2)) : 0;
-      const total = Math.min(calc.raw, week.left) + victoryBonus;
+      const total = Math.min(calc.raw, week.left);
       return {
         layer, bestLayer: calc.bestLayer,
         layerTickets: calc.layerTickets,
         mint, mintCap: 0, mintConverted: 0, mintForfeited: 0,
         coins,
         bonusTickets: calc.mintBonus,
-        trueEnd,
-        victoryBonus,
-        victoryBonusUsed: week.trueEndBonusUsed,
         rawTickets: calc.raw,
         total,
-        capped: Math.min(calc.raw, week.left) < calc.raw,
+        capped: total < calc.raw,
         week: week.week, weekTickets: week.used, weekCap: week.cap, weekLeft: week.left,
         online: true,
       };
@@ -3557,9 +3549,6 @@
     // 联机版也把「本局应得」报给界面（仅预览；真正入包由服务端 claimEndlessTower 完成）。
     out.layerTickets = layerTickets;
     out.bonusTickets = pv.bonusTickets;
-    out.trueEnd = pv.trueEnd === true;
-    out.victoryBonus = pv.victoryBonus || 0;
-    out.victoryBonusUsed = pv.victoryBonusUsed === true;
     out.retryLeft = retryTokens;
     out.forfeitCoins = coins;
     out.tickets = ONLINE ? pv.total : gain;
@@ -7227,10 +7216,7 @@
         permCap: permSlots(e.run),
         finished: e.run.finished || null,
         victoryReady: canSettleEndlessVictory(e.run),
-        victoryBonusTickets: victoryBonus,
-        trueEndBonusTickets: ONLINE ? Math.max(0, Math.floor(Number(runTickets && runTickets.victoryBonus) || 0)) : victoryBonus,
-        trueEndBonusUsed: ONLINE ? !!(runTickets && runTickets.victoryBonusUsed) : false,
-        // · 联机版：每累计通过 10 层 1 张 + 结算铸币 >10 再 +1，受本周 10 张上限限制；
+        // · 联机版：每累计通过 10 层 1 张 + 结算铸币 >10 再 +1，受累计额度限制；
         // · retryToken 是手上的铸币（字段名沿用旧名，避免旧档迁移）。
         retryToken: Math.max(0, Math.floor(Number(e.run.retryToken) || 0)),
         ticketsIfSettle: ONLINE ? runTickets.total : (D().endlessTickets(e.run.layer) + victoryBonus),

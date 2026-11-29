@@ -1518,8 +1518,8 @@ async function main() {
     promptAgain.ok && promptAgain.result === false && !promptAgain.patch,
     { take: promptTake, again: promptAgain, saved: promptAfter.save.supportPromptShown });
 
-  /* 无尽塔周奖励：服务端发奖、周限 10 张、同一 runId 幂等、跨周重置。
-   * 层数 / 铸币由本机对局在结算时提交；服务端不校验塔内过程，只守周上限。 */
+  /* 无尽塔累计奖励：服务端发奖、额度从起始周起每周 +10 张、同一 runId 幂等、旧周账迁移。
+   * 层数 / 铸币由本机对局在结算时提交；服务端不校验塔内过程，只守累计额度。 */
   const tw0 = await call('GET', '/api/state', undefined, token);
   const twBase = Number((tw0.save.props || {})[50] || 0);
   let twBad = 0;
@@ -1529,29 +1529,34 @@ async function main() {
   const tw2 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [76, 11, 'qa-tower-1', false], rev: tw1.rev }, token);
   const tw3 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [95, 0, 'qa-tower-2', false], rev: tw2.rev }, token);
   const tw4 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [95, 0, 'qa-tower-3', false], rev: tw3.rev }, token);
-  // 第 101 层：周限已满，百层奖励仍应发；第 4 个参数模拟旧客户端的 false。
+  // 第 101 层：没有百层额外奖励，只按每 10 层 1 张算，并受累计额度限制。
   const tw5 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [101, 0, 'qa-tower-4', false], rev: tw4.rev }, token);
+  const cap = tw1.result.weekCap;
+  const g3 = Math.min(9, cap - 8);
+  const g4 = Math.min(9, cap - 8 - g3);
+  const g5 = Math.min(10, cap - 8 - g3 - g4);
+  const used5 = 8 + g3 + g4 + g5;
   db.tx(() => store.runOnSave(A.profile.account.accountId, ({ save }) => {
     save.towerWeek = { week: '2000-01-01', tickets: 10, runs: [] };
   }));
   const tw6State = await call('GET', '/api/state', undefined, token);
   const tw6 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [75, 0, 'qa-tower-5'], rev: tw6State.rev }, token);
-  ok('无尽塔周奖励：服务端发奖、周限 10 张、同一局幂等、百层奖励、跨周重置、明显不合理结算被拒',
+  ok('无尽塔累计奖励：服务端发奖、额度每周 +10、同一局幂等、100 层无额外奖励、旧周账迁移、明显不合理结算被拒',
     twBad === 400 &&
-    tw1.result.granted === 8 && tw1.result.raw === 8 && tw1.result.weekCap === 10 &&
-    !!(tw1.patch && tw1.patch.set && tw1.patch.set.towerWeek) &&
+    tw1.result.granted === 8 && tw1.result.raw === 8 && cap >= 10 && cap % 10 === 0 &&
     tw1.patch.set.towerWeek.tickets === 8 &&
     Number((tw1.patch.set.props || {})[50]) === twBase + 8 &&
     tw2.result.duplicate === true && tw2.result.granted === 8 &&
-    tw3.result.granted === 2 && tw3.result.capped === true &&
-    tw4.result.granted === 0 && tw4.result.capped === true &&
-    tw5.result.granted === 2 && tw5.result.victoryBonus === 2 && tw5.result.trueEnd === true &&
-    tw5.result.weekUsed === 10 && tw5.result.weekLeft === 0 && tw5.result.capped === true &&
-    Number((tw5.patch.set.props || {})[50]) === twBase + 12 &&
-    tw6.result.granted === 7 && !!(tw6.patch && tw6.patch.set && tw6.patch.set.towerWeek) &&
+    tw3.result.granted === g3 && tw3.result.capped === (g3 < 9) &&
+    tw4.result.granted === g4 && tw4.result.capped === (g4 < 9) &&
+    tw5.result.granted === g5 && tw5.result.capped === (g5 < 10) &&
+    tw5.result.victoryBonus === undefined && tw5.result.trueEnd === undefined &&
+    tw5.result.weekUsed === used5 && tw5.result.weekLeft === cap - used5 &&
+    tw5.result.ticketsTotal === twBase + used5 &&
+    tw6.result.granted === 7 && tw6.result.weekCap >= 10 &&
     tw6.patch.set.towerWeek.week !== '2000-01-01' && tw6.patch.set.towerWeek.tickets === 7,
-    { first: tw1.result, duplicate: tw2.result, capped: tw3.result, full: tw4.result,
-      at101: tw5.result, reset: tw6.result });
+    { cap, first: tw1.result, duplicate: tw2.result, capped1: tw3.result, capped2: tw4.result,
+      noBonus: tw5.result, reset: tw6.result });
 
   /* 修改密码：当前密码校验 + 旧口令失效 + 新口令可登录（设置页「联机账号」入口）。 */
   const wrongChange = await statusOf('POST', '/api/account/password', { password: 'nope', newPassword: 'pass-new-a1' }, token);

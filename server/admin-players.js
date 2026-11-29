@@ -252,7 +252,7 @@ function printPlayer(p) {
   else if (p.saveError) console.log('（存档 JSON 解析失败，下面只能看汇总列）');
   if (p.props.length) printItemLines(p.props);
   if (p.towerWeek) {
-    console.log('无尽塔本周：' + (p.towerWeek.week || '-') + ' · 已发 ' + (p.towerWeek.tickets || 0) + ' 张');
+    console.log('无尽塔累计：' + (p.towerWeek.week || '-') + ' · 已领 ' + (p.towerWeek.tickets || 0) + ' 张');
   }
   if (p.buildingsDetail && Object.keys(p.buildingsDetail).length) {
     const list = Object.entries(p.buildingsDetail).map(([k, v]) => k + ' Lv' + (v && v.level ? v.level : 1));

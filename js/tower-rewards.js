@@ -1,11 +1,11 @@
-// tower-rewards.js — 联机版无尽塔的周奖励账本（浏览器与服务端共用）
+// tower-rewards.js — 联机版无尽塔的累计奖励账本（浏览器与服务端共用）
 (function () {
   'use strict';
 
+  // 累计额度从 START_WEEK 这一周开始，每换一周 +WEEK_CAP 张；不按账号注册时间。
+  // 改 START_WEEK 等于重划所有账号的累计起点，必须同时清掉存档里 towerWeek.tickets 的旧值。
   const WEEK_CAP = 10;
-  // 通过 >=100 层每周首次结算额外给 2 张，不占 WEEK_CAP。
-  const BONUS_MIN_LAYER = 100;
-  const TRUE_END_BONUS_TICKETS = 2;
+  const START_WEEK = '2026-11-23';
   const LAYERS_PER_TICKET = 10;
   const MINT_BONUS_THRESHOLD = 10;
   const MAX_RUNS = 32;
@@ -14,6 +14,7 @@
   // 宁可放过也不误伤正常长局。层数上限同样只是防脏数据的硬边界。
   const MAX_LAYER = 100000;
   const MINT_GRACE = 4;
+  const WEEK_MS = 7 * 86400000;
 
   function int(value, fallback) {
     const n = Math.floor(Number(value));
@@ -25,8 +26,22 @@
     return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
   }
 
+  function weeksBetween(from, to) {
+    const a = Date.parse(String(from) + 'T00:00:00Z');
+    const b = Date.parse(String(to) + 'T00:00:00Z');
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return 0;
+    return Math.max(0, Math.round((b - a) / WEEK_MS));
+  }
+
+  // 本周的累计可获取上限：起始周 10 张，之后每周 +10；空周 / 旧周按一周额度兜底。
+  function capForWeek(value) {
+    const key = weekKeyOf(value);
+    if (!key || key < START_WEEK) return WEEK_CAP;
+    return WEEK_CAP * (weeksBetween(START_WEEK, key) + 1);
+  }
+
   function emptyWeek(week) {
-    return { week: weekKeyOf(week), tickets: 0, trueEndBonus: false, runs: [] };
+    return { week: weekKeyOf(week), tickets: 0, runs: [] };
   }
 
   function normalizeRun(raw) {
@@ -38,27 +53,25 @@
       layer: Math.max(0, int(raw.layer)),
       mint: Math.max(0, int(raw.mint)),
       raw: Math.max(0, int(raw.raw)),
-      tickets: Math.max(0, Math.min(WEEK_CAP, int(raw.tickets))),
-      bonus: Math.max(0, int(raw.bonus)),
-      trueEnd: raw.trueEnd === true,
+      tickets: Math.max(0, int(raw.tickets)),
       at: Math.max(0, int(raw.at)),
     };
   }
 
-  // 只做形状清洗，不按当前周重置（服务端结算时才比对 week）。
+  // 只做形状清洗与累计起点迁移，不按当前周重置（服务端结算时才用当前周算额度）。
+  // 早于 START_WEEK 的 tickets 不在累计周期内，丢弃；起始周及之后的 tickets 是累计进度。
   function normalizeWeek(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    const week = weekKeyOf(src.week);
     const runs = (Array.isArray(src.runs) ? src.runs : [])
       .map(normalizeRun).filter(Boolean).slice(-MAX_RUNS);
-    return {
-      week: weekKeyOf(src.week),
-      tickets: Math.max(0, Math.min(WEEK_CAP, int(src.tickets))),
-      trueEndBonus: src.trueEndBonus === true,
-      runs,
-    };
+    const tickets = week && week >= START_WEEK
+      ? Math.min(capForWeek(week), Math.max(0, int(src.tickets)))
+      : 0;
+    return { week, tickets, runs };
   }
 
-  // 层数 / 铸币 → 本局应得（未受周上限影响）。
+  // 层数 / 铸币 → 本局应得（未受累计上限影响）。
   function compute(layer, mint) {
     const bestLayer = Math.max(0, Math.min(1000000000, int(layer)));
     const mintCount = Math.max(0, Math.min(1000000000, int(mint)));
@@ -79,28 +92,27 @@
       && mintCount >= 0 && mintCount <= mintLimitOf(bestLayer);
   }
 
-
   function settle(input) {
     const o = input || {};
     const week = weekKeyOf(o.week);
-    const old = normalizeWeek(o.box);
-    const store = old.week === week ? old : emptyWeek(week);
+    const store = normalizeWeek(o.box);
+    const cap = capForWeek(week);
     const calc = compute(o.layer, o.mint);
     const id = String(o.runId == null ? '' : o.runId).slice(0, 64);
+    // 字段名沿用旧客户端；weekCap / weekUsed / weekLeft 现在都是累计口径。
     const base = {
       layerTickets: calc.layerTickets,
       mintBonus: calc.mintBonus,
       raw: calc.raw,
-      week: store.week,
-      weekCap: WEEK_CAP,
-      trueEndBonusTickets: TRUE_END_BONUS_TICKETS,
+      week: week || store.week,
+      weekCap: cap,
     };
 
     // 同一局重复提交（超时重试 / 断线重连）：返回上次的结果，不再发奖。
     if (id) {
       const prev = store.runs.find((r) => r.id === id);
       if (prev) {
-        const prevBonus = Math.max(0, int(prev.bonus));
+        const prevTickets = Math.max(0, int(prev.tickets));
         return {
           box: store,
           result: Object.assign({}, base, {
@@ -109,62 +121,49 @@
             layerTickets: Math.floor(prev.layer / LAYERS_PER_TICKET),
             mintBonus: prev.mint > MINT_BONUS_THRESHOLD ? 1 : 0,
             raw: prev.raw,
-            trueEnd: prev.trueEnd === true,
-            granted: prev.tickets + prevBonus,
-            victoryBonus: prevBonus,
-            victoryBonusUsed: store.trueEndBonus === true,
-            capped: prev.raw > prev.tickets,
+            granted: prevTickets,
+            capped: prev.raw > prevTickets,
             weekUsed: store.tickets,
-            weekLeft: Math.max(0, WEEK_CAP - store.tickets),
+            weekLeft: Math.max(0, cap - store.tickets),
           }),
         };
       }
     }
 
-    const left = Math.max(0, WEEK_CAP - store.tickets);
+    const left = Math.max(0, cap - store.tickets);
     const granted = Math.min(calc.raw, left);
-    // 百层奖励只看本局已通过层数，不再要求「整百层击败魔王」；每周只发一次。
-    const trueEnd = calc.bestLayer >= BONUS_MIN_LAYER;
-    let victoryBonus = 0;
-    // 百层奖励不占 WEEK_CAP，所以 weekLeft 不受影响。
-    if (trueEnd && id && store.trueEndBonus !== true) {
-      victoryBonus = TRUE_END_BONUS_TICKETS;
-      store.trueEndBonus = true;
-    }
-    if ((calc.raw > 0 || victoryBonus > 0) && id) {
+    if (calc.raw > 0 && id) {
       store.runs.push({
         id, layer: calc.bestLayer, mint: calc.mintCount,
-        raw: calc.raw, tickets: granted, bonus: victoryBonus, trueEnd, at: Date.now(),
+        raw: calc.raw, tickets: granted, at: Date.now(),
       });
       if (store.runs.length > MAX_RUNS) store.runs.splice(0, store.runs.length - MAX_RUNS);
     }
-    if (granted > 0) store.tickets = Math.min(WEEK_CAP, store.tickets + granted);
+    if (granted > 0) store.tickets += granted;
+    if (week) store.week = week;
 
     return {
       box: store,
       result: Object.assign({}, base, {
         ok: true, duplicate: false, runId: id,
         layer: calc.bestLayer, mint: calc.mintCount,
-        trueEnd,
-        granted: granted + victoryBonus,
-        victoryBonus,
-        victoryBonusUsed: store.trueEndBonus === true,
+        granted,
         capped: granted < calc.raw,
         weekUsed: store.tickets,
-        weekLeft: Math.max(0, WEEK_CAP - store.tickets),
+        weekLeft: Math.max(0, cap - store.tickets),
       }),
     };
   }
 
   window.TowerRewards = Object.freeze({
     WEEK_CAP,
-    BONUS_MIN_LAYER,
-    TRUE_END_BONUS_TICKETS,
+    START_WEEK,
     LAYERS_PER_TICKET,
     MINT_BONUS_THRESHOLD,
     MAX_RUNS,
     MAX_LAYER,
     MINT_GRACE,
+    capForWeek,
     compute,
     mintLimitOf,
     plausible,

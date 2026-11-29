@@ -1,4 +1,4 @@
-// tower-online.js — 联机版无尽塔的本机对局存档 + 周奖励领取队列
+// tower-online.js — 联机版无尽塔的本机对局存档 + 累计奖励领取队列
 (function () {
   'use strict';
 
@@ -42,7 +42,6 @@
       id,
       layer: Math.min(1000000000, claimNumber(raw.layer)),
       mint: Math.min(1000000000, claimNumber(raw.mint)),
-      trueEnd: raw.trueEnd === true,
       at: claimNumber(raw.at),
     };
   }
@@ -191,7 +190,7 @@
     const task = (async () => {
       queueClaim(claim);
       if (!Online || !Online.ready) throw new Error('还没有连上服务器');
-      const result = await Online.call(CLAIM_ACTION, claim.layer, claim.mint, claim.id, claim.trueEnd === true);
+      const result = await Online.call(CLAIM_ACTION, claim.layer, claim.mint, claim.id);
       // 请求期间切了账号：旧账号的队列已在 refreshAccount 时 flush，
       // 这里不能再动新账号的 data。
       if (loadedKey === owner) dropClaim(claim.id);

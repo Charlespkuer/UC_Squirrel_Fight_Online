@@ -194,14 +194,15 @@
         count: Math.max(0, Math.min(3, integer(src.count, 0))),
       };
     })();
-    // 联机版无尽塔周奖励账：只做形状清洗；换周重置由服务端 `claimEndlessTower`
-    // 按 Asia/Shanghai 的周一键判断，客户端读档不能按本机时钟把服务端账抹掉。
+    // 联机版无尽塔累计奖励账：只做形状清洗；额度按周增长由 TowerRewards.capForWeek 计算，
+    // 服务端 `claimEndlessTower` 是唯一写入口，客户端读档不能按本机时钟把服务端账抹掉。
     next.towerWeek = (() => {
       const tr = (typeof window !== 'undefined' && window.TowerRewards) || null;
       if (tr && typeof tr.normalizeWeek === 'function') return tr.normalizeWeek(raw.towerWeek);
       const src = object(raw.towerWeek) ? raw.towerWeek : {};
       const week = typeof src.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.week) ? src.week : '';
-      return { week, tickets: Math.max(0, Math.min(10, integer(src.tickets, 0))), runs: [] };
+      // TowerRewards 未加载时只清洗形状，不能把累计值夹回一周额度。
+      return { week, tickets: Math.max(0, integer(src.tickets, 0)), runs: [] };
     })();
     next.blackTowerLayer = Math.max(0, integer(raw.blackTowerLayer, 0));
     next.blackBox100 = raw.blackBox100 === true;
@@ -218,8 +219,9 @@
     next.rankCupClaimWeek = typeof raw.rankCupClaimWeek === 'string' ? raw.rankCupClaimWeek : '';
     next.arenaCupToday = Math.max(0, integer(next.arenaCupToday, 0, 0));
     next.arenaCupDate = validLocalDate(next.arenaCupDate) ? next.arenaCupDate : '';
-    delete next.goldCupToday;
-    delete next.goldCupDate;
+    // ≤1.0.93 客户端的席位只读这两个字段；必须由 arenaCupToday 覆盖，不能沿用旧的“当日全部金杯进账”。
+    next.goldCupToday = next.arenaCupToday;
+    next.goldCupDate = next.arenaCupDate;
 
     next.rankPurchases = (() => {
       const src = object(raw.rankPurchases) ? raw.rankPurchases : {};
@@ -3483,6 +3485,18 @@
     }
     return { power: Math.round(power), agility: Math.round(agility), speed: Math.round(speed), hp: Math.round(hp) };
   }
+  // 状态页 / 对外面板与战斗体同一份：`totalStats` + 出战幻兽。
+  // 传给别人看的快照和「查看」走 fighterFromState，两者都含幻兽；少这一层就会比好友页低一截。
+  function panelStats(opts) {
+    const st = totalStats(opts);
+    const bonus = petBattleBonus(petTeam());
+    return {
+      power: Math.max(1, Math.round((Number(st.power) || 0) + bonus.power)),
+      agility: Math.max(1, Math.round((Number(st.agility) || 0) + bonus.agility)),
+      speed: Math.max(1, Math.round((Number(st.speed) || 0) + bonus.speed)),
+      hp: Math.max(1, Math.round((Number(st.hp) || 0) + bonus.hp)),
+    };
+  }
 
 
 
@@ -4577,6 +4591,9 @@
     const date = localDate();
     if (S.arenaCupDate !== date) { S.arenaCupDate = date; S.arenaCupToday = 0; }
     S.arenaCupToday = Math.max(0, integer(S.arenaCupToday, 0) + amount);
+    // 旧客户端席位显示用的镜像字段；主口径仍是 arenaCupToday / arenaCupDate。
+    S.goldCupDate = S.arenaCupDate;
+    S.goldCupToday = S.arenaCupToday;
     return amount;
   }
 
@@ -6582,7 +6599,7 @@
     FUSION_EXT_INHERIT_RATE, FUSION_EXT_SLOTS,
     toggleGearStar, isGearStarred, gearsInDisplayOrder,
     gemLevel, gemPercent, gemMergeRate, rollGemDrop, mergeGems, socketGem, unsocketGem, canSocketGem, gemAffixTotal, gemUnitsForGear, rollGemAffixUnits, normalizeGemUnits, attachmentValue, GEM_AFFIX_TOTALS, GEM_AFFIX_CAP,
-    totalStats, equipmentEffects, shopLimit, purchaseStatus, buyProp, useProp, openChestProp, gainRandomWS, wsChoices, wsInfo,
+    totalStats, panelStats, equipmentEffects, shopLimit, purchaseStatus, buyProp, useProp, openChestProp, gainRandomWS, wsChoices, wsInfo,
     rankBuy, rankGoodsOf, rankConvertPillPrice, rankConvertPillWeeklyLimit, rankLimitInfo, refreshRankShopDay, rankWeekKey, rankMonthKey, RANK_ACCOUNT_LIMIT_GOODS, RANK_MONTHLY_LIMIT_GOODS,
     chestState, beginChest, confirmChest,
     CHEST_FIXED_POINTS, chestOtherOdds, settlePendingChest,

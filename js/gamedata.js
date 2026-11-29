@@ -415,7 +415,7 @@
     levelChests: 0,
 
     blackCardsWeek: { week: '', count: 0 },
-    // 联机版无尽塔的周奖励账（每 10 层 1 张、结算铸币 >10 再 +1、周限 10 张）：
+    // 联机版无尽塔的累计奖励账（每 10 层 1 张、结算铸币 >10 再 +1、额度每周 +10 张）：
     // 单机版不使用这个字段；服务端 `claimEndlessTower` 是唯一写入口。
     towerWeek: { week: '', tickets: 0, runs: [] },
 

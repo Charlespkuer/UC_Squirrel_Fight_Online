@@ -9,13 +9,19 @@
 
   // 原版四维的名字与显示顺序（第 1 帧里四个 4315 数字精灵的实例名，导出数据实测）：
   // ⚠ 第 4 格画的是「命」（生命值）。原版那一行是
-  // 而复刻 `State.totalStats()` 返回的四个字段就叫 `power/agility/speed/hp`
+  // 而复刻 `State.panelStats()` 返回的四个字段就叫 `power/agility/speed/hp`
   const STATS = [
     ['power', 'power'],
     ['agility', 'agility'],
     ['speed', 'speed'],
     ['hp', 'hp'],
   ];
+  // 自己的面板必须和好友页 / 查看页 / 战斗体同源（含出战幻兽）；老缓存没有 panelStats 时退回旧值。
+  function ownStats() {
+    if (typeof State === 'undefined' || !State) return {};
+    if (typeof State.panelStats === 'function') return State.panelStats() || {};
+    return (State.totalStats && State.totalStats()) || {};
+  }
 
 
   const FACE_PARTS = [
@@ -278,7 +284,7 @@
 
     const stats = other
       ? { power: src.power, agility: src.agility, speed: src.speed, hp: src.hp }
-      : ((State.totalStats && State.totalStats()) || {});
+      : ownStats();
     for (const row of STATS) {
       const c = clipOf(view, row[0]);
       if (c && window.SfUiMain && SfUiMain.showNumber) {
@@ -2399,14 +2405,44 @@
     return any;
   }
 
+  // t_addr 的字段原点已是原版的 (29.55,15.65)（与图标上沿齐），再给 dy 会把第 4 条
+  // （黑装隐藏词条）推过卡格下沿；字号 8.2 只为长词条单行不折，行距 11 让 4 条也进 62 高的格。
   const FRIEND_GEAR_TEXT = {
-    name: { size: 11 },
+    name: { size: 9, center: 'c1' },
     base: { size: 10.2 },
-    addr: { size: 8.2, dx: 15, dy: 12, step: 13.4 },
+    addr: { size: 8.2, dx: 15, step: 11 },
     stone: { size: 9.5, dx: -6 },
   };
 
-  const FRIEND_GEAR_ICON_DX = 2.4;
+  const FRIEND_GEAR_ICON_DX = 5.4;
+  // 装备名居中挂在图标卡面正上方：字段本身是左对齐，按 c1 的实测中心改 text-anchor。
+  // 最小 DOM / 屏外挂载时 rect 全为 0，此时保持原样，不能把 x 算成 0。
+  // 重复 fill（再次点「查看装备」）会再进来一次：用 getScreenCTM 把 x 精确换到舞台坐标，
+  // 已居中（dx < 0.02）就直接返回，避免每次 fill 漂一点点。
+  function centerTextOverSlot(tab, nodes, field) {
+    const slot = clipOf(tab, field);
+    const sg = slot && (slot.g || slot);
+    const first = nodes[0];
+    const svg = first && first.ownerSVGElement;
+    if (!sg || !svg || typeof sg.getBoundingClientRect !== 'function') return;
+    if (typeof first.getScreenCTM !== 'function') return;
+    const sr = svg.getBoundingClientRect();
+    const ir = sg.getBoundingClientRect();
+    const m = first.getScreenCTM();
+    if (!(sr.width > 0) || !(ir.width > 0) || !m || !m.a) return;
+    const vb = String(svg.getAttribute('viewBox') || '0 0 320 196').split(/\s+/).map(Number);
+    const k = sr.width / (vb[2] || 320);
+    const cx = (ir.left + ir.width / 2 - sr.left) / k;
+    const x0 = Number(first.getAttribute('x')) || 0;
+    const dx = cx - (m.a * x0 + m.e - sr.left) / k;
+    if (String(first.getAttribute('text-anchor') || 'start') === 'middle' && Math.abs(dx) < 0.02) return;
+    // dx 是舞台单位；字段局部单位 = 舞台单位 / (m.a/k)。
+    const x = Math.round((x0 + dx * k / m.a) * 100) / 100;
+    for (const n of nodes) {
+      n.setAttribute('text-anchor', 'middle');
+      n.setAttribute('x', String(x));
+    }
+  }
   function tuneFriendGearText(tab) {
     if (!tab) return;
     const tune = (field, spec) => {
@@ -2429,6 +2465,7 @@
           n.setAttribute('y', String(base + (spec.dy || 0) + i * step));
         }
       });
+      if (spec.center) centerTextOverSlot(tab, nodes, spec.center);
     };
     tune('t_name', FRIEND_GEAR_TEXT.name);
     tune('t_base', FRIEND_GEAR_TEXT.base);

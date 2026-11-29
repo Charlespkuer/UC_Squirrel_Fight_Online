@@ -274,61 +274,58 @@ test('联机无尽塔：10 / 50 层里程碑、黑卡、失败保底都不发', 
   assert.equal(preview.online, true, '结算预览走联机口径');
 });
 
-test('联机无尽塔奖励：每累计 10 层 1 张，周限仍 10 张', () => {
+test('联机无尽塔奖励：每累计 10 层 1 张，额度从起始周起每周 +10 且跨周不清零', () => {
   const c = boot();
   const R = c.TowerRewards;
   assert.equal(R.LAYERS_PER_TICKET, 10, '本局层数奖励改成每 10 层 1 张');
+  assert.equal(R.START_WEEK, '2026-11-23', '累计起点固定为 2026-11-23 当周');
+  assert.equal(R.capForWeek('2026-11-16'), 10, '起始周之前按一周额度兜底');
+  assert.equal(R.capForWeek('2026-11-23'), 10, '起始周 10 张');
+  assert.equal(R.capForWeek('2026-11-30'), 20, '第二周累计 20 张');
+  assert.equal(R.capForWeek('2026-12-07'), 30, '第三周累计 30 张');
   assert.equal(R.compute(9, 0).raw, 0, '第 9 层还没有层数奖励');
   assert.equal(R.compute(10, 0).raw, 1, '第 10 层给第 1 张');
   assert.equal(R.compute(99, 0).raw, 9, '第 99 层给 9 张');
   assert.equal(R.compute(100, 0).raw, 10, '第 100 层给 10 张');
-  const first = R.settle({ week: '2026-11-16', box: R.emptyWeek('2026-11-16'), layer: 90, mint: 0, runId: 'ten-1' });
+  const first = R.settle({ week: '2026-11-23', box: R.emptyWeek('2026-11-23'), layer: 90, mint: 0, runId: 'cum-1' });
   assert.equal(first.result.granted, 9, '第 90 层给 9 张');
-  const over = R.settle({ week: '2026-11-16', box: first.box, layer: 95, mint: 0, runId: 'ten-2' });
-  assert.equal(over.result.granted, 1, '只剩 1 张额度时只补 1 张');
-  const full = R.settle({ week: '2026-11-16', box: over.box, layer: 99, mint: 0, runId: 'ten-3' });
-  assert.equal(full.result.granted, 0, '周上限仍是 10 张，超过不再发');
+  const over = R.settle({ week: '2026-11-23', box: first.box, layer: 95, mint: 0, runId: 'cum-2' });
+  assert.equal(over.result.granted, 1, '起始周只剩 1 张额度时只补 1 张');
+  const full = R.settle({ week: '2026-11-23', box: over.box, layer: 99, mint: 0, runId: 'cum-3' });
+  assert.equal(full.result.granted, 0, '起始周额度用满后不再发');
   assert.equal(full.result.weekLeft, 0);
+  // 上周没打满的额度不丢：起始周只领 3 张，第二周额度 20 张，本局可一次补到 20。
+  const sparse = R.settle({ week: '2026-11-23', box: R.emptyWeek('2026-11-23'), layer: 30, mint: 0, runId: 'cum-4' });
+  assert.equal(sparse.result.granted, 3);
+  const catchUp = R.settle({ week: '2026-11-30', box: sparse.box, layer: 170, mint: 0, runId: 'cum-5' });
+  assert.equal(catchUp.result.weekCap, 20, '第二周累计额度 20 张');
+  assert.equal(catchUp.result.granted, 17, '起始周少领的 7 张可以在第二周补领');
+  assert.equal(catchUp.result.weekUsed, 20, '累计已领 20 张');
+  assert.equal(catchUp.result.weekLeft, 0);
+  // 旧档迁移：起始周之前的 tickets 属于旧「每周清零」规则，不计入累计。
+  assert.equal(R.normalizeWeek({ week: '2026-11-16', tickets: 10, runs: [] }).tickets, 0,
+    '起始周之前的旧周账必须丢弃');
+  assert.equal(R.normalizeWeek({ week: '2026-11-23', tickets: 3, runs: [] }).tickets, 3,
+    '起始周内的已领数保留');
 });
 
-test('联机无尽塔百层奖励：通过 >=100 层每周首次额外 +2 张，不占周限、同一周只发一次', () => {
+test('联机无尽塔：100 层以上不再额外发抽奖卷', () => {
   const c = boot();
   const R = c.TowerRewards;
-  assert.equal(R.BONUS_MIN_LAYER, 100, '百层奖励门槛是 100 层');
-  assert.equal(R.TRUE_END_BONUS_TICKETS, 2, '百层奖励固定 2 张');
-  const below = R.settle({ week: '2026-11-16', box: R.emptyWeek('2026-11-16'), layer: 99, mint: 0, runId: 'bonus-0' });
-  assert.equal(below.result.victoryBonus, 0, '第 99 层还没有百层奖励');
-  // 周限先由非百层局填满，百层奖励仍未触发：101 层结算应当只补 2 张。
-  const fill = R.settle({ week: '2026-11-16', box: R.emptyWeek('2026-11-16'), layer: 90, mint: 0, runId: 'bonus-1' });
-  const capped = R.settle({ week: '2026-11-16', box: fill.box, layer: 95, mint: 0, runId: 'bonus-2' });
-  assert.equal(capped.result.granted, 1);
-  assert.equal(capped.result.weekUsed, 10);
-  assert.equal(capped.box.trueEndBonus, false, '没到 100 层不触发百层奖励');
-  // 旧客户端在 101 层仍会传 trueEnd:false；服务端按层数判定，照样发百层奖励。
-  const at101 = R.settle({ week: '2026-11-16', box: capped.box, layer: 101, mint: 0, runId: 'bonus-3', trueEnd: false });
-  assert.equal(at101.result.granted, 2, '周限已满时，第 101 层仍补发 2 张百层奖励');
-  assert.equal(at101.result.victoryBonus, 2);
-  assert.equal(at101.result.weekUsed, 10, '额外 2 张不占周限');
-  assert.equal(at101.result.weekLeft, 0);
-  assert.equal(at101.result.capped, true);
-  assert.equal(at101.result.trueEnd, true);
-  assert.equal(at101.box.trueEndBonus, true, '本周百层奖励要落账');
-  assert.equal(R.normalizeWeek(at101.box).trueEndBonus, true, '读档清洗后百层奖励周标记不能丢');
-  const duplicate = R.settle({ week: '2026-11-16', box: at101.box, layer: 101, mint: 0, runId: 'bonus-3', trueEnd: false });
-  assert.equal(duplicate.result.duplicate, true);
-  assert.equal(duplicate.result.granted, 2, '同一局重试仍返回含额外奖励的原结果，不重发');
-  const again = R.settle({ week: '2026-11-16', box: at101.box, layer: 200, mint: 0, runId: 'bonus-4' });
-  assert.equal(again.result.granted, 0, '本周周限与百层奖励都已用尽，不再发');
-  assert.equal(again.result.victoryBonus, 0);
-  assert.equal(again.result.victoryBonusUsed, true);
-  const nextWeek = R.settle({ week: '2026-11-23', box: again.box, layer: 100, mint: 0, runId: 'bonus-5' });
-  assert.equal(nextWeek.result.granted, 12, '跨周重置后百层奖励可再次触发');
-  assert.equal(nextWeek.result.victoryBonus, 2);
-  const towerOnline = read('js/tower-online.js');
+  assert.equal(R.BONUS_MIN_LAYER, undefined, '百层奖励门槛常量已删除');
+  assert.equal(R.TRUE_END_BONUS_TICKETS, undefined, '百层奖励张数常量已删除');
+  const at100 = R.settle({ week: '2026-11-23', box: R.emptyWeek('2026-11-23'), layer: 100, mint: 0, runId: 'no-bonus-1' });
+  assert.equal(at100.result.layerTickets, 10);
+  assert.equal(at100.result.granted, 10, '第 100 层只发每 10 层 1 张');
+  assert.equal(at100.result.victoryBonus, undefined, '不再有百层额外奖励');
+  assert.equal(at100.result.trueEnd, undefined, '不再返回真结局标记');
+  const at200 = R.settle({ week: '2026-11-23', box: at100.box, layer: 200, mint: 0, runId: 'no-bonus-2' });
+  assert.equal(at200.result.granted, 0, '起始周额度已满，200 层也不额外补');
+  assert.equal(at200.result.victoryBonus, undefined);
   const towerUi = read('js/tower-ui.js');
-  assert.match(towerOnline, /claim\.trueEnd === true/, '结算队列仍保留旧结局标记，断线重试不丢字段');
-  assert.match(towerUi, /trueEnd: summary\.trueEnd === true \|\| summary\.outcome === 'win'/, '结算页仍把百层奖励标记交给服务端');
-  assert.match(towerUi, /通过 100 层奖励/, '结算页要显示百层奖励');
+  assert.ok(!/通过 100 层奖励/.test(towerUi), '结算页不再显示百层奖励');
+  assert.ok(!/victoryBonus/.test(towerUi), '结算页不再引用百层奖励字段');
+  assert.ok(!/trueEnd/.test(read('js/tower-online.js')), '领取队列不再带旧结局标记');
 });
 
 test('联机无尽塔结算徽标：按剧本显示「联机版·经典模式 / 联机版·勇者模式」', () => {

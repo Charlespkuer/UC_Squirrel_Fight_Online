@@ -979,7 +979,7 @@
   }
   function openStatusDom(context) {
     const hero = context && context.hero;
-    const S=hero ? null : State.state(),st=hero ? heroSourceStats(hero) : State.totalStats(),fights=S ? S.dailyWins+S.dailyFails : 0;
+    const S=hero ? null : State.state(),st=hero ? heroSourceStats(hero) : (State.panelStats ? State.panelStats() : State.totalStats()),fights=S ? S.dailyWins+S.dailyFails : 0;
     const fields = hero ? heroStatusFields(hero) : '<div class="status-exp"><span class="home-exp-label">Exp</span><div class="exp-meter"><i style="width:'+Math.min(100,100*S.exp/GData.nextExp(S.level))+'%"></i><span>'+S.exp+'/'+GData.nextExp(S.level)+'</span></div></div><dl class="status-lines"><dt>今日胜率：</dt><dd>'+(fights?Math.round(S.dailyWins/fights*100):0)+'%</dd><dt>战斗场次：</dt><dd>'+(S.allWins+S.allFails)+'</dd></dl><div class="status-buttons">'+btn('更换装备','gears','gold',true)+btn('装备融合','merge','gold')+'</div>';
     const p=page('status','status','<canvas class="status-character" width="497" height="341" aria-label="'+(hero?'勇者':'我的松鼠')+'"></canvas><div class="status-right">'+fields+'</div>'+statsHtml(st, null, hero), hero ? {
       pageClass: 'hero-context-page', homeLabel: '返回', noAccountPrompts: true,
@@ -3411,7 +3411,7 @@
     if (id === 48) lines.push('合成：恶魔果实种子 ×10 + 50 金松果（背包中合成）');
     if (id === 50) {
       if (window.__SSDZ_ONLINE__) {
-        lines.push('无尽塔：每累计通过 10 层 1 张；单局结算铸币超过 10 再 +1 张；每周最多 10 张（周一 0 点重置），通过 100 层每周额外 +2 张（不占周上限）');
+        lines.push('无尽塔：每累计通过 10 层 1 张；单局结算铸币超过 10 再 +1 张；累计额度从 2026-11-23 当周起每周 +10 张，未用完不清零');
         lines.push('每日抽奖：免费次数用完后，每次优先消耗 1 张，再扣 ' + lotteryPrice + ' 金松果');
       } else {
         lines.push('挑战塔：每 20 层 1 张、每 50 层再 +1 张（一次性；100 层首通改为黑装自选箱，不发卡）');

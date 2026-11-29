@@ -845,6 +845,8 @@ test('竞技场席位「今日金杯」只记冠军进账：天梯金杯不算�
   assert.equal(s.goldCup, 14);
   assert.equal(S.arenaCupToday(), 1);
   assert.equal(s.arenaCupDate, S.localDate());
+  assert.deepEqual([s.goldCupToday, s.goldCupDate], [1, s.arenaCupDate],
+    '≤1.0.93 客户端席位读的镜像字段要跟 arenaCupToday 同步');
   s.goldCup -= 13;                        // 金杯商店花掉：当日累计只记进账，不减
   assert.equal(S.arenaCupToday(), 1);
   g.advance(day);
@@ -3013,6 +3015,24 @@ test('回光术不在开战加生命上限，也不会带多只叠加', () => {
   assert.equal(target.hp, 700, '当前血量也不因回光术预加');
   const foe = S.genAI(70, '', { levelJitter: 0 });
   assert.equal(foe.maxHp, foe.hp, '随机对手生成时就要带满血上限');
+});
+
+/* 状态页是「查看」给玩家自己和好友页对比的面板：好友页读快照（含幻兽），
+ * 自己少了幻兽那一层就会比好友页低一截。 */
+test('状态页面板含出战幻兽加成，与好友页 / 战斗体同一份', () => {
+  const g = game(), S = g.State;
+  const base = S.totalStats();
+  const pet = { key: 'panelPet', id: 1, name: '面板探针', grade: 1, maxLevel: 10,
+    leadership: 5, skillId: 7, level: 1, exp: 0, nextExp: 100 };
+  S.state().pets.push(pet);
+  const team = S.setPetTeam([pet.key]);
+  assert.equal(team.ok, true, team.msg);
+  const bonus = S.petBattleBonus(S.petTeam());
+  const panel = S.panelStats();
+  assert.deepEqual(
+    [panel.power, panel.agility, panel.speed, panel.hp],
+    [base.power + bonus.power, base.agility + bonus.agility, base.speed + bonus.speed, base.hp + bonus.hp]
+  );
 });
 
 /* 随机挑战的预告读 `genAI` 的同一只 foe；幻兽若等 `Main.startBattle` 才抽，

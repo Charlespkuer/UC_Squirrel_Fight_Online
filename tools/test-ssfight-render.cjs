@@ -518,8 +518,8 @@ const { buildFrames } = SfRender;
   assert.ok(/freezeDescendants\(view\)/.test(st),
     '状态页挂载后必须整页设成静态页（一个例外名单都不该有：冻结不碰帧号，数字精灵照样能写）');
   assert.ok(!/function valueClips/.test(st), '状态页不该再有"数值精灵不许冻结"的保护名单（老机制的补丁）');
-  assert.ok(/\['hp', 'hp'\]/.test(st),
-    '四维第 4 格要取 State.totalStats() 的 hp（写 maxHp 的话那格恒为 0）');
+  assert.ok(/State\.panelStats/.test(st) && /\['hp', 'hp'\]/.test(st),
+    '四维要走 State.panelStats()（含出战幻兽，和好友页 / 战斗体同源；写 maxHp 的话命那格恒为 0）');
   assert.ok(/showBigNumber\(allFights/.test(st), '战斗场次要按原版 showbigNumber 拆成两颗数字精灵');
 }
 
@@ -2699,8 +2699,10 @@ function checkFriendViewPolish() {
     && /await freshOnlineFoe\(foe, \{ frozen: tab !== 'friends' \}\)/.test(ofd),
     '好友页名单与「查看」都要取服务端当前快照；随机页按行里的 snapshotId 取回抽到的快照');
   const tune = st.slice(st.indexOf('const FRIEND_GEAR_TEXT ='), st.indexOf('function openFriendGearsOverlay('));
-  assert.match(tune, /addr: \{ size: 8\.2, dx: 15, dy: 12, step: 13\.4 \}/,
-    '查看装备的附加属性要收小字号、右移、下移并拉开行距');
+  assert.match(tune, /addr: \{ size: 8\.2, dx: 15, step: 11 \}/,
+    '查看装备的附加属性只收小字号、右移、行距压到 11（4 条隐藏词条也要落在卡格内）；不能再整体下移');
+  assert.match(tune, /name: \{ size: 9, center: 'c1' \}/,
+    '装备名要收小字号并按 c1 实测中心居中挂在图标卡面上方');
   assert.match(st, /tuneFriendGearText\(tab\);/, '四格装备写完要调用文字收紧');
   assert.match(css, /#ui:has\(>section\.sf-friend-view\)>section\.classic-home:not\(\.sf-friend-view\):not\(\.ssfight-sub\)\{visibility:hidden\}/,
     '查看敌人时只藏底页，武器/装备详情层不能一起藏掉');
@@ -2751,7 +2753,7 @@ function checkFriendViewRound2() {
     '随机挑战开始要把刷新玩家次数归零，打完回来重新有 10 次');
   assert.match(ch, /resetRoster: \(\) => \{ randomCache = null;/, 'resetRoster 要清缓存');
   assert.match(css, /\.sf-friend-view\{[^}]*3182_0\.hd\.jpg/, '查看敌人背景要用主界面底图');
-  assert.ok(/const FRIEND_GEAR_ICON_DX = 2\.4;/.test(st)
+  assert.ok(/const FRIEND_GEAR_ICON_DX = 5\.4;/.test(st)
     && /slot\.setExtraTransform\('translate\(' \+ FRIEND_GEAR_ICON_DX/.test(st),
     '查看装备的图标块要整体右移一点（c1 局部平移）');
 }

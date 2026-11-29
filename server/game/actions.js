@@ -137,8 +137,8 @@ function invokeAction(api, save, name, args) {
     };
   }
   // 无尽塔结算：塔对局在本机，服务端只收「通过层数 + 结算时铸币数 + 对局编号」。
-  // 周上限是经济闸门（最多 10 张/周，通过 >=100 层每周另加 2 张），同一 runId 重复提交幂等。
-  // 第 4 个参数只为兼容仍带结局标记的旧客户端；百层奖励在 TowerRewards.settle 里按层数判定。
+  // 累计额度每周 +10 张（见 tower-rewards 的 WEEK_CAP / capForWeek），同一 runId 重复提交幂等。
+  // 第 4 个参数只为兼容仍带结局标记的旧客户端；奖励只看层数，100 层以上没有额外奖励。
   if (name === 'claimEndlessTower') {
     const rewards = globalThis.TowerRewards;
     if (!rewards || typeof rewards.settle !== 'function') {
@@ -149,7 +149,7 @@ function invokeAction(api, save, name, args) {
       const e = new Error('对局编号不合法'); e.code = 'BAD_REQUEST'; throw e;
     }
     // 塔内过程只在客户机，服务端无法复算；这里只拒绝「层数/铸币明显对不上」的提交，
-    // 真正的经济闸门仍是周上限（见 tower-rewards 的 WEEK_CAP）。
+    // 真正的经济闸门仍是累计额度（见 tower-rewards 的 WEEK_CAP / capForWeek）。
     if (typeof rewards.plausible === 'function' && !rewards.plausible(args[0], args[1])) {
       const e = new Error('无尽塔结算数据不合理，已拒绝'); e.code = 'BAD_REQUEST'; throw e;
     }
