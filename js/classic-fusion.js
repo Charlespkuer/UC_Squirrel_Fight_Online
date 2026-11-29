@@ -143,7 +143,7 @@
 
         '<p class="fusion-rules"><b>规则</b>' +
         '<span class="fusion-rules-text">' + (online
-          ? '3 件<em>同品质</em>装备（部位/名字可不同）→ 品质高一级；同套优先、2% 变异；词条按星级继承。'
+          ? '3 件<em>同品质</em>装备（部位/名字可不同）→ 品质高一级；同套优先、变异 2%/5%；词条按星级继承。'
           : '3 件<em>同品质</em>装备（部位/名字可不同）→ 品质高一级；3 件同套且有下一品质档 → 必得该套；重合词条必继承。') + '</span>' +
         '<button type="button" class="uc-button tiny muted" data-fusion-action="rules">详细规则</button></p>' +
         '<div class="fusion-inventory-panel"><div class="fusion-inventory-heading"><h3>选择装备<span class="fusion-pips" aria-label="已放入 ' + selected.length + ' / 3">' + pips + '</span><span class="fusion-count">已放入 ' + selected.length + '/3</span></h3><button type="button" class="uc-button tiny muted" data-fusion-action="clear"' + (selected.length ? '' : ' disabled') + '>清空材料</button><div class="fusion-pagination"><button type="button" class="uc-button tiny" data-fusion-action="previous" aria-label="上一页装备"' + (pageIndex === 0 ? ' disabled' : '') + '><i class="chev chev-l" aria-hidden="true"></i></button><span>' + (pageIndex + 1) + ' / ' + pages + '</span><button type="button" class="uc-button tiny" data-fusion-action="next" aria-label="下一页装备"' + (pageIndex + 1 >= pages ? ' disabled' : '') + '><i class="chev chev-r" aria-hidden="true"></i></button></div></div>' +
@@ -189,7 +189,7 @@
       const other = (k) => pct(Math.max(0, 1 - (Number(State.FUSION_MUTANT_RATE[k]) || 0) - (Number(State.FUSION_SAME_NAME_RATE[k]) || 0)));
 
       /* 联机版融合走 `State.mergeGears` 的 ONLINE_RULES 分支：部位从三件材料里随机取一件、
-         同套优先但 2% 变异、词条按星级排序后继承。弹窗必须按这条链写，不能沿用单机的
+         同套优先但 2% 变异（三件互不同套且互不同部位 5%）、词条按星级排序后继承。弹窗必须按这条链写，不能沿用单机的
          「首件材料 / 同名保名 / 50% 继承」旧文案。 */
       if (window.__SSDZ_ONLINE__) {
         classic.modal('融合规则', '<div class="fusion-help">' +
@@ -197,7 +197,8 @@
           '<p><b>费用</b>' + fusionCostLine() + '</p>' +
           '<p><b>产物</b>品质高一级的 1 件，部位从三件材料中随机；3 紫 → 传说橙（可镶嵌宝石）；' +
           '3 橙 → 黑色装备；3 黑 → 同部位黑装洗练（词条重掷）。</p>' +
-          '<p><b>套装与变异</b>产物优先取随机材料所属套装的下一档；三件同套且该套有下一档时最多 2% 变异（其余 98% 仍是同套）；' +
+          '<p><b>套装与变异</b>产物优先取随机材料所属套装的下一档；三件同套且该套有下一档时 98% 仍是同套（2% 变异）；' +
+          '三件材料互不同套且互不同部位时变异率 5%，其余情况 2%；' +
           '变异池按目标品质：紫装「狂战 / 深海 / 机器猫」、橙装「狂战 / 怒战 / 深海 / 机器猫」、黑装「狂战 / 怒战 / 深海 / 机器猫」。该套没有下一档时从其它套装随机。</p>' +
           '<p><b>名称</b>产物名称由目标套装的对应部位决定，没有保名规则；变异时换成变异套的对应装备。</p>' +
           '<p><b>词条</b>先按星级从高到低排序，前两条必继承（橙 / 黑共 3 槽）；两件以上材料共有的词条在超过槽位时随机保留槽位数条；' +

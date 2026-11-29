@@ -77,8 +77,8 @@
     actions: {},
     resyncPending: false,
     guardInstalled: false,
-    // 主界面「消息」NEW 红点：服务端被动消息（好友验证 / 邮件 / 被挑战 / 师徒 / 留言）
-    badge: { unread: 0, leave: 0, requests: 0, total: 0, at: 0 },
+    // 主界面「消息」NEW 红点：服务端被动消息（好友验证 / 邮件 / 被挑战 / 师徒 / 留言）+ 论坛 NEW
+    badge: { unread: 0, leave: 0, requests: 0, forum: 0, total: 0, at: 0 },
     // 已本地执行、还没收到服务端确认的 sync 动作数。用来判断服务端 patch 能不能安全落盘：
     // 队列里还有后续预测时，patch 会把它们刚改的字段回滚。
     pendingPredict: 0,
@@ -229,11 +229,13 @@
     const unread = Math.max(0, Number(out && out.unread) || 0);
     const leave = Math.max(0, Number(out && out.leave) || 0);
     const requests = Math.max(0, Number(out && out.requests) || 0);
+    const forumNew = Math.max(0, Number(out && out.forum) || 0);
     S.badge = {
       unread,
       leave,
       requests,
-      total: Math.max(0, Number(out && out.total) || (unread + requests)),
+      forum: forumNew,
+      total: Math.max(0, Number(out && out.total) || (unread + requests + forumNew)),
       at: Number(at) || Date.now(),
     };
     emit('badge', S.badge);
@@ -263,7 +265,8 @@
     if (!S.ready) return null;
     const seq = ++badgeSeq;
     const leave = Math.max(0, Number(S.badge && S.badge.leave) || 0);
-    setBadge({ unread: leave, leave, requests: 0, total: leave }, Date.now());
+    const forumNew = Math.max(0, Number(S.badge && S.badge.forum) || 0);
+    setBadge({ unread: leave, leave, requests: 0, forum: forumNew, total: leave + forumNew }, Date.now());
     seenPending++;
     try {
       const out = await Net.post('/api/messages/seen', {});
@@ -271,6 +274,29 @@
       return setBadge(out, Date.now());
     } catch (e) {
       // 失败就重新问一次服务端，别让红点停在错误的清零状态；等 finally 放开 seenPending 再查。
+      setTimeout(() => { if (!seenPending) void refreshBadge(); }, 0);
+      return null;
+    } finally {
+      seenPending = Math.max(0, seenPending - 1);
+    }
+  }
+
+  // 打开论坛：只熄论坛 NEW，普通消息 / 好友验证的红点不动。
+  async function markForumSeen() {
+    if (!S.ready) return null;
+    const seq = ++badgeSeq;
+    const cur = S.badge || {};
+    const forumNew = Math.max(0, Number(cur.forum) || 0);
+    setBadge({
+      unread: cur.unread, leave: cur.leave, requests: cur.requests, forum: 0,
+      total: Math.max(0, (Number(cur.total) || 0) - forumNew),
+    }, Date.now());
+    seenPending++;
+    try {
+      const out = await Net.post('/api/forum/seen', {});
+      if (seq !== badgeSeq) return S.badge;
+      return setBadge(out, Date.now());
+    } catch (e) {
       setTimeout(() => { if (!seenPending) void refreshBadge(); }, 0);
       return null;
     } finally {
@@ -562,7 +588,7 @@
     clickGuard.clear(); syncClickGuard.clear();
     badgeSeq++;
     badgeInFlight = false;
-    S.badge = { unread: 0, leave: 0, requests: 0, total: 0, at: 0 };
+    S.badge = { unread: 0, leave: 0, requests: 0, forum: 0, total: 0, at: 0 };
     emit('logout', null);
   }
 
@@ -601,7 +627,7 @@
     bootMeta, login, register, recover, resume, logout, deleteAccount, syncState, applyPatch, adoptSave,
     call, predict, markResync, installGuards, installErrorToast,
 
-    refreshBadge, markMessagesSeen,
+    refreshBadge, markMessagesSeen, markForumSeen,
     // 读接口的薄封装（不带动作语义）。页面读默认绕过写队列：
     // 弱网下一次慢 POST 不能把好友 / 师徒 / 邮箱的 GET 全堵在身后。
     get: (path, opts) => Net.get(path, Object.assign({ parallel: true }, opts)),

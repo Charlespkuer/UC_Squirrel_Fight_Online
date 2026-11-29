@@ -200,15 +200,15 @@ test('天梯战用专属掉落表：飘出来的是属性碎片与恶魔果实�
   const shardPool=g.c.BattleDrops.poolFor('rank',50);
   assert.equal(shardPool.find(p=>p.id===77).weight,0.01,'黑凤凰碎片权重 0.01（两碎片每格合计约 0.02%）');
   assert.equal(shardPool.find(p=>p.id===78).weight,0.01,'黑圣熊碎片权重 0.01（两碎片每格合计约 0.02%）');
-  /* 属性碎片单格 0.5%；权重按其余条目反算，50 级加黑装碎片后仍约 0.5%。 */
+  /* 属性碎片单格 1%；权重按其余条目反算，50 级加黑装碎片后仍约 1%。 */
   const ladderBase=g.c.BattleDrops.ladderPool;
   const ladderTotal=ladderBase.reduce((n,p)=>n+Number(p.weight||0),0);
   const ladderRate=ladderBase.find(p=>p.id===51).weight/ladderTotal;
-  assert.ok(Math.abs(ladderRate-0.005)<0.0001,
-    '属性碎片每卡概率应压到 0.5%（实际 '+(ladderRate*100).toFixed(3)+'%）');
+  assert.ok(Math.abs(ladderRate-0.01)<0.0001,
+    '属性碎片每卡概率应为 1%（实际 '+(ladderRate*100).toFixed(3)+'%）');
   const shardTotal=shardPool.reduce((n,p)=>n+Number(p.weight||0),0);
-  assert.ok(Math.abs(shardPool.find(p=>p.id===51).weight/shardTotal-0.005)<0.0001,
-    '50 级池加黑装碎片后属性碎片仍约 0.5%');
+  assert.ok(Math.abs(shardPool.find(p=>p.id===51).weight/shardTotal-0.01)<0.0001,
+    '50 级池加黑装碎片后属性碎片仍约 1%');
   const top=g.c.BattleDrops.plan(()=>0.999999,'rank',{level:50});
   same(top.map(x=>x.id),[78,78,78],'随机数落在池尾时三格都能刷出黑圣熊碎片');
   const lowTop=g.c.BattleDrops.plan(()=>0.999999,'rank',{level:49});

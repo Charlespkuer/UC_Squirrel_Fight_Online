@@ -1,6 +1,7 @@
 'use strict';
 // server/game/enforcement.js — 账号风险分级、警告与自动封禁
-// 只读检测 + 两级处置：先警告并给 24h 观察期；观察期内继续出现脚本证据才封号/IP。
+// 只读检测 + 分级处置：先警告并给 24h 观察期；观察期内继续出现脚本证据才封号/IP；
+// 7 天内再次命中警告则直接封禁，避免脚本断线躲过到期检查、形成 warn→clear→warn 循环。
 // 测试号（dev/sim/hidden）不参与自动处置；手动解封见 server/admin-enforcement.js。
 
 const db = require('../db');
@@ -15,7 +16,26 @@ const WARN_SCORE = Math.max(1, Number(process.env.ENFORCEMENT_WARN_SCORE) || 6);
 const IP_ESCALATE_MIN = Math.max(1, Number(process.env.ENFORCEMENT_IP_ESCALATE_MIN) || 1);
 const IP_ESCALATE_WINDOW_MS = Math.max(60 * 60 * 1000, Number(process.env.ENFORCEMENT_IP_ESCALATE_WINDOW_MS) || 24 * 60 * 60 * 1000);
 const IP_BAN_REPEAT_MS = Math.max(IP_BAN_MS, Number(process.env.ENFORCEMENT_IP_BAN_REPEAT_MS) || 30 * 86400000);
-const UA_RE = /Python-urllib|HeadlessChrome|curl\/|Go-http-client|python-requests/i;
+const REPEAT_WARN_MS = Math.max(60 * 60 * 1000, Number(process.env.ENFORCEMENT_REPEAT_WARN_MS) || 7 * 86400000);
+// 只认最近 7 天还在用的非游戏客户端会话；否则一条过期会话会每天重复触发警告。
+const UA_FRESH_MS = Math.max(60 * 60 * 1000, Number(process.env.ENFORCEMENT_UA_FRESH_MS) || 7 * 86400000);
+// 单一动作占绝对多数 + 动作种类极少：人工点不出这种比例，通常是脚本循环。
+const FINGERPRINT_MIN_ACTIONS = Math.max(50, Number(process.env.ENFORCEMENT_FINGERPRINT_MIN_ACTIONS) || 200);
+const FINGERPRINT_SHARE = Math.min(1, Math.max(0.5, Number(process.env.ENFORCEMENT_FINGERPRINT_SHARE) || 0.75));
+const FINGERPRINT_MAX_KINDS = Math.max(2, Number(process.env.ENFORCEMENT_FINGERPRINT_MAX_KINDS) || 10);
+// 设备数 >20 是强信号；10-20 只给弱分，单独不足以警告。
+const DEVICE_WARN_COUNT = Math.max(1, Number(process.env.ENFORCEMENT_DEVICE_WARN_COUNT) || 10);
+const NEW_HEAVY_MS = 3 * 86400000;
+const NEW_HEAVY_ACTIONS = 200;
+const IP_CLUSTER_BANNED = 2;
+
+const SCRIPT_UA_TOKENS = Object.freeze([
+  'Python-urllib', 'python-requests', 'aiohttp', 'httpx', 'HeadlessChrome',
+  'curl/', 'Go-http-client', 'okhttp', 'Java/', 'libwww-perl', 'Wget/',
+  'node-fetch', 'axios', 'PostmanRuntime',
+]);
+const SCRIPT_UA_SQL = SCRIPT_UA_TOKENS.map(() => 'ua LIKE ?').join(' OR ');
+
 
 function ensureSchema() {
   db.handle().exec(`
@@ -60,11 +80,8 @@ function json(text, fallback) {
 }
 function shortUa(value) {
   const ua = String(value || '');
-  if (/Python-urllib/i.test(ua)) return 'Python-urllib（非游戏客户端）';
-  if (/HeadlessChrome/i.test(ua)) return 'HeadlessChrome（无头浏览器）';
-  if (/curl\//i.test(ua)) return 'curl（命令行客户端）';
-  if (/Go-http-client/i.test(ua)) return 'Go-http-client（脚本客户端）';
-  return ua.slice(0, 60);
+  const token = SCRIPT_UA_TOKENS.find((t) => ua.toLowerCase().includes(t.toLowerCase()));
+  return token ? token + '（非游戏客户端）' : ua.slice(0, 60);
 }
 function log(accountId, action, reason, evidence, ip) {
   db.run('INSERT INTO enforcement_log(account_id,action,reason,evidence,ip,created_at) VALUES (?,?,?,?,?,?)',
@@ -119,8 +136,17 @@ function banAccount(accountId, risk, at) {
                 account_id=excluded.account_id, created_at=excluded.created_at`,
         ip, at + IP_BAN_MS, reason, id, at);
     }
-    db.run(`UPDATE account_watch SET status='banned', banned_at=?, ban_reason=?, evidence=?, updated_at=?
-            WHERE account_id = ?`, at, reason, evidence, at, id);
+    // 直接封禁时可能还没有 watch 行（如 7 天内重复警告），用 upsert；已有 warned 行的警告时间保留。
+    db.run(
+      `INSERT INTO account_watch(account_id,status,score,reasons,evidence,warned_at,warn_until,evidence_at,banned_at,ban_reason,updated_at)
+       VALUES (?, 'banned', ?, ?, ?, 0, 0, ?, ?, ?, ?)
+       ON CONFLICT(account_id) DO UPDATE SET
+         status='banned', score=excluded.score, reasons=excluded.reasons, evidence=excluded.evidence,
+         evidence_at=excluded.evidence_at, banned_at=excluded.banned_at,
+         ban_reason=excluded.ban_reason, updated_at=excluded.updated_at`,
+      id, Math.max(0, Number(risk.score) || 0), JSON.stringify(risk.reasons || []), evidence,
+      Number(risk.evidenceAt) || at, at, reason, at
+    );
     log(id, 'ban', reason, risk.evidence, ips.map((x) => x.ip).join(','));
   });
   return { accountId: id, reason, ips: ips.map((x) => x.ip) };
@@ -129,8 +155,8 @@ function banAccount(accountId, risk, at) {
 function evaluate(at) {
   const excluded = excludedIds(at);
   const uaRows = db.all(`SELECT account_id, ua, MAX(last_seen) last_seen FROM sessions
-    WHERE expires_at > ? AND ua <> '' AND (ua LIKE '%Python-urllib%' OR ua LIKE '%HeadlessChrome%' OR ua LIKE '%curl/%' OR ua LIKE '%Go-http-client%')
-    GROUP BY account_id`, at);
+    WHERE expires_at > ? AND last_seen >= ? AND ua <> '' AND (${SCRIPT_UA_SQL})
+    GROUP BY account_id`, at, at - UA_FRESH_MS, ...SCRIPT_UA_TOKENS.map((t) => '%' + t + '%'));
   const uaMap = new Map(uaRows.map((r) => [Number(r.account_id), r]));
   const devRows = db.all(`SELECT account_id, COUNT(*) total,
       SUM(CASE WHEN bound_at >= ? THEN 1 ELSE 0 END) d1h,
@@ -148,7 +174,30 @@ function evaluate(at) {
     cur.count++; cur.max = Math.max(cur.max, Number(r.n) || 0); cur.last = Math.max(cur.last, Number(r.last) || 0);
     burstMap.set(id, cur);
   }
-  const accounts = db.all(`SELECT a.id,a.name,a.tag,a.banned FROM accounts a
+  // 7 天动作指纹：一个动作占绝对多数且动作种类极少。
+  const actionMap = new Map();
+  for (const r of db.all(`SELECT account_id, name, COUNT(*) n, MAX(created_at) last
+      FROM action_log WHERE created_at >= ? GROUP BY account_id, name`, at - 7 * 86400000)) {
+    const id = Number(r.account_id);
+    const cur = actionMap.get(id) || { total: 0, kinds: 0, topName: '', topN: 0, last: 0 };
+    const n = Number(r.n) || 0;
+    cur.total += n; cur.kinds += 1;
+    if (n > cur.topN) { cur.topN = n; cur.topName = String(r.name || ''); }
+    cur.last = Math.max(cur.last, Number(r.last) || 0);
+    actionMap.set(id, cur);
+  }
+  const priorMap = new Map(db.all(`SELECT account_id, MAX(created_at) last FROM enforcement_log
+    WHERE action IN ('warn', 'warn_manual') AND created_at >= ? GROUP BY account_id`, at - REPEAT_WARN_MS)
+    .map((r) => [Number(r.account_id), Number(r.last) || 0]));
+  // 与已封账号共用同一个精确 IP 的账号数；只作为弱信号，移动网络共享出口不会单独触发。
+  const ipMap = new Map(db.all(`SELECT ai.account_id, COUNT(DISTINCT b.id) n
+    FROM account_ips ai
+    JOIN account_ips bi ON bi.ip = ai.ip
+    JOIN accounts b ON b.id = bi.account_id AND b.banned = 1
+    WHERE ai.ip <> '' AND b.id <> ai.account_id
+    GROUP BY ai.account_id`)
+    .map((r) => [Number(r.account_id), Number(r.n) || 0]));
+  const accounts = db.all(`SELECT a.id,a.name,a.tag,a.banned,a.created_at FROM accounts a
     WHERE a.banned = 0 AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id=a.id)
       AND NOT EXISTS (SELECT 1 FROM simulated_accounts s WHERE s.account_id=a.id)
       AND NOT EXISTS (SELECT 1 FROM hidden_accounts h WHERE h.account_id=a.id AND h.hidden_until > ?)`, at);
@@ -157,7 +206,9 @@ function evaluate(at) {
     const id = Number(a.id);
     if (excluded.has(id)) continue;
     const ua = uaMap.get(id), dev = devMap.get(id) || { total: 0, d1h: 0, d24h: 0, last_bound: 0 };
-    const burst = burstMap.get(id);
+    const burst = burstMap.get(id), act = actionMap.get(id);
+    const priorWarn = priorMap.get(id) || 0;
+    const ipBanned = ipMap.get(id) || 0;
     let score = 0; const reasons = []; let evidenceAt = 0;
     const evidence = {};
     if (ua) {
@@ -169,6 +220,11 @@ function evaluate(at) {
     if (Number(dev.total) > 20) {
       score += 6;
       reasons.push('累计绑定 ' + Number(dev.total) + ' 个设备标识（浏览器弱标识可被脚本批量生成）');
+      evidenceAt = Math.max(evidenceAt, Number(dev.last_bound) || 0);
+      evidence.devicesTotal = Number(dev.total);
+    } else if (Number(dev.total) >= DEVICE_WARN_COUNT) {
+      score += 2;
+      reasons.push('累计绑定 ' + Number(dev.total) + ' 个设备标识');
       evidenceAt = Math.max(evidenceAt, Number(dev.last_bound) || 0);
       evidence.devicesTotal = Number(dev.total);
     }
@@ -184,6 +240,31 @@ function evaluate(at) {
       reasons.push('过去 1 小时出现 ' + burst.count + ' 个秒级批量操作（同一秒 ≥5 次）');
       evidenceAt = Math.max(evidenceAt, burst.last);
       evidence.bursts = burst.count; evidence.burstMax = burst.max;
+    }
+    if (act && act.total >= FINGERPRINT_MIN_ACTIONS && act.topN / act.total >= FINGERPRINT_SHARE
+      && act.kinds <= FINGERPRINT_MAX_KINDS) {
+      score += 4;
+      reasons.push('7 天内 ' + act.total + ' 次动作中「' + act.topName + '」占 '
+        + Math.round(act.topN / act.total * 100) + '%，仅 ' + act.kinds + ' 种动作');
+      evidenceAt = Math.max(evidenceAt, act.last);
+      evidence.actionFingerprint = { total: act.total, top: act.topName, topN: act.topN, kinds: act.kinds };
+    }
+    if (priorWarn) {
+      score += 2;
+      reasons.push('7 天内已有警告记录');
+      evidence.priorWarnAt = priorWarn;
+    }
+    if (ipBanned >= IP_CLUSTER_BANNED) {
+      score += 2;
+      reasons.push('与 ' + ipBanned + ' 个已封账号共用 IP');
+      evidence.ipBannedAccounts = ipBanned;
+    }
+    if (Number(a.created_at) && at - Number(a.created_at) <= NEW_HEAVY_MS
+      && act && act.total >= NEW_HEAVY_ACTIONS) {
+      score += 2;
+      reasons.push('新账号 3 天内 ' + act.total + ' 次动作');
+      evidenceAt = Math.max(evidenceAt, act.last);
+      evidence.newAccountActions = act.total;
     }
     if (score >= WARN_SCORE && reasons.length) out.push({ accountId: id, name: a.name, tag: a.tag, score, reasons, evidenceAt, evidence });
   }
@@ -249,6 +330,18 @@ function escalateIps(at, dry, risks) {
   return out;
 }
 
+// 7 天内已有警告（含人工）→ 第二次命中直接封，不再进新一轮 24h 观察。
+function priorWarnAt(accountId, at) {
+  const row = db.get(
+    `SELECT created_at FROM enforcement_log
+      WHERE account_id = ? AND action IN ('warn', 'warn_manual')
+        AND created_at >= ? AND created_at <= ?
+      ORDER BY created_at DESC, id DESC LIMIT 1`,
+    Number(accountId), at - REPEAT_WARN_MS, at
+  );
+  return row ? Number(row.created_at) || 0 : 0;
+}
+
 function scan(opts) {
   const at = now();
   const dry = !!(opts && opts.dry) || DRY_RUN;
@@ -273,6 +366,13 @@ function scan(opts) {
       continue;
     }
     if (risk && risk.score >= WARN_SCORE) {
+      const prior = priorWarnAt(id, at);
+      if (prior) {
+        risk.reasons = (risk.reasons || []).concat('7 天内重复警告');
+        risk.evidence = Object.assign({}, risk.evidence || {}, { repeatWarnAt: prior });
+        result.banned.push(dry ? { accountId: id, dry: true, risk } : banAccount(id, risk, at));
+        continue;
+      }
       if (!dry) { writeWatch(id, risk, at); result.warned.push({ accountId: id, score: risk.score, reasons: risk.reasons }); }
       else result.warned.push({ accountId: id, score: risk.score, reasons: risk.reasons, dry: true });
     }
@@ -353,6 +453,8 @@ function startScheduler() {
 function stopScheduler() { if (timer) { clearInterval(timer); timer = null; } }
 
 module.exports = {
-  QQ_GROUP, GRACE_MS, IP_BAN_MS, IP_ESCALATE_MIN, IP_ESCALATE_WINDOW_MS, IP_BAN_REPEAT_MS, WARN_SCORE, evaluate, scan, escalateIps, statusFor, ipBanFor, banExtra,
+  QQ_GROUP, GRACE_MS, IP_BAN_MS, IP_ESCALATE_MIN, IP_ESCALATE_WINDOW_MS, IP_BAN_REPEAT_MS, REPEAT_WARN_MS,
+  UA_FRESH_MS, FINGERPRINT_MIN_ACTIONS, FINGERPRINT_SHARE, FINGERPRINT_MAX_KINDS, DEVICE_WARN_COUNT,
+  WARN_SCORE, evaluate, scan, escalateIps, statusFor, ipBanFor, banExtra,
   startScheduler, stopScheduler, banAccount, warnAccount, clearWatch, alerts, health,
 };

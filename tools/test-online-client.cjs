@@ -307,6 +307,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
     '决赛经验与冠军金杯都要进原版战果页');
   assert.equal(arenaOpts.resultNote,'','经验场已经有经验数字，不重复写文字；金杯走奖励格');
   assert.equal(arenaSpec.arenaSubtitle,'获得冠军','决赛冠军不能再写「进入下一轮」');
+  assert.equal(arenaSpec.goldCup,1,'竞技场冠军要在最终战果页带出金杯数量');
   assert.ok(/经验 \+150/.test(arenaSpec.text) && !/获得冠军/.test(arenaSpec.text),'名次进副标题，正文不重复');
   /* 碎片 / 幻兽竞技场没有经验格：战果页用一行文字写名次奖励（用户 2026-11）。 */
   await arenaFight({phase:'final',position:0,win:true,exp:0,ups:[],shards:8,hatch:0,goldCup:1,gem:null,buffNote:'',title:'冠军'});

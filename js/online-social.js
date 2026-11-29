@@ -141,6 +141,8 @@
   function forum() {
     const c = C();
     if (!c || !c.modal || !O.ready) return;
+    // 打开论坛即清论坛 NEW（周报 / 我的帖子被回复）；普通消息红点不受影响。
+    if (O.markForumSeen) { try { void O.markForumSeen(); } catch (e) {} }
     const token = Net.token(), accountId = Number((Net.account() || {}).accountId);
     const modal = c.modal('松鼠论坛', '<div class="online-forum" aria-live="polite"></div>', [], { small: false });
     if (modal.element && modal.element.classList) modal.element.classList.add('forum-dialog');

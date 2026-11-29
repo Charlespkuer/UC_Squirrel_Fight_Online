@@ -211,6 +211,8 @@
       dot: null,
       buffFlat: { power: 0, agility: 0, speed: 0 },
       mech, mods,
+      // 首领身份要带进战斗体：狼牙棒被闪避仍挂 DOT 只对狼王开放（`campaign_wolf`）。
+      campaign: f.campaign && typeof f.campaign === 'object' ? Object.assign({}, f.campaign) : null,
 
       practice: !!f.practice,
       practiceRounds: Math.max(0, Math.floor(Number(f.practiceRounds) || 0)),
@@ -1212,7 +1214,7 @@
     pushRound(r);
   }
   function battleNpcMechTurnStart(S, att, def) {
-    const { freezeIfHit } = S;
+    const { freezeIfHit, pushRound, practiceHurt } = S;
     if (att.mech.includes('berserk') && !att.mechState.berserk && att.hp > 0 && att.hp < att.maxHp * 0.5) {
       att.mechState.berserk = true;
       att.buffFlat.power += att.power;
@@ -1254,14 +1256,24 @@
       def.healMul = 0;
       if (acts % 3 === 0 && def.hp > 0) {
         const drain = Math.max(1, Math.round(def.hp * 0.1));
-        def.hp = Math.max(0, def.hp - drain);
+        // 吸血也要落一条可见回合：否则玩家只看到血条掉，没有红字。
+        const drainRound = { attacker: att.side, action: 'dot', dmg: drain,
+          noteText: '枯泉·吸血', noteSide: att.side };
+        if (def.practice) practiceHurt(def, drain);
+        else def.hp = Math.max(0, def.hp - drain);
+        tryDeathSave(def, drainRound);
+        const before = att.hp;
         att.hp = Math.min(att.maxHp, att.hp + drain);
-        att.pendingNote = (att.pendingNote ? att.pendingNote + '·' : '') + '枯泉·吸血';
+        if (att.hp > before) drainRound.heal = att.hp - before;
+        pushRound(drainRound);
       }
     }
     if (att.mech.includes('trialMoss') && att.hp > 0 && att.hp < att.maxHp) {
-      att.hp = Math.min(att.maxHp, att.hp + Math.max(1, Math.round(att.maxHp * 0.06)));
-      att.pendingNote = (att.pendingNote ? att.pendingNote + '·' : '') + '苔甲再生';
+      const heal = Math.min(att.maxHp - att.hp, Math.max(1, Math.round(att.maxHp * 0.06)));
+      if (heal > 0) {
+        att.hp += heal;
+        pushRound({ attacker: att.side, action: 'regen', heal, noteText: '苔甲再生', noteSide: att.side });
+      }
     }
   }
   function battleNpcMechAfter(S, att, def) {
@@ -1400,29 +1412,21 @@
     if (counter.reboundHurt) r.counterRebound = counter.reboundHurt;
     if (counter.thornsDmg) r.counterThorns = counter.thornsDmg;
   }
-  // 狼牙棒（12）的 DOT：命中或被闪避都按 35% 挂；先补一跳，之后仍跳 4 回合。
+  // 狼牙棒（12）的 DOT：命中才按 35% 挂（狼王进攻时被闪避也挂），之后跳 4 回合；
+  // 命中那一跳并进本体伤害（调用方加 `r.dmg`），不再单推一条 dot 回合。
   function battleApplyClubDot(S, def, w, r) {
-    const { rounds, petDotRounds } = S;
+    const { petDotRounds } = S;
     if (!def || def.hp <= 0 || !chance(35)) return 0;
     const dmg = weaponEffect(w, 4, 3) + trueW(w, 'dot');
     def.dot = { dmg: dmg, rounds: petDotRounds(def, 4) };
     r.dotApplied = true;
     return dmg;
   }
-  function battleClubDotFirstTick(S, def, dmg) {
-    const { pushRound } = S;
-    if (!def || !(dmg > 0) || def.hp <= 0) return 0;
-    def.hp -= dmg;
-    const dotRound = { attacker: def.side, action: 'dot', dmg: dmg, selfDot: true, clubFirstTick: true };
-    tryDeathSave(def, dotRound);
-    pushRound(dotRound);
-    return dmg;
-  }
   // ---- 玩家武器 / 技能动作 ----
   function battlePlayerLikeAction(S, att, def, followup) {
     const {
       pendingImmediate, rules, pushRound, queueImmediate, applyDamage, markDodge, petDotRounds,
-      maybeCounter, applyClubDot, clubDotFirstTick,
+      maybeCounter, applyClubDot,
     } = S;
     const r = { attacker: att.side };
     const forcedThrow = ONLINE_COMBAT && followup && followup.reason === 'doubleThrow' ? followup.weapon : null;
@@ -1543,18 +1547,16 @@
       const mustHit = [9, 15].includes(w.id) || att.mustHitNext ||
         (boosted && Number(att.mods.weaponBoostMustHit) > 0);
       att.mustHitNext = false;
+      // 狼王（征战 / 塔内）例外：它的狼牙棒被闪避也照常给对手挂 DOT；其余角色闪避不挂。
+      const wolfClubDodgeDot = w.id === 12 && !!(att.campaign && att.campaign.id === 'campaign_wolf');
       if (w.id === 10) def.meteorDodge = 20;
       let dodgePct = dodgeChance(att, def);
       if (!mustHit && chance(dodgePct)) {
-        // 狼牙棒擦到也挂流血：DOT 判定不跟命中走，闪避照样掷 35%。
-        const clubFirstTick = w.id === 12 ? applyClubDot(def, w, r) : 0;
+        // 闪避不挂 DOT；狼王进攻例外只挂 DOT，不补首跳。
+        if (wolfClubDodgeDot) applyClubDot(def, w, r);
         markDodge(r, def);
         grantFreeTurn();
         pushRound(r);
-        if (clubFirstTick > 0) {
-          clubDotFirstTick(def, clubFirstTick);
-          followupBlocked = pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def);
-        }
         att.weaponBoostImmune = false;
         if (r.actAgain && att.hp > 0 && def.hp > 0 && !followupBlocked && !pendingImmediate.some((x) => x.actor === att)) queueImmediate({ actor: att, reason: 'freeAction' });
         queueExtraThrow();
@@ -1629,7 +1631,13 @@
         if (w.id === 5) { def.debuffs.agility = Math.max(def.debuffs.agility, weaponEffect(w, 10, 2) * dropMul); r.debuffText = '敏捷降低！'; r.debuffStat = 'agility'; }
         if (w.id === 6) { def.debuffs.speed = Math.max(def.debuffs.speed, weaponEffect(w, 10, 2) * dropMul); r.debuffText = '速度降低！'; r.debuffStat = 'speed'; }
         if (w.id === 8) { def.debuffs.power = Math.max(def.debuffs.power, weaponEffect(w, 10, 1) * dropMul); r.debuffText = '力量降低！'; r.debuffStat = 'power'; }
-        if (w.id === 12) clubFirstTick = applyClubDot(def, w, r);
+        // 被闪避 / 先机预判 / 风影身法归零的一手不算命中，狼牙棒 DOT 一起不挂；
+        // 狼王例外：闪避仍挂 DOT，但没有本体伤害，不补首跳。
+        if (w.id === 12 && !r.dodge && !r.firstDodge && !r.firstHitZero) {
+          clubFirstTick = applyClubDot(def, w, r);
+        } else if (wolfClubDodgeDot) {
+          applyClubDot(def, w, r);
+        }
         if (w.id === 13 && chance(weaponEffect(w, 10, 3, 3) + trueW(w, 'stun'))) { def.stun = Math.max(def.stun, petDotRounds(def, 1)); r.stunApplied = true; }
         if (w.id === 16 && chance(weaponEffect(w, 10, 4, 4) + trueW(w, 'silence'))) { def.silence = Math.max(def.silence, petDotRounds(def, 4)); r.silenceApplied = true; }
       }
@@ -1642,14 +1650,16 @@
       }
       if (w.id === 17 && att.hp > 0) { const self = Math.round(att.hp * 0.1); att.hp -= self; r.selfBurn = self; tryDeathSave(att, r); }
       maybeCounter(att, def, r, (w.type === '近战' && w.id !== 2) ? 'melee' : 'ranged');
+      // 狼牙棒首跳并进这一拍的本体伤害：`dmg` / `hpAfter` 一起落，回放只飘一个数。
+      if (clubFirstTick > 0 && def.hp > 0) {
+        def.hp -= clubFirstTick;
+        r.dmg += clubFirstTick;
+        tryDeathSave(def, r);
+      }
       // 反击 / 反伤也可能在这一拍把对手打进装死，追加行动要按最终队列判断。
       followupBlocked = pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def);
       grantFreeTurn();
       pushRound(r);
-      if (clubFirstTick > 0) {
-        clubDotFirstTick(def, clubFirstTick);
-        followupBlocked = pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def);
-      }
       att.weaponBoostImmune = false;
       if (r.combo) {
         // 装死抢到下一手时不再补这一下（与双投同口径），否则装死等于白触发。
@@ -1858,6 +1868,22 @@
     let actions = 0;
     let lastApActor = null, apRun = 0;
 
+    // 持续伤害在单位自己行动前跳一次；`extra` 用于木桩这种永远不会轮到自己的目标。
+    const tickDot = (unit, extra) => {
+      if (!unit || !unit.dot) return false;
+      const dotDmg = unit.dot.pct ? Math.max(1, Math.round(unit.hp * unit.dot.pct)) : unit.dot.dmg;
+      // 木桩生命最低为 1，不能被 DOT 打死（与 `practiceHurt` 同口径）。
+      if (unit.practice) unit.hp = Math.max(1, unit.hp - dotDmg);
+      else unit.hp -= dotDmg;
+      const dotRound = { attacker: unit.side, action: 'dot', dmg: dotDmg, selfDot: true };
+      if (extra) dotRound.isRound = 0;
+      tryDeathSave(unit, dotRound);
+      pushRound(dotRound);
+      unit.dot.rounds--;
+      if (unit.dot.rounds <= 0) unit.dot = null;
+      return unit.hp <= 0;
+    };
+
     // 开局先手 / E17 直接赢：在进入主循环前就落回合，回放第一拍能看到。
     if (A.mods && A.mods.openStrikePct && B.hp > 1) {
       const dmg = Math.max(1, Math.round(B.maxHp * Number(A.mods.openStrikePct)));
@@ -1953,6 +1979,9 @@
       actor.turnSkills = {};
       for (const cdId of Object.keys(actor.skillCd || {})) if (actor.skillCd[cdId] > 0) actor.skillCd[cdId]--;
 
+      // 练功木桩永远不会轮到自己的回合，DOT 改在玩家每次正常行动前补跳一次。
+      if (practice && practice === def && !followup) tickDot(def, { extra: true });
+
       if (def.practice && def.hp < def.maxHp) {
         const heal = Math.max(0, def.maxHp - def.hp);
         def.hp = def.maxHp;
@@ -2000,16 +2029,7 @@
         pushRound({ attacker: actor.side, action: 'regen', heal, noteText: actor.mech.includes('regen') ? '百草回春' : '回复' });
         if (B.hp <= 0 || A.hp <= 0) break;
       }
-      if (actor.dot) {
-        const dotDmg = actor.dot.pct ? Math.max(1, Math.round(actor.hp * actor.dot.pct)) : actor.dot.dmg;
-        actor.hp -= dotDmg;
-        const dotRound = { attacker: actor.side, action: 'dot', dmg: dotDmg, selfDot: true };
-        tryDeathSave(actor, dotRound);
-        pushRound(dotRound);
-        actor.dot.rounds--;
-        if (actor.dot.rounds <= 0) actor.dot = null;
-        if (actor.hp <= 0) break;
-      }
+      if (tickDot(actor)) break;
       if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); if (!followup) tickRestrictions(actor); tickOnlineStrips(); continue; }
       if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); if (!followup) tickRestrictions(actor); tickOnlineStrips(); continue; }
 
@@ -2114,7 +2134,6 @@
     S.npcAction = (att, def) => battleNpcAction(S, att, def);
     S.maybeCounter = (att, def, r, trigger) => battleMaybeCounter(S, att, def, r, trigger);
     S.applyClubDot = (def, w, r) => battleApplyClubDot(S, def, w, r);
-    S.clubDotFirstTick = (def, dmg) => battleClubDotFirstTick(S, def, dmg);
     // 玩家动作 / 回合限制
     S.playerLikeAction = (att, def, followup) => battlePlayerLikeAction(S, att, def, followup);
     S.tickRestrictions = (actor) => battleTickRestrictions(S, actor);

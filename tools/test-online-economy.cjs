@@ -242,7 +242,7 @@ test('联机融合：橙装封顶 3 条，黑装四对共有词条才出 4 条',
   }
 });
 
-test('联机融合部位按三件材料抽取，变异阈值为 2%', () => {
+test('联机融合部位按三件材料抽取，同套材料变异阈值为 2%', () => {
   function run(draws) {
     freshSave({level:60});
     const gear = [201,202,203].map(id => State.addGear(id,[{id:1,level:2}]));
@@ -259,6 +259,24 @@ test('联机融合部位按三件材料抽取，变异阈值为 2%', () => {
   assert.strictEqual(uext.filter((e) => e.id === 1).length, 1, '同名词条只保留一条');
   assert.strictEqual(uext.find((e) => e.id === 1).level, 3, '继承的 1 号应升到 3 星');
   assert.strictEqual(new Set(uext.map((e) => e.id)).size, 3, '剩余槽位补随机词条，不能重复');
+});
+
+test('联机融合：三件互不同套且互不同部位时变异阈值升到 5%', () => {
+  /* 固定随机流：第一枪选材料部位，第二枪掷变异。 */
+  function run(ids, draws) {
+    freshSave({ level: 60 });
+    const gear = ids.map((id) => State.addGear(id));
+    const old = Math.random; let i = 0;
+    try { Math.random = () => (i < draws.length ? draws[i++] : 0.9); return State.mergeGears(gear.map((g) => g.key)); }
+    finally { Math.random = old; }
+  }
+  /* 狂战铠甲 / 深海拳套 / 机器猫头：三个套装家族、三个不同部位。 */
+  const near = run([203, 190, 193], [0.9, 0.049]);
+  assert.strictEqual(near.ok, true, near.msg || '融合应成功');
+  assert.strictEqual(near.gear.mutant, true, '5% 边界内应变异');
+  assert.strictEqual(run([203, 190, 193], [0.9, 0.05]).gear.mutant, false, '5% 边界外不变异');
+  /* 两件同套 + 一件异套：部位仍互不相同，但不算散布，保持 2%。 */
+  assert.strictEqual(run([203, 201, 190], [0.9, 0.03]).gear.mutant, false, '有同套材料时仍按 2%');
 });
 
 test('深海/机器猫 q3 与普通黑装上位进字典，融合能产出稀有与同套黑装', () => {

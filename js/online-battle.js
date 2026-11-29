@@ -221,6 +221,7 @@
         recruit: s.recruit === true,
         exp: Number(s.exp) || 0,
         gold: Number(s.gold) || 0,
+        goldCup: Number(s.goldCup) || 0,
         ups: s.ups || [],
         note: s.note || '',
         text: s.text || '',
@@ -613,7 +614,8 @@
       title: rw.phase === 'semi' ? '竞技场 · 半决赛结果' : '竞技场 · ' + (rw.title || '名次'),
       player: resp.me, foe: resp.foe,
       arenaSubtitle: rw.phase === 'semi' ? '' : '获得' + (rw.title || '名次'),
-      win: !!arena.win, exp: rw.exp, gold: 0, ups: [...(rw.ups || []), ...pickupUps].sort((a, b) => a.level - b.level),
+      win: !!arena.win, exp: rw.exp, gold: 0, goldCup: rw.goldCup,
+      ups: [...(rw.ups || []), ...pickupUps].sort((a, b) => a.level - b.level),
       text: lines.join('\u3000'), actions, onClose: back,
     });
     O.emit('battle', resp);

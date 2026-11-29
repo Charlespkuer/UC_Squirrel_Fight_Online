@@ -9,6 +9,7 @@ const settlement = require('../game/settlement');
 const fight = require('../game/fight');
 const vip = require('../game/vip');
 const serverMail = require('../game/server-mail');
+const forum = require('../game/forum');
 const { fail, rateLimit, clientIp } = require('../http');
 const { config } = require('../config');
 
@@ -197,7 +198,9 @@ function badgeCounts(accountId) {
     'SELECT COUNT(*) AS c FROM friend_requests WHERE to_id = ? AND created_at > ?',
     me, requestsSeenAt
   ).c || 0);
-  return { unread, leave, requests, total: unread + requests };
+  // 论坛 NEW 也算消息 NEW：主界面「消息」和消息页的论坛按钮靠同一份 badge。
+  const forumNew = forum.unreadFlag(me) ? 1 : 0;
+  return { unread, leave, requests, forum: forumNew, total: unread + requests + forumNew };
 }
 
 module.exports = {
@@ -242,6 +245,17 @@ module.exports = {
         me, ts, ts
       );
     });
+    return Object.assign({ ok: true }, badgeCounts(me), { seenAt: ts });
+  },
+
+  // 打开论坛时调用：论坛 NEW（周报 / 我的帖子被回复）只认 seen_at，与消息已读互不影响。
+  forumSeen(ctx) {
+    const me = Number(ctx.account.id), ts = Date.now();
+    db.run(
+      `INSERT INTO forum_seen (account_id, seen_at) VALUES (?,?)
+       ON CONFLICT(account_id) DO UPDATE SET seen_at = excluded.seen_at`,
+      me, ts
+    );
     return Object.assign({ ok: true }, badgeCounts(me), { seenAt: ts });
   },
 

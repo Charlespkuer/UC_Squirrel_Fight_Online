@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 /* 天梯周奖励新口径：换周时冻结上周日 23:59 的最终名次，下一周只按这份快照结算。
-   覆盖：名次/场次/超过人机、隐身双榜、旧周已领过不重复、没参赛无记录、积分照常减半。 */
+   覆盖：名次/场次/超过人机、隐身双榜、旧周已领过不重复、没参赛无记录、积分按换周曲线结算、
+   换周积分快照与论坛自动周报（排除隐身/开发者）。 */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -15,15 +16,18 @@ db.open({ dir });
 const runtime = require(path.join(ROOT, 'server', 'game', 'runtime.js'));
 const store = require(path.join(ROOT, 'server', 'game', 'store.js'));
 const settlement = require(path.join(ROOT, 'server', 'game', 'settlement.js'));
+const forum = require(path.join(ROOT, 'server', 'game', 'forum.js'));
 const visibility = require(path.join(ROOT, 'server', 'game', 'visibility.js'));
 runtime.boot();
 
 let seq = 0;
 function makeAccount(name, level) {
   const ts = Date.now();
+  seq += 1;
   db.run(`INSERT INTO accounts (name,tag,pass_hash,pass_salt,recovery_hash,created_at,last_seen)
-          VALUES (?,?,?,?,?,?,?)`, name, String(++seq).padStart(4, '0'), 'x', 'y', 'z', ts, ts);
+          VALUES (?,?,?,?,?,?,?)`, name, String(seq).padStart(4, '0'), 'x', 'y', 'z', ts, ts);
   const id = Number(db.get('SELECT id FROM accounts WHERE name = ?', name).id);
+  db.run('INSERT INTO player_ids (account_id, player_id) VALUES (?,?)', id, 100000 + seq);
   store.createSave(id, name);
   store.runOnSave(id, ({ save }) => { save.level = level; });
   return id;
@@ -40,9 +44,15 @@ try {
   assert.ok(current > prev, '周键必须递增');
   const A = makeAccount('终榜甲', 40);
   const B = makeAccount('终榜乙', 40);
-  const C = makeAccount('终榜丙', 40);
-  const D = makeAccount('终榜隐身', 40);
-  const E = makeAccount('终榜新号', 40);
+  const C = makeAccount('终榜丙', 42);
+  const D = makeAccount('终榜隐身', 41);
+  const E = makeAccount('终榜新号', 35);
+  // B 登记为开发者、D 隐身：周报与积分快照都必须排除他们。
+  db.run('INSERT INTO dev_accounts (account_id,label,note,created_at) VALUES (?,?,?,?)',
+    B, '测试开发者', '周报应排除', Date.now());
+  // 一个脚本封禁号：只用于周报末尾的“已封禁脚本账号”计数，不进榜。
+  db.run(`INSERT INTO accounts (name,tag,pass_hash,pass_salt,recovery_hash,created_at,last_seen,banned,ban_reason)
+          VALUES (?,?,?,?,?,?,?,1,?)`, '终榜已封脚本', '9999', 'x', 'y', 'z', Date.now(), Date.now(), '自动封禁：测试脚本');
 
   // 周一第一次请求时人机还是旧周的 300 分；capture 必须看到这份，而不是新周重置后的分数。
   settlement.ensureBots(current);
@@ -52,6 +62,9 @@ try {
   setRating(C, prev, 450, 2, 2);
   setRating(D, prev, 900, 2, 1);
   visibility.setHidden([D], Date.now() + 86400000, 'test');
+  // 上周的注册总数（再上一周的落库值），换周时拿来对比“上周”。
+  db.run('INSERT INTO ladder_week_stats (week,payload,created_at) VALUES (?,?,?)',
+    settlement.previousWeekKey(prev), JSON.stringify({ accountsTotal: 3 }), Date.now());
   db.run("UPDATE meta SET value = ? WHERE key = 'rank_week'", prev);
   // 旧口径下已经领过这一周的奖：换周后同一周不能再发一次。
   db.run('INSERT INTO rank_awards (account_id, week, rank, cups, created_at) VALUES (?,?,1,?,?)',
@@ -100,12 +113,50 @@ try {
   assert.equal(settlement.claimRankAward(A).already, true, '同周只能领一次');
 
   const currentRating = db.get('SELECT * FROM ratings WHERE account_id = ? AND season = ?', A, current);
-  assert.ok(currentRating && currentRating.score === 400 && currentRating.wins === 0 && currentRating.losses === 0,
-    '换周仍照常把积分减半、胜负清零：' + JSON.stringify(currentRating));
+  assert.ok(currentRating && currentRating.score === 262 && currentRating.wins === 0 && currentRating.losses === 0,
+    '换周按曲线结算积分、胜负清零：' + JSON.stringify(currentRating));
+  // ≤100 不动；100-300 折半超出部分；>300 连续压进 200-299（最高 299）；隔两周连续套两次。
+  assert.deepEqual(
+    [100, 101, 200, 300, 301, 800, 100000].map((v) => settlement.weekResetScore(v)),
+    [100, 100, 150, 200, 200, 262, 299], '换周曲线边界');
+  assert.equal(settlement.weekResetScore(400, 2), 162, '隔两周按连续两次结算');
+
+  // 换周时截一份每段前 10 积分快照，并由系统账号在论坛自动发周报：排除隐身（D）与开发者（B）。
+  const snap = db.all('SELECT division, rank, name, score FROM ladder_week_top WHERE week = ? ORDER BY division, rank', prev);
+  assert.deepEqual(
+    snap.map((r) => [r.division, Number(r.rank), r.name, Number(r.score)]),
+    [['d40', 1, '终榜甲', 800], ['d40', 2, '终榜丙', 450]], '积分快照要排除隐身与开发者');
+  const report = db.get(
+    `SELECT p.*, a.name AS author_name FROM forum_posts p JOIN accounts a ON a.id = p.author_id
+      WHERE p.author_id = (SELECT id FROM accounts WHERE name = ?) AND p.request_key = ?`,
+    forum.LADDER_REPORT_AUTHOR, 'ladder-report:' + prev);
+  assert.ok(report, '换周必须自动发天梯周报');
+  assert.equal(report.author_name, forum.LADDER_REPORT_AUTHOR);
+  assert.ok(forum.isAdmin(report.author_id), '周报作者要有论坛管理员身份');
+  assert.match(report.title, new RegExp(prev));
+  assert.match(report.body, /1\. 终榜甲 800 分/);
+  assert.match(report.body, /2\. 终榜丙 450 分/);
+  assert.ok(!report.body.includes('终榜乙') && !report.body.includes('终榜隐身'), '周报正文不能出现隐身/开发者');
+  assert.ok(!/已排除|不含隐身|每段取前/.test(report.body), '周报正文不写排除/取前 10 名的说明');
+  assert.ok(/各分区天梯积分排名前十玩家公示：/.test(report.body) && /全服玩家数据概况：/.test(report.body),
+    '天梯/玩家板块都要有一句引言');
+  // 玩家板块：注册总数（开发者 B 不计、隐身 D 仍算）、上周总数、等级前十（排除 B/D）。
+  const stats = JSON.parse(db.get('SELECT payload FROM ladder_week_stats WHERE week = ?', prev).payload);
+  assert.equal(stats.accountsTotal, 4, 'A/C/D/E 四个注册账号，开发者 B 不计');
+  assert.equal(stats.accountsPrev, 3);
+  assert.equal(stats.bannedScriptAccounts, 1);
+  assert.deepEqual(stats.top.map((r) => [r.name, r.level]),
+    [['终榜丙', 42], ['终榜甲', 40], ['终榜新号', 35]]);
+  assert.match(report.body, /总注册账号数：4（上周 3，净增 \+1）/);
+  assert.match(report.body, /已封禁脚本账号：1 个/);
+  assert.match(report.body, /请勿使用脚本/);
+  assert.match(report.body, /1\. 终榜丙 42 级/);
+  assert.match(report.body, /2\. 终榜甲 40 级/);
+  assert.match(report.body, /3\. 终榜新号 35 级/);
   const bot = db.get('SELECT * FROM rank_bots LIMIT 1');
   assert.equal(String(bot.week), current, '人机重置到新周');
 
-  console.log('PASS 天梯周奖励：上周日 23:59 终榜快照 / 隐身双榜 / 旧周已领不重复 / 下周结算一次');
+  console.log('PASS 天梯周奖励：上周日 23:59 终榜快照 / 隐身双榜 / 旧周已领不重复 / 下周结算一次 / 换周快照与论坛周报');
 } finally {
   db.close();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

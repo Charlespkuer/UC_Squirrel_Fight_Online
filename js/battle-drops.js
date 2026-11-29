@@ -29,11 +29,11 @@
   ];
 
   const LADDER_OTHER_WEIGHT = 7.5 + 22 + 18 + 8 + 8 + 6 * BLUE_MUL;
-  const LADDER_SHARD_RATE = 0.005;
+  const LADDER_SHARD_RATE = 0.01;
   const LADDER_SHARD_WEIGHT = LADDER_SHARD_RATE / (1 - LADDER_SHARD_RATE) * LADDER_OTHER_WEIGHT;
   const LADDER_POOL = [
-    // 属性碎片单格 0.5%（一场三格约 1.5%）；权重按「其余条目 + 0.5%」反算，
-    // 不再写死旧值，改其它权重时这里仍保持 0.5%。
+    // 属性碎片单格 1%（一场三格约 2.97%）；权重按「其余条目 + 1%」反算，
+    // 不再写死旧值，改其它权重时这里仍保持 1%。
     { id: 51, name: '属性碎片', count: 1, weight: LADDER_SHARD_WEIGHT },
     { id: 46, name: '恶魔果实种子', count: 1, weight: 7.5 },
     { id: 15, name: '经验', count: 5, weight: 22 },

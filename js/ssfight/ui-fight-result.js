@@ -434,9 +434,24 @@
       }
       const layer = node('g', { transform: 'translate(' + offset.join(',') + ')' }); view.g.appendChild(layer);
       if (kind === 'arena' && arenaSubtitle && options.neutral !== true) {
-        const sub = node('text', { x: 160, y: 64, 'text-anchor': 'middle', 'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 12, fill: '#663b19' });
+        // 冠军奖杯：竞技场战果页只在 7772 停留 1.5 s，最终结算里再把金杯挂到名次旁边，
+        // 玩家不会因为跳过战斗 CG 而以为冠军没有奖励。
+        const cupCount = Math.max(0, Math.round(Number(options.goldCup) || 0));
+        // 有奖杯时整组（奖杯 + ×N + 名次）一起居中，不把「获得冠军」单独留在正中。
+        const sub = node('text', { x: cupCount > 0 ? 178 : 160, y: 64, 'text-anchor': 'middle', 'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 12, fill: '#663b19' });
         sub.textContent = arenaSubtitle;
         layer.appendChild(sub);
+        if (cupCount > 0) {
+          const C = window.UI && UI.classic;
+          const href = (C && typeof C.propIconSrc === 'function') ? C.propIconSrc(40) : 'images/ui/icons/prop/prop-40.svg';
+          const cup = node('image', { x: 118, y: 49, width: 16, height: 16, preserveAspectRatio: 'xMidYMid meet' });
+          cup.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href);
+          cup.setAttribute('href', href);
+          layer.appendChild(cup);
+          const cupNum = node('text', { x: 136, y: 63, 'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 9, fill: '#8b3a1a' });
+          cupNum.textContent = '×' + cupCount;
+          layer.appendChild(cupNum);
+        }
       }
       if (kind === 'arena' && options.neutral === true) {
         const title = node('text', { x: 160, y: 50, 'text-anchor': 'middle', 'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 14, fill: '#683b1a' });

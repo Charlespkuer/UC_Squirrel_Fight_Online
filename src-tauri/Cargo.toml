@@ -1,6 +1,6 @@
 [package]
 name = "ssdz-online"
-version = "1.0.94"
+version = "1.0.95"
 description = "松鼠大战 Online 客户端"
 authors = ["ssdz-online"]
 edition = "2021"

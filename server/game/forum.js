@@ -6,6 +6,7 @@ const { fail } = require('../http');
 
 const DAY = 86400000;
 const WORD_LIMIT = 1000;
+const ANTI_CHEAT_QQ_GROUP = process.env.ENFORCEMENT_QQ_GROUP || '1128710765';
 
 const DEFAULT_WORDS = [
   ['傻逼', '辱骂'], ['傻b', '辱骂'], ['煞笔', '辱骂'], ['沙比', '辱骂'], ['脑残', '辱骂'],
@@ -124,6 +125,123 @@ function revoke(actorId, targetId) {
   db.run('DELETE FROM forum_admins WHERE account_id = ?', id);
   logAdmin(actorId, 'forum.admin.revoke', 'account', id, '');
   return adminRows();
+}
+
+// 天梯周报账号由服务端自建：名字超过 7 个汉字，玩家注册不到，不会和真实账号撞名。
+// 它只用于自动发帖，没有存档 / 玩家号，登录与找回都不可用。
+const LADDER_REPORT_AUTHOR = '天梯战报（系统）';
+function systemAuthorId() {
+  const row = db.get('SELECT id FROM accounts WHERE name = ? ORDER BY id LIMIT 1', LADDER_REPORT_AUTHOR);
+  return row ? Number(row.id) : 0;
+}
+function ladderReportAuthor() {
+  let row = db.get('SELECT id FROM accounts WHERE name = ? ORDER BY id LIMIT 1', LADDER_REPORT_AUTHOR);
+  if (row) {
+    const id = Number(row.id);
+    if (db.get('SELECT 1 AS x FROM player_ids WHERE account_id = ?', id)
+      || db.get('SELECT 1 AS x FROM saves WHERE account_id = ?', id)) {
+      throw new Error('天梯周报账号名已被真实玩家占用');
+    }
+  } else {
+    const ts = Date.now();
+    const result = db.run(
+      `INSERT INTO accounts (name, tag, pass_hash, pass_salt, recovery_hash, created_at, last_seen)
+       VALUES (?,?,?,?,?,?,?)`,
+      LADDER_REPORT_AUTHOR, '0000', '', '', '', ts, ts
+    );
+    row = { id: Number(result.lastInsertRowid) };
+  }
+  const id = Number(row.id);
+  if (!roleOf(id)) {
+    db.run('INSERT OR IGNORE INTO forum_admins (account_id,role,created_at,created_by,note) VALUES (?,?,?,?,?)',
+      id, 'admin', Date.now(), 0, '系统账号：每周天梯战报');
+  }
+  return id;
+}
+
+// 论坛 NEW：① 系统账号最近一次周报；② 别人回复了我的帖子（自己回自己不算）。
+// 打开论坛时由 `/api/forum/seen` 写 seen_at 熄灭；与消息红点共用 `/api/messages/badge`。
+function unreadFlag(accountId) {
+  const id = Number(accountId) || 0;
+  if (!id) return false;
+  const seenRow = db.get('SELECT seen_at FROM forum_seen WHERE account_id = ?', id);
+  const seen = Math.max(0, Number(seenRow && seenRow.seen_at) || 0);
+  const author = systemAuthorId();
+  if (author) {
+    const report = db.get('SELECT created_at FROM forum_posts WHERE author_id = ? ORDER BY created_at DESC, id DESC LIMIT 1', author);
+    if (report && Number(report.created_at) > seen) return true;
+  }
+  return !!db.get(
+    `SELECT 1 AS x FROM forum_posts p
+      WHERE p.author_id = ?
+        AND EXISTS (SELECT 1 FROM forum_replies r
+                     WHERE r.post_id = p.id AND r.author_id <> ? AND r.created_at > ?)
+      LIMIT 1`, id, id, seen);
+}
+
+function reportEnd(week) {
+  const t = Date.parse(String(week) + 'T00:00:00Z');
+  return Number.isFinite(t) ? new Date(t + 6 * DAY).toISOString().slice(0, 10) : String(week);
+}
+// 周报里用「11.23-11.29」这种短日期；完整年份留给标题。
+function reportRange(week) {
+  const end = reportEnd(week);
+  return String(week).slice(5).replace('-', '.') + '-' + String(end).slice(5).replace('-', '.');
+}
+function weeklyReportBody(week, report) {
+  const divisions = (report && report.divisions) || [];
+  const players = report && report.players;
+  const range = reportRange(week);
+  const lines = [
+    '松鼠大战周报',
+    '统计截至 ' + reportEnd(week) + ' 23:59',
+    '',
+    '【天梯】',
+    range + '各分区天梯积分排名前十玩家公示：',
+  ];
+  if (!divisions.length) lines.push('', '本周没有上榜玩家。');
+  for (const section of divisions) {
+    lines.push('', '【' + section.label + '】');
+    for (const row of section.rows) lines.push(row.rank + '. ' + row.name + ' ' + row.score + ' 分');
+  }
+  lines.push('', '【玩家】');
+  lines.push(range + '全服玩家数据概况：');
+  if (!players) {
+    lines.push('暂无数据。');
+  } else {
+    const total = Math.max(0, Number(players.accountsTotal) || 0);
+    const prev = Math.max(0, Number(players.accountsPrev) || 0);
+    const delta = total - prev;
+    const deltaText = delta > 0 ? '净增 +' + delta : (delta < 0 ? '净减 ' + Math.abs(delta) : '持平');
+    lines.push('总注册账号数：' + total + '（上周 ' + prev + '，' + deltaText + '）');
+    lines.push('当前等级前十：');
+    const top = players.top || [];
+    if (!top.length) lines.push('暂无。');
+    for (const row of top) lines.push(row.rank + '. ' + row.name + ' ' + row.level + ' 级');
+  }
+  if (players) {
+    const banned = Math.max(0, Number(players.bannedScriptAccounts) || 0);
+    lines.push('', '【反作弊】',
+      '截至目前，已封禁脚本账号：' + banned + ' 个。',
+      '请勿使用脚本、连点器或第三方客户端；系统会检测异常客户端与异常操作，违者封禁账号，严重者封禁 IP。误封申诉请加 QQ 群 ' + ANTI_CHEAT_QQ_GROUP + '。');
+  }
+  return lines.join('\n');
+}
+
+// 自动发帖：同一周只发一次（author_id + request_key 幂等）。论坛容量满时抛错，
+// 由调用方记日志，不阻塞换周；服务端不校验违禁词（内容由服务端生成，玩家名可能误中词库）。
+function publishWeeklyReport(week, report) {
+  if (!report) return false;
+  const author = ladderReportAuthor();
+  const key = 'ladder-report:' + String(week);
+  if (db.get('SELECT id FROM forum_posts WHERE author_id = ? AND request_key = ?', author, key)) return true;
+  assertWritable('post');
+  const now = Date.now();
+  db.run('INSERT INTO forum_posts (author_id,request_key,title,body,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    author, key, '松鼠周报 ' + week + ' ~ ' + reportEnd(week),
+    weeklyReportBody(week, report), now, now);
+  invalidateStats();
+  return true;
 }
 
 function words() {
@@ -293,4 +411,5 @@ module.exports = {
   words, wordRows, checkContent, addWord, removeWord,
   quota, consumeQuota,
   stats, invalidateStats, assertWritable, prune,
+  LADDER_REPORT_AUTHOR, publishWeeklyReport, unreadFlag,
 };

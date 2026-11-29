@@ -104,6 +104,7 @@ const ROUTES = [
   ['POST', '/api/apprentice/tribute', api.apprentice.tribute, { auth: true, body: true }],
   ['POST', '/api/apprentice/cheer', api.apprentice.cheer, { auth: true }],
 
+  ['POST', '/api/forum/seen', api.social.forumSeen, { auth: true, body: true }],
   ['GET', '/api/forum/posts', api.forum.list, { auth: true }],
   ['POST', '/api/forum/posts', api.forum.create, { auth: true, body: true }],
   ['GET', '/api/forum/posts/:id', api.forum.detail, { auth: true }],

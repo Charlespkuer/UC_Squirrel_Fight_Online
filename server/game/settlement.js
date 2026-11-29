@@ -5,6 +5,7 @@
 
 const db = require('../db');
 const visibility = require('./visibility');
+const forum = require('./forum');
 const { config, localDate } = require('../config');
 
 const DIVISIONS = Object.freeze((config.rankDivisions || []).map((d) => Object.freeze({
@@ -31,7 +32,7 @@ function divisionOfAccount(accountId) {
   return divisionOf(levelOf(accountId));
 }
 
-// 一周的标识（周一为起点，按服务端时区）。天梯积分挂在周上：换周时减半。
+// 一周的标识（周一为起点，按服务端时区）。天梯积分挂在周上：换周时按 `weekResetScore` 结算。
 let weekFormatterCache = null;
 let weekCache = { at: 0, key: '' };
 function weekFormatter() {
@@ -152,6 +153,204 @@ function captureWeekFinals(week) {
   });
 }
 
+// 换周积分曲线：≤100 不动；100-300 只折半超出 100 的部分（向下取整）；
+// >300 连续压进 200-299。300 分以上取 200 + 99·(s-300)/s（即 200 + 99·t/(t+300)，t=s-300）：
+// 单调、在 300 处与中段衔接为 200、s→∞ 收敛到 299；只有一次除法，没有 pow/exp/log。
+const RESET_FREE = 100;
+const RESET_KNEE = 300;
+function resetScoreOnce(s) {
+  if (s <= RESET_FREE) return s;
+  if (s <= RESET_KNEE) return RESET_FREE + Math.floor((s - RESET_FREE) / 2);
+  // 上段四舍五入，否则有限分数永远到不了 299。
+  return 200 + Math.round(99 * (s - RESET_KNEE) / s);
+}
+
+// 隔 n 周没结算就连续套 n 次（n 通常为 1，缺口来自服务端停摆），与“每周各结算一次”同义。
+function weekResetScore(score, weeks) {
+  let s = Math.max(0, Math.min(MAX_SCORE, Math.round(Number(score) || 0)));
+  const n = Math.max(1, Math.floor(Number(weeks) || 1));
+  for (let i = 0; i < n; i++) s = resetScoreOnce(s);
+  return s;
+}
+
+const TOP_PER_DIVISION = 10;
+
+// 换周前抓「每段前 10」：只算真人，排除隐身 / 开发者 / 模拟号 / 封禁；按积分→胜场→账号号排序。
+// 必须先读后写：在换周那笔 DELETE 之前调用，结果同时用于积分快照与论坛周报。
+function weekTopRows(week) {
+  const now = Date.now();
+  const rows = db.all(
+    `SELECT r.account_id, r.score, r.wins, a.name, sv.level
+       FROM ratings r
+       JOIN accounts a ON a.id = r.account_id
+       JOIN saves sv ON sv.account_id = r.account_id AND sv.mode = 'classic'
+      WHERE r.season = (SELECT MAX(r2.season) FROM ratings r2 WHERE r2.account_id = r.account_id AND r2.season < ?)
+        AND a.banned = 0
+        AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = r.account_id)
+        AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = r.account_id)
+        AND ${visibility.notHiddenSql('r.account_id')}
+      ORDER BY r.score DESC, r.wins DESC, r.account_id ASC`,
+    String(week), now
+  );
+  const grouped = new Map();
+  for (const row of rows) {
+    const div = divisionOf(row.level);
+    if (!div) continue;
+    let list = grouped.get(div.key);
+    if (!list) { list = []; grouped.set(div.key, list); }
+    if (list.length >= TOP_PER_DIVISION) continue;
+    list.push({
+      rank: list.length + 1, accountId: Number(row.account_id), name: String(row.name),
+      score: Math.max(0, Number(row.score) || 0), wins: Math.max(0, Number(row.wins) || 0),
+    });
+  }
+  return DIVISIONS.filter((d) => grouped.has(d.key))
+    .map((d) => ({ key: d.key, label: d.label, rows: grouped.get(d.key) }));
+}
+
+function saveWeekTop(week, sections) {
+  const stamp = Date.now();
+  db.tx(() => {
+    db.run('DELETE FROM ladder_week_top WHERE week = ?', String(week));
+    for (const section of sections) {
+      for (const row of section.rows) {
+        db.run(
+          `INSERT INTO ladder_week_top (week,division,rank,account_id,name,score,wins,created_at)
+           VALUES (?,?,?,?,?,?,?,?)`,
+          String(week), section.key, row.rank, row.accountId, row.name, row.score, row.wins, stamp
+        );
+      }
+    }
+  });
+}
+
+function loadWeekTop(week) {
+  const rows = db.all('SELECT * FROM ladder_week_top WHERE week = ? ORDER BY division ASC, rank ASC', String(week));
+  const grouped = new Map();
+  for (const row of rows) {
+    let list = grouped.get(row.division);
+    if (!list) { list = []; grouped.set(row.division, list); }
+    list.push({
+      rank: Number(row.rank), accountId: Number(row.account_id), name: String(row.name),
+      score: Number(row.score), wins: Number(row.wins),
+    });
+  }
+  return DIVISIONS.filter((d) => grouped.has(d.key))
+    .map((d) => ({ key: d.key, label: d.label, rows: grouped.get(d.key) }));
+}
+
+// —— 玩家板块：注册总数 / 上周总数 / 当前等级前十 ——
+// 注册账号口径：走过注册流程（有 player_ids 行）、排除开发者与模拟号；隐身玩家仍算注册账号。
+const PLAYER_ACCOUNT_SQL =
+  `FROM accounts a
+    WHERE EXISTS (SELECT 1 FROM player_ids p WHERE p.account_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = a.id)`;
+
+function countPlayerAccounts(extraSql, ...params) {
+  const sql = 'SELECT COUNT(*) AS n ' + PLAYER_ACCOUNT_SQL + ' ' + (extraSql || '');
+  return Number(db.get(sql, ...params).n) || 0;
+}
+
+// 周报末尾的“已封禁脚本账号”数：按封禁理由过滤，普通违规封禁不计入。
+function countBannedScriptAccounts() {
+  const row = db.get(`SELECT COUNT(*) AS n FROM accounts
+    WHERE banned = 1 AND (ban_reason LIKE '%脚本%' OR ban_reason LIKE '%自动化%'
+      OR ban_reason LIKE '%多开%' OR ban_reason LIKE '%非游戏客户端%' OR ban_reason LIKE '%外挂%')`);
+  return Number(row && row.n) || 0;
+}
+
+// 等级榜同级按存档更新时间（≈最近活跃）再按账号号，避免每次都是同一批人。
+function weekPlayerBoard(week) {
+  const now = Date.now();
+  const total = countPlayerAccounts();
+  const prevWeek = previousWeekKey(week);
+  let previous = 0, known = false;
+  if (prevWeek) {
+    const row = db.get('SELECT payload FROM ladder_week_stats WHERE week = ?', prevWeek);
+    if (row) {
+      try {
+        previous = Math.max(0, Number(JSON.parse(row.payload).accountsTotal) || 0);
+        known = true;
+      } catch (_) { known = false; }
+    }
+  }
+  // 部署后的第一份周报没有上一周的落库值：按“7 天前已存在”的账号数兜底。
+  if (!known) previous = countPlayerAccounts('AND a.created_at < ?', now - 7 * 86400000);
+  const top = db.all(
+    `SELECT s.account_id, s.level, a.name
+       FROM saves s
+       JOIN accounts a ON a.id = s.account_id
+      WHERE s.mode = 'classic'
+        AND a.banned = 0
+        AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = s.account_id)
+        AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = s.account_id)
+        AND NOT EXISTS (SELECT 1 FROM hidden_accounts h WHERE h.account_id = s.account_id AND h.hidden_until > ?)
+      ORDER BY s.level DESC, s.updated_at DESC, s.account_id ASC
+      LIMIT 10`,
+    now
+  ).map((row, i) => ({
+    rank: i + 1, accountId: Number(row.account_id), name: String(row.name), level: Math.max(1, Number(row.level) || 1),
+  }));
+  return { accountsTotal: total, accountsPrev: previous, bannedScriptAccounts: countBannedScriptAccounts(), top };
+}
+
+function saveWeekStats(week, board) {
+  db.run(
+    `INSERT INTO ladder_week_stats (week,payload,created_at) VALUES (?,?,?)
+     ON CONFLICT(week) DO UPDATE SET payload = excluded.payload, created_at = excluded.created_at`,
+    String(week), JSON.stringify(board), Date.now()
+  );
+}
+
+function loadWeekBoard(week) {
+  const row = db.get('SELECT payload FROM ladder_week_stats WHERE week = ?', String(week));
+  if (!row) return null;
+  try {
+    const data = JSON.parse(row.payload);
+    if (!data || typeof data !== 'object') return null;
+    const top = Array.isArray(data.top) ? data.top : [];
+    return {
+      accountsTotal: Math.max(0, Number(data.accountsTotal) || 0),
+      accountsPrev: Math.max(0, Number(data.accountsPrev) || 0),
+      bannedScriptAccounts: Math.max(0, Number(data.bannedScriptAccounts) || 0),
+      top: top.map((row, i) => ({
+        rank: i + 1, accountId: Number(row.accountId) || 0,
+        name: String(row.name || ''), level: Math.max(1, Number(row.level) || 1),
+      })),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+// 周报发帖；`ladder_top_report` 记已处理的周，失败（论坛满等）后续请求重试，不影响换周。
+function postWeeklyReport(week, report) {
+  const divisions = (report && report.divisions) || [];
+  const players = report && report.players;
+  const hasContent = divisions.length > 0 || (players && (players.accountsTotal > 0 || (players.top || []).length > 0));
+  if (!hasContent) { db.metaSet('ladder_top_report', week); return true; }
+  try {
+    if (forum.publishWeeklyReport(week, { divisions, players })) {
+      db.metaSet('ladder_top_report', week);
+      return true;
+    }
+  } catch (e) {
+    console.warn('[ladder] 周报发帖失败：' + (e && e.message));
+  }
+  return false;
+}
+
+// 进程中途重启 / 换周时发帖失败的补发入口：每个进程每周只尝试一次。
+let reportWeek = '';
+function ensureWeekTopReport(w) {
+  if (reportWeek === w) return;
+  reportWeek = w;
+  const week = previousWeekKey(w);
+  if (!week || db.metaGet('ladder_top_report') === week) return;
+  postWeeklyReport(week, { divisions: loadWeekTop(week), players: loadWeekBoard(week) });
+}
+
 function rollWeekIfNeeded(week) {
   const w = week || weekKey();
   const previous = db.metaGet('rank_week');
@@ -160,9 +359,13 @@ function rollWeekIfNeeded(week) {
   rolling = true;
   try {
     // 先按旧周的积分/人机分数记下“上周最终排名”，再改积分、重置人机。
+    let top = null, board = null;
     if (previous) {
       if (previous === previousWeekKey(w)) captureWeekFinals(previous);
       db.metaSet('rank_award_mode', 'final');
+      // 快照必须在这里读：下面的事务会删掉旧周的 ratings 行。
+      try { top = weekTopRows(w); } catch (e) { console.warn('[ladder] 周积分快照读取失败：' + (e && e.message)); }
+      try { board = weekPlayerBoard(previous); } catch (e) { console.warn('[ladder] 玩家周报数据读取失败：' + (e && e.message)); }
     }
     let rolled = 0;
     db.tx(() => {
@@ -171,17 +374,22 @@ function rollWeekIfNeeded(week) {
         const id = Number(owner.account_id);
         if (db.get('SELECT 1 AS x FROM ratings WHERE account_id = ? AND season = ?', id, w)) continue;
         const prev = db.get('SELECT score FROM ratings WHERE account_id = ? AND season = ?', id, String(owner.last));
-        const div = Math.pow(2, weeksBetween(owner.last, w));
-        const score = clampScore(Math.floor((Number(prev && prev.score) || 0) / div));
+        const score = weekResetScore(Number(prev && prev.score) || 0, weeksBetween(owner.last, w));
         db.run('INSERT INTO ratings (account_id, season, score, wins, losses, streak, best_rank, updated_at) VALUES (?,?,?,0,0,0,0,?)',
           id, w, score, Date.now());
 
         db.run('DELETE FROM ratings WHERE account_id = ? AND season < ?', id, w);
         rolled += 1;
       }
+      if (top) saveWeekTop(previous, top);
+      if (board) saveWeekStats(previous, board);
       db.metaSet('rank_week', w);
     });
     resetBots(w);
+    // 换周本身已提交；发帖失败只影响本周有没有周报，不影响天梯。
+    if (previous && (top || board)) {
+      postWeeklyReport(previous, { divisions: top || [], players: board });
+    }
     return rolled;
   } finally {
     rolling = false;
@@ -189,9 +397,10 @@ function rollWeekIfNeeded(week) {
 }
 
 // 所有天梯读写入口的周检查：每周只搬一次数据（`meta.rank_week` 是幂等标记）。
+// 命中幂等标记时顺手补一次周报：进程在「换周后、发帖前」重启也能补上（每进程每周一次）。
 function weekTick() {
   const w = weekKey();
-  if (db.metaGet('rank_week') === w) return 0;
+  if (db.metaGet('rank_week') === w) { ensureWeekTopReport(w); return 0; }
   return rollWeekIfNeeded(w);
 }
 
@@ -659,7 +868,7 @@ function ladder(accountId, limit) {
 module.exports = {
   DIVISIONS, divisionOf, divisionOfAccount, levelOf,
   ensureRating, ratingOf, scoreOf, syncIntegral, rankOf, rankPositions, integralDelta, rankDeltaPair, rankBotLoseDelta, rankDefenderDelta,
-  clampScore,
+  clampScore, weekResetScore, weekTopRows,
   todayCount, bumpDaily, refundDaily, rankDailyStatus, weekKey, weekTick, rollWeekIfNeeded,
   previousWeekKey, captureWeekFinals, finalRows,
   rankAwardStatus, claimRankAward,

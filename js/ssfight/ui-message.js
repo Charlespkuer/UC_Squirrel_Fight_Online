@@ -605,6 +605,24 @@
   }
 
 
+  // 论坛按钮（7813）原版没有 new 元件：借原版红点 3180（同 qualifyNew 的两帧），
+  // 按 7816 上 qualifyNew 的位置贴到 button1 右上角；只在联机版显示。
+  const FORUM_NEW_TRANSFORM = 'translate(64.75 168.55) scale(0.82)';
+  function mountForumNew(view) {
+    if (!window.__SSDZ_ONLINE__ || !view || typeof view.attachChild !== 'function') return null;
+    const dot = view.attachChild('3180', 2, 'forumNew');
+    if (!dot) return null;
+    if (dot.setExtraTransform) dot.setExtraTransform(FORUM_NEW_TRANSFORM);
+    return dot;
+  }
+  function paintForumNew() {
+    const c = current;
+    if (!c || !c.forumNew) return;
+    const on = !!(window.__SSDZ_ONLINE__ && window.Online && Online.ready
+      && Number(Online.badge && Online.badge.forum) > 0);
+    stopAt(c.forumNew, on ? 1 : 2);
+  }
+
   function setTab(key) {
     if (!current) return;
     if (current.mode === 'qualify') {
@@ -731,6 +749,7 @@
     stopAt(clipOf(view, 'leaveNew'), window.__SSDZ_ONLINE__ && c.boardUnread ? 1 : 2);
 
     stopAt(clipOf(view, 'qualifyNew'), Number(c.requestCount) > 0 ? 1 : 2);
+    paintForumNew();
     wireTabs();
     wireRowHover();
   }
@@ -798,6 +817,11 @@
     const all = (window.State && State.battleHistory) ? (State.battleHistory() || []) : [];
     current = { view: view, host: host, tab: key, page: wantPage, pages: 1, all: all, localAll: all, list: [], rows: [], fresh: freshDots(all),
       mode: 'normal', requests: [], requestCount: 0, qualifyLoading: false, qualifyBusy: false };
+    current.forumNew = mountForumNew(view);
+    if (window.Online && Online.on) {
+      // 红点轮询 / 打开论坛后的 badge 事件都可能改变论坛 NEW，页面在就同步重画这一刻。
+      current.badgeOff = Online.on('badge', () => { if (current && current.view === view) paintForumNew(); });
+    }
 
     try { if (window.Main && Main.resizeLayout) Main.resizeLayout(); } catch (e) {}
 
@@ -816,6 +840,7 @@
 
 
   function destroyView() {
+    if (current && current.badgeOff) { try { current.badgeOff(); } catch (e) {} }
     if (current && window.SfChallenge && SfChallenge.closeOriginalDialog) SfChallenge.closeOriginalDialog(current.host);
     if (current && current.view) { try { current.view.destroy(); } catch (e) {} }
     current = null;

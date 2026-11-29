@@ -1338,9 +1338,13 @@ async function checkFightResults({ env, Node, body, flushTimeouts }) {
   }
   /* 3822 的两个昵称框只有 76.2 单位宽：7 个汉字（84）与 21 个字母（约 126）都要缩字号，
    * 不能裁字 —— 用户 2026-11 报的「联机竞技场决赛弹窗昵称显示不完全」。 */
-  const arenaLong = await env.SfFightResult.open({ kind: 'arena', win: true, title: '决赛', arenaSubtitle: '获得冠军',
+  const arenaLong = await env.SfFightResult.open({ kind: 'arena', win: true, title: '决赛', arenaSubtitle: '获得冠军', goldCup: 1,
     text: '胜利！\u3000经验 +150\u3000金杯 +1',
     player: { name: '一二三四五六七', level: 90 }, foe: { name: 'ABCDEFGHIJKLMNOPQRSTU', level: 90 } });
+  const cupBadge = [...arenaLong.view.root.querySelectorAll('image')]
+    .find((img) => /prop-40\.svg/.test(img.getAttribute('href') || img.getAttribute('xlink:href') || ''));
+  assert.ok(cupBadge && arenaLong.view.root.textContent.includes('×1'),
+    '竞技场冠军最终战果页要显示金杯图标 + 数量（不能只在 1.5 秒的 7772 奖励格里）');
   const textSize = (clip) => {
     const t = clip && clip.querySelector ? clip.querySelector('text') : null;
     return t ? Number(t.getAttribute('font-size')) : 0;

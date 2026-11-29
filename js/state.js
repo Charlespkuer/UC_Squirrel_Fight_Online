@@ -2932,6 +2932,9 @@
   const FUSION_ORANGE_MUTANT_SET = 52;
   const fusionMutantSets = (quality) => Number(quality) === 5 ? FUSION_BLACK_MUTANT_SETS
     : Number(quality) === 4 ? FUSION_ORANGE_MUTANT_SETS : FUSION_MUTANT_SETS;
+  // 联机融合的变异率：常规 2%，三件材料互不同套且互不同部位时 5%（见 `fusionScattered`）。
+  const FUSION_ONLINE_MUTANT_RATE = 0.02;
+  const FUSION_SCATTERED_MUTANT_RATE = 0.05;
   // · 继承后仍按 50% 概率升 1 星（上限 3 星）。
   // 此时产物会保留全部必继承条目 —— 这是用户“一定继承”的硬要求，不能为了槽位数丢掉词条。
   const FUSION_EXT_INHERIT_RATE = 0.5;
@@ -3111,6 +3114,20 @@
     FUSION_SET_FAMILY.set(key, family);
     return family;
   }
+  // 三件材料互不同套、也互不同部位：产物没有可保的套装 / 部位，变异率 2% → 5%。
+  // 「同套」按融合家族算（黑装 46/67 同属狂战），与 `familyUpgradeTarget` 一致。
+  function fusionScattered(gs) {
+    if (!Array.isArray(gs) || gs.length !== 3) return false;
+    const parts = new Set(), families = new Set();
+    for (const g of gs) {
+      const id = Number(g && g.id);
+      const part = gearPart(id), family = fusionSetFamily(gearSetOf(id));
+      if (part < 0 || !family) return false;
+      parts.add(part);
+      families.add(family);
+    }
+    return parts.size === 3 && families.size === 3;
+  }
   // 三件同套装的融合目标：下一品质、首件材料部位、同一套装家族。
   // · 三件材料必须同属一个套装家族（狂战头盔/拳甲/铠甲 = 狂战；黑装 46/67 也算同一套）；
   function familyUpgradeTarget(gs, part, targetQuality) {
@@ -3187,7 +3204,8 @@
       const alternatives = pool.filter(id => fusionSetFamily(gearSetOf(id)) !== family);
       const special = alternatives.filter(id => mutationSets.includes(gearSetOf(id)));
       const mutants = special.length ? special : alternatives;
-      const mutated = mutants.length > 0 && Math.random() < 0.02;
+      const mutationRate = fusionScattered(gs) ? FUSION_SCATTERED_MUTANT_RATE : FUSION_ONLINE_MUTANT_RATE;
+      const mutated = mutants.length > 0 && Math.random() < mutationRate;
       const available = mutated ? mutants : (inherited.length ? inherited : pool.filter(id => !mutants.includes(id)));
       const candidates = available.length ? available : pool;
       const id = candidates[Math.floor(Math.random() * candidates.length)];

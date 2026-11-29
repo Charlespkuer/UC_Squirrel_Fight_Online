@@ -621,7 +621,7 @@ async function main() {
     && Math.abs(weightAt(1000, 1500) - 0.2) < 1e-9
     && Math.abs(weightAt(500, 0) - 0.2) < 1e-9);
   const ladderNoBots = await call('GET', '/api/ladder?limit=200', undefined, token);
-  /* 上周的积分行不参与本周榜（每周一 0 点从 0 开始）。 */
+  /* 上周的积分行不参与本周榜（只认本周 season 行）。 */
   db.run('INSERT OR REPLACE INTO ratings (account_id, season, score, wins, losses, streak, updated_at) VALUES (?,?,9999,50,0,0,?)',
     aId, '2000-01-03', Date.now());
   const staleWeek = await call('GET', '/api/ladder?limit=5', undefined, token);
@@ -1206,7 +1206,7 @@ async function main() {
     { awardStatus, claimedAward, againAward, inactiveAward, inactiveClaim, notPassedClaim,
       beforeCup: beforeAward.save.goldCup, afterCup: afterAward.save.goldCup });
 
-  /* 周一结算：玩家上周 800 → 本周 400；人机同时回到 300。 */
+  /* 周一结算：玩家上周 800 → 本周 262（>300 段 200+99·(s-300)/s）；人机同时回到 300。 */
   const lastWeek = (() => {
     const base = Date.parse(weekNow + 'T00:00:00Z') - 7 * 86400000;
     return new Date(base).toISOString().slice(0, 10);
@@ -1216,8 +1216,25 @@ async function main() {
   db.run('UPDATE rank_bots SET week = ?', lastWeek);
   db.run("UPDATE meta SET value = ? WHERE key = 'rank_week'", lastWeek);
   const halved = await call('GET', '/api/ladder?limit=5', undefined, token);
-  ok('周一积分减半：上周 800 → 本周 400，人机回到 300',
-    halved.me.score === 400 && halved.top.filter((x) => x.bot).every((x) => x.score === 300));
+  ok('周一积分结算：上周 800 → 本周 262，人机回到 300',
+    halved.me.score === 262 && halved.top.filter((x) => x.bot).every((x) => x.score === 300));
+
+  /* 论坛 NEW：换周周报让所有人论坛按钮亮，打开论坛熄灭；自己的帖子被回复再亮，并计入消息 NEW。 */
+  const forumBadgeReport = await call('GET', '/api/messages/badge', undefined, token);
+  const forumSeen1 = await call('POST', '/api/forum/seen', {}, token);
+  const forumBadgeCleared = await call('GET', '/api/messages/badge', undefined, token);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const replyTarget = await call('POST', '/api/forum/posts',
+    { title: '等回复的帖子', body: '正文', requestKey: 'forum-new-reply-0001' }, token);
+  await call('POST', '/api/forum/posts/' + replyTarget.post.id + '/replies',
+    { body: '回复你', requestKey: 'forum-new-reply-0002' }, B.token);
+  const forumBadgeReplied = await call('GET', '/api/messages/badge', undefined, token);
+  ok('论坛 NEW：周报点亮全部玩家、打开论坛熄灭、自己的帖子被回复再点亮（并计入消息 NEW）',
+    forumBadgeReport.forum === 1 && forumBadgeReport.total >= 1
+    && forumSeen1.ok && forumSeen1.forum === 0
+    && forumBadgeCleared.forum === 0
+    && forumBadgeReplied.forum === 1 && forumBadgeReplied.total >= 1,
+    { forumBadgeReport, forumSeen1, forumBadgeCleared, forumBadgeReplied });
 
   /* 人机积分硬下限 50（人机作为防守方只掉 1 分，这里直接给一个越界变化量试夹取）。 */
   const settleGame = require('../server/game/settlement');

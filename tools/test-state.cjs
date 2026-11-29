@@ -2146,6 +2146,8 @@ test('无敌模式：玩家血量只增不减（残血进场也先顶满），�
   const plain = g.Sim.simulate(fighter({ hp: 30, maxHp: 100, power: 1 }),
     fighter({ hp: 100000, power: 1, mech: ['trialDry'] }));
   assert.equal(plain.rounds.some((r) => r.hpAfter[0] < 30), true, '对照组：血量确实会掉');
+  assert.ok(plain.rounds.some((r) => r.action === 'dot' && r.dmg > 0 && r.heal > 0),
+    '枯泉吸血要落一条带红字伤害和回血的回合');
   /* 开无敌：残血 30/100 进场 → 先顶到上限，之后任何掉血都不写进计数器。 */
   g.ctx.Debug = { enabled: (key) => key === 'godMode' };
   const god = g.Sim.simulate(fighter({ hp: 30, maxHp: 100, power: 1 }),
@@ -3068,44 +3070,89 @@ test('投掷武器降三维：死老鼠/屎坨坨/菜刀命中后有效三维下
   }
 });
 
-test('狼牙棒持续伤害对双方同口径：命中后给对方挂 DOT，并在对方行动时跳伤', () => {
+test('狼牙棒持续伤害对双方同口径：首跳并进本体伤害，DOT 在对方行动时跳伤', () => {
   const g = game(), Sim = g.Sim;
   const oldRandom = g.math.random;
-  g.math.random = () => 0.1;   // 命中/35% 触发都必过，暴击（5%）不触发
+  // 0.1 保证不闪避 / 不暴击 / 35% 触发；`failAt` 把第 N 个随机数改成 0.9。
+  // 第一拍的一次狼牙棒依次掷：选招 → 闪避 → 暴击 → 武器伤害 → 35% DOT，
+  // 所以 failAt=5 能拿到「同一伤害但不挂 DOT」的对照。
+  const fixed = (failAt) => { let n = 0; return () => { n++; return n === failAt ? 0.9 : 0.1; }; };
   const base = (name, extra) => Object.assign({ name, level: 30, hp: 99999, maxHp: 99999, power: 100,
     agility: 100, speed: 1, weapons: [], skills: [], effects: {} }, extra || {});
   try {
     /* 我方先手：我方狼牙棒命中 → 敌方挂 DOT → 敌方行动时跳伤。 */
-    const me = base('我方', { speed: 100, weapons: [{ id: 12, level: 5 }], mods: { mustHitAll: 1 } });
-    const foe = base('敌方', { agility: 1 });
-    const mine = Sim.simulate(me, foe);
-    assert.ok(mine.rounds.some((r) => r.action === 'weapon' && r.attacker === 0 && Number(r.id) === 12 && r.dotApplied),
-      '我方狼牙棒命中后应给自己挂上 DOT');
-    assert.ok(mine.rounds.some((r) => r.action === 'dot' && r.attacker === 1 && r.selfDot && r.dmg > 0),
-      '敌方行动时应结算我方挂上的 DOT');
-    const dotAt = mine.rounds.findIndex((r) => r.action === 'weapon' && r.attacker === 0 && Number(r.id) === 12 && r.dotApplied);
-    const firstTick = mine.rounds[dotAt + 1];
-    assert.ok(firstTick && firstTick.action === 'dot' && firstTick.clubFirstTick && firstTick.dmg > 0,
-      '狼牙棒挂上 DOT 后应立即补跳一次，再按 4 回合结算');
+    g.math.random = fixed(0);
+    const mine = Sim.simulate(base('我方', { speed: 100, weapons: [{ id: 12, level: 5 }], mods: { mustHitAll: 1 } }),
+      base('敌方', { agility: 1 }));
+    const hitAt = mine.rounds.findIndex((r) => r.action === 'weapon' && r.attacker === 0 && Number(r.id) === 12 && r.dotApplied);
+    assert.ok(hitAt >= 0, '我方狼牙棒命中后应给敌方挂上 DOT');
+    const hit = mine.rounds[hitAt];
+    const tick = mine.rounds.find((r) => r.action === 'dot' && r.attacker === 1 && r.selfDot && r.dmg > 0);
+    assert.ok(tick, '敌方行动时应结算我方挂上的 DOT');
+    g.math.random = fixed(5);
+    const plain = Sim.simulate(base('我方', { speed: 100, weapons: [{ id: 12, level: 5 }], mods: { mustHitAll: 1 } }),
+      base('敌方', { agility: 1 }));
+    const plainHit = plain.rounds.find((r) => r.action === 'weapon' && r.attacker === 0 && Number(r.id) === 12);
+    assert.ok(plainHit && !plainHit.dotApplied, '对照组应打出同样的武器伤害但不挂 DOT');
+    assert.equal(hit.dmg - plainHit.dmg, tick.dmg, '狼牙棒首跳伤害应并进本体伤害');
+    assert.ok(!(mine.rounds[hitAt + 1] && mine.rounds[hitAt + 1].action === 'dot' && mine.rounds[hitAt + 1].selfDot),
+      '首跳不能单独成一条 dot 回合（否则回放会连着跳两次）');
 
     /* 敌方先手：同一代码路径也要对玩家生效，不能出现单边。 */
-    const me2 = base('我方', { agility: 1 });
-    const foe2 = base('敌方', { speed: 100, weapons: [{ id: 12, level: 5 }], mods: { mustHitAll: 1 } });
-    const theirs = Sim.simulate(me2, foe2);
+    g.math.random = fixed(0);
+    const theirs = Sim.simulate(base('我方', { agility: 1 }),
+      base('敌方', { speed: 100, weapons: [{ id: 12, level: 5 }], mods: { mustHitAll: 1 } }));
     assert.ok(theirs.rounds.some((r) => r.action === 'weapon' && r.attacker === 1 && Number(r.id) === 12 && r.dotApplied),
       '敌方狼牙棒命中后应给我方挂上 DOT');
     assert.ok(theirs.rounds.some((r) => r.action === 'dot' && r.attacker === 0 && r.selfDot && r.dmg > 0),
       '我方行动时应结算敌方挂上的 DOT');
 
-    /* 闪避也挂 DOT：目标敏捷拉满让武器被闪，35% 判定仍要照常掷。 */
-    const me3 = base('我方', { speed: 100, weapons: [{ id: 12, level: 5 }] });
-    const foe3 = base('敌方', { agility: 9999 });
-    const dodged = Sim.simulate(me3, foe3);
+    /* 闪避不挂 DOT：目标敏捷拉满让武器被闪，DOT 判定与后续跳伤一起跳过。 */
+    g.math.random = fixed(0);
+    const dodged = Sim.simulate(base('我方', { speed: 100, weapons: [{ id: 12, level: 5 }] }),
+      base('敌方', { agility: 9999 }));
     const dodgeHit = dodged.rounds.find((r) => r.action === 'weapon' && r.attacker === 0 && Number(r.id) === 12);
-    assert.ok(dodgeHit && dodgeHit.dodge && dodgeHit.dotApplied,
-      '狼牙棒被闪避时也应能挂上 DOT');
-    assert.ok(dodged.rounds.some((r) => r.action === 'dot' && r.attacker === 1 && r.selfDot && r.clubFirstTick),
-      '闪避挂上的 DOT 也应立即补跳一次');
+    assert.ok(dodgeHit && dodgeHit.dodge, '目标敏捷拉满时狼牙棒应被闪避');
+    assert.ok(!dodgeHit.dotApplied, '狼牙棒被闪避时不能再挂 DOT');
+    assert.ok(!dodged.rounds.some((r) => r.action === 'dot' && r.attacker === 1 && r.selfDot && r.dmg > 0),
+      '闪避不挂 DOT，后续也不应跳伤');
+  } finally { g.math.random = oldRandom; }
+});
+
+test('练功木桩不行动时，狼牙棒 DOT 也在玩家每次行动前补跳', () => {
+  const g = game(), Sim = g.Sim;
+  const oldRandom = g.math.random;
+  g.math.random = () => 0.1;
+  try {
+    const me = { name: '我', level: 40, hp: 99999, maxHp: 99999, power: 100, agility: 100, speed: 100,
+      weapons: [{ id: 12, level: 5 }], skills: [], effects: {}, mods: { mustHitAll: 1 } };
+    const dummy = { name: '测攻击木头人', level: 1, npcType: 'wood', power: 0, agility: 15, speed: 0,
+      hp: 800, maxHp: 800, baseStats: { power: 0, agility: 15, speed: 0, hp: 800 },
+      weapons: [], skills: [], gears: [], effects: {}, practice: true, practiceRounds: 10 };
+    const result = Sim.simulate(me, dummy);
+    const dots = result.rounds.filter((r) => r.action === 'dot' && r.selfDot && r.attacker === 1);
+    assert.ok(dots.length >= 1, '木桩不行动也要跳 DOT：' + JSON.stringify(result.rounds.map((r) => r.action)));
+    assert.equal(dots[0].isRound, 0, '木桩的补跳不占 10 回合训练窗口');
+    assert.ok(dots.some((r) => r.dmg > 0 && r.hpAfter[1] < 800), 'DOT 要真的扣木桩的血');
+  } finally { g.math.random = oldRandom; }
+});
+
+test('狼王例外：它的狼牙棒被闪避仍给对手挂 DOT', () => {
+  const g = game(), Sim = g.Sim;
+  const oldRandom = g.math.random;
+  // 固定随机流 0.1：选招 → 闪避 → 35% DOT 都走最低档；狼王速度压过玩家，先出手。
+  g.math.random = () => 0.1;
+  try {
+    const wolf = { name: '暗御狼王', level: 40, hp: 99999, maxHp: 99999, power: 100, agility: 100, speed: 100,
+      weapons: [{ id: 12, level: 5 }], skills: [], effects: {}, campaign: { id: 'campaign_wolf', bossId: 2 } };
+    const me = { name: '测试松鼠', level: 40, hp: 99999, maxHp: 99999, power: 100, agility: 9999, speed: 1,
+      weapons: [], skills: [], effects: {} };
+    const result = Sim.simulate(me, wolf);
+    const hit = result.rounds.find((r) => r.action === 'weapon' && r.attacker === 1 && Number(r.id) === 12);
+    assert.ok(hit && hit.dodge, '狼王的狼牙棒应先被闪避');
+    assert.ok(hit.dotApplied, '狼王例外：狼牙棒被闪避也要挂上 DOT');
+    assert.ok(result.rounds.some((r) => r.action === 'dot' && r.attacker === 0 && r.selfDot && r.dmg > 0),
+      '挂上的 DOT 要在玩家行动时跳伤');
   } finally { g.math.random = oldRandom; }
 });
 
@@ -3182,6 +3229,21 @@ test('幻兽濒死回血：带 3 只回光术一场只结算一次', () => {
   const heals = rounds.filter((r) => r.action === 'pet' && Number(r.petSkillId) === 4);
   assert.equal(heals.length, 1, '3 只回光术也只能有 1 次濒死回血，实际 ' + heals.length + ' 次');
   assert.ok(heals[0].healSelf > 0, '这一次要真的回血');
+});
+
+test('幻兽介绍：多只相同幻兽不会重复触发的效果要写明', () => {
+  const G = game().GData;
+  for (const id of [2, 4, 6, 7, 11]) {
+    assert.equal(G.PET_SKILL_RULES[id].duplicateOnce, true, id + ' 号技能应当标记为多只相同幻兽不重复触发');
+    assert.equal(G.PET_SKILL_RULES[id].maxTimes, 1, id + ' 号技能应当是单局一次');
+    assert.match(G.petSkillInfo(id, 1).remark, /携带多只相同幻兽时，单局不会重复触发/,
+      id + ' 号技能说明要写明多只相同幻兽不会重复触发');
+  }
+  for (const id of [1, 3, 5, 8, 9, 10]) {
+    assert.notEqual(G.PET_SKILL_RULES[id].duplicateOnce, true, id + ' 号技能不应标记为多只相同幻兽不重复触发');
+    assert.doesNotMatch(G.petSkillInfo(id, 1).remark, /携带多只相同幻兽时/,
+      id + ' 号技能的说明不能误写多只相同幻兽不重复触发');
+  }
 });
 
 /* 色诱之术：出手不占我方回合（下一拍仍是我方），不再给对手挂眩晕；真化只追加脱装。 */

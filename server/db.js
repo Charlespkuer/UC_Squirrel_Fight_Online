@@ -257,6 +257,13 @@ const SCHEMA = [
      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
    )`,
 
+  // 论坛 NEW：打开论坛时写 seen_at；周报/别人回复我的帖子比它新就亮红点。
+  `CREATE TABLE IF NOT EXISTS forum_seen (
+     account_id INTEGER PRIMARY KEY,
+     seen_at    INTEGER NOT NULL DEFAULT 0,
+     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+   )`,
+
   `CREATE TABLE IF NOT EXISTS admin_broadcasts (
      id TEXT PRIMARY KEY, digest TEXT NOT NULL, created_at INTEGER NOT NULL,
      recipients INTEGER NOT NULL, payload TEXT NOT NULL
@@ -401,6 +408,26 @@ const SCHEMA = [
      PRIMARY KEY (account_id, week)
    )`,
   `CREATE INDEX IF NOT EXISTS ix_rank_finals_week ON rank_finals (week, division, rank)`,
+
+  // 换周时的每段前 10 积分快照（已排除隐身/开发者/模拟号/封禁）；论坛天梯周报由它生成。
+  `CREATE TABLE IF NOT EXISTS ladder_week_top (
+     week       TEXT    NOT NULL,
+     division   TEXT    NOT NULL,
+     rank       INTEGER NOT NULL,
+     account_id INTEGER NOT NULL,
+     name       TEXT    NOT NULL,
+     score      INTEGER NOT NULL,
+     wins       INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (week, division, rank)
+   )`,
+
+  // 周报的玩家板块数据（注册总数 / 上周总数 / 等级前十），JSON 存一份，便于补发时原样复现。
+  `CREATE TABLE IF NOT EXISTS ladder_week_stats (
+     week       TEXT    PRIMARY KEY,
+     payload    TEXT    NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
 
   // 服务端键值（目前只存天梯最近一次周结算的周标识；`meta` 通用，后续可复用）。
   `CREATE TABLE IF NOT EXISTS meta (
