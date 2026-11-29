@@ -1951,15 +1951,34 @@
       leaveFriendView();
       try { if (window.SfChallenge && SfChallenge.showTab) SfChallenge.showTab('friends'); } catch (e) {}
     };
-    if (C && C.modal) {
-      C.modal('删除好友', '<p>确定要删除好友【' + esc(f.name) + '】吗？</p>', [
-        { label: '删除', cls: 'muted', run: doRemove },
-        { label: '取消', cls: 'gold' },
-      ], { small: true });
-      return;
+    const fallback = () => {
+      if (!active()) return;
+      if (C && C.modal) {
+        C.modal('删除好友', '<p>确定要删除好友【' + esc(f.name) + '】吗？</p>', [
+          { label: '确定', cls: 'gold', run: doRemove },
+          { label: '取消', cls: 'muted' },
+        ], { small: true });
+        return;
+      }
+      if (typeof window.confirm === 'function' && !window.confirm('确定要删除好友【' + f.name + '】吗？')) return;
+      doRemove();
+    };
+    const originalConfirm = window.SfChallenge && SfChallenge.openOriginalConfirm;
+    if (originalConfirm && page && page.container) {
+      try {
+        // 原版 4421 默认确定在左；swapButtons 后取消在左、确定在右。
+        Promise.resolve(originalConfirm({
+          owner: page.container,
+          label: '删除好友',
+          text: '确定要删除好友【' + f.name + '】吗？',
+          accept: doRemove,
+          swapButtons: true,
+          extraGap: 20,
+        })).then((view) => { if (!view) fallback(); }).catch(fallback);
+        return;
+      } catch (e) { fallback(); return; }
     }
-    if (typeof window.confirm === 'function' && !window.confirm('确定要删除好友【' + f.name + '】吗？')) return;
-    doRemove();
+    fallback();
   }
   async function openOnlineFriendMessage(f, C) {
     const target = onlineFriendId(f), page = current;

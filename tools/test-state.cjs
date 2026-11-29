@@ -2176,12 +2176,15 @@ test('师父驾到使用师父等级，下一次普通攻击保留必中', () =>
   assert.ok(mine[summoned + 1].dmg > 0);
 });
 
-test('空手用虚拟拳套：同级始终弱于中位武器，力量收益与武器同结构', () => {
+test('空手用虚拟拳套：同级始终弱于中位武器', () => {
   const g = game(); g.math.random = () => 0.5;
   for (const lv of [10, 30, 60, 90]) {
     const me = g.State.genAI(lv, '', { levelJitter: 0, gearSelfLevel: true });
     const ws = (me.weapons || []).map((w) => typeof w === 'string' ? g.State.weaponInst(w) : w).filter(Boolean);
-    const dmg = ws.map((w) => Math.round((w.harmLo + w.harmHi) / 2 * (1 + me.power / 120))).sort((a, b) => a - b);
+    const dmg = ws.map((w) => {
+      const white = (w.harmLo + w.harmHi) / 2;
+      return Math.round(white * (1 + me.power / 240) + me.power * g.GData.weaponMedianBase(w.level) / 240);
+    }).sort((a, b) => a - b);
     const mid = dmg[Math.floor(dmg.length / 2)] || 0;
     const round = g.Sim.simulate({ ...me, pattern: ['common'], hp: 1e6, maxHp: 1e6 }, fighter({ hp: 1e6, maxHp: 1e6 }))
       .rounds.find((r) => r.attacker === 0 && r.action === 'common');

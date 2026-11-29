@@ -6,6 +6,24 @@ const S=globalThis.Sim;
 const fighter=(extra={})=>({name:'test',level:90,power:40,agility:1,speed:10,hp:100000,maxHp:100000,weapons:[],skills:[],gears:[],...extra});
 const run=(seed,a,b)=>withSeed(seed,()=>S.simulate(a,b));
 const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skillBoost: {} }, n);
+/* 武器伤害半乘半加：白值 × (1 + 力量/240) + 力量 × 中位白值/240。
+ * 固定 Math.random=0.2：方天 10 级白值 123-133 → 125，力量 100 → 204（旧公式 229）。 */
+{
+  const realRandom = Math.random;
+  Math.random = () => 0.2;
+  let rounds;
+  try {
+    rounds = S.simulate(
+      fighter({ power: 100, agility: 100, speed: 1000, weapons: [{ id: 1, level: 10 }], pattern: ['weapon'] }),
+      fighter({ agility: 1, speed: 1, hp: 999999, maxHp: 999999 })
+    ).rounds;
+  } finally { Math.random = realRandom; }
+  const hit = rounds.find((r) => r.attacker === 0 && r.action === 'weapon' && r.id === 1);
+  assert.equal(hit && hit.dmg, 204, '方天 10 级 / 力量 100 应按半乘半加结算 204');
+  assert.equal(globalThis.GData.weaponMedianBase(10), 64, '10 级白值中位数');
+  assert.equal(globalThis.GData.weaponMedianBase(15), 144, '真5 白值中位数');
+}
+console.log('PASS weapon damage: half multiply half add, median anchored');
 assert.deepEqual([1, 5, 10].map((lv) => d16(lv, 0)), [20, 22, 24.5]);
 assert.deepEqual([11, 13, 15].map((lv) => d16(lv, 1)), [5, 15, 24]);
 assert.equal(d16(10, 1), 0.5); assert.equal(d16(15, 2), 0.5);
@@ -136,6 +154,19 @@ for(const id of [5,6,8,9,13,14]) {
   }
   assert(observed>0);
   if(id!==9) assert(dodged>0,'missed first throw still triggers second');
+}
+/* 板砖（13）双投连续触发眩晕也不叠加：两次触发最多 1 回合；幻兽 11 的负面延长不作用于它。
+ * seed 50：张牙舞爪在第一次出手前触发，板砖两投都掷中眩晕。 */
+{
+  const rounds = run(50,
+    fighter({ weapons: [{ id: 13, level: 15 }], pattern: ['weapon'],
+      pets: [{ id: 1, name: '张牙舞爪', grade: 5, level: 15, skillId: 11 }] }),
+    fighter({ speed: 300, agility: 1 })).rounds;
+  const throws = rounds.filter((r) => r.attacker === 0 && r.action === 'weapon' && Number(r.id) === 13);
+  assert.equal(throws.length, 2, '板砖双投应有两下');
+  assert.ok(throws[0].stunApplied && throws[1].stunApplied, '样本里两下都要触发眩晕');
+  assert.equal(rounds.filter((r) => r.attacker === 1 && r.action === 'stunned').length, 1,
+    '连续两次眩晕最多只算 1 回合');
 }
 let casts=0, strips=0, freeActions=0, stunMarks=0, stunnedTurns=0;
 for(let seed=0;seed<500;seed++) {

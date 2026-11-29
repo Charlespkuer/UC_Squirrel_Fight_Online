@@ -189,6 +189,14 @@
     return (row && row[key] ? row[key] : 0) * lv;
   }
 
+  // 武器伤害半乘半加的加数锚点：各武器等级 17 把武器白值（(下限+上限)/2）的中位数。
+  // 数据随 gamedict.js 的武器表变化；改武器白值后必须重新计算这张表，否则中位武器伤害会漂。
+  const WEAPON_MEDIAN_BASE = Object.freeze([0, 10, 16.5, 22, 28, 34, 40, 46, 52, 58, 64, 76, 90, 106, 124, 144]);
+  function weaponMedianBase(level) {
+    const lv = Math.max(1, Math.min(15, Math.round(Number(level) || 1)));
+    return WEAPON_MEDIAN_BASE[lv];
+  }
+
   const TRUE_WEAPON_GLOW = Object.freeze(['', '', '#ffffff', '#9fe8ff', '#ffe14a', '#ff5a4f']);
   function trueWeaponGlow(level) {
     return TRUE_WEAPON_GLOW[trueLevel(level)] || '';
@@ -1165,6 +1173,7 @@
   window.GData = { EXP_TABLE, nextExp, formatBigNumber, WS_LEVELS, ATTRIBUTE_BOOK_LEVELS, wsLimit, canLearn, passiveBonus, initialStats, STAGE_TYPES, stageTypeOf, stageStar, stageEnemyCount, isSuperStage, STAGE_NPC_HP, STAGE_NPC_EXP, STAGE_DIFFICULTY, STAGE_HP_MUL, STAGE_NPC_STAT_FIX, STAGE_REWARD_MULT, STAGE_GOLD_MULT,
     STAGE_USE_LEVEL_MODEL, STAGE_LEVEL_BAND, STAGE_ROLE_STAT, STAGE_ROLE_HP, STAGE_CAL, stageCal, STAGE_REGULAR_MUL, SUPER_HP_MUL, SUPER_TYPE_SCALE, STAGE_TYPE_SCALE, STAGE_PLAYER_CURVE,
     trueLevel, trueSkillValue, trueSkillStep, trueSkillRow, TRUE_SKILL_TABLE, TRUE_SKILL_5, TRUE_SKILL_MAX, TRUE_WEAPON_BONUS, trueWeaponBonus, TRUE_WEAPON_GLOW, trueWeaponGlow,
+    WEAPON_MEDIAN_BASE, weaponMedianBase,
     stageTargetLevel, stagePlayerStat, stagePlayerHp, stageTypeScale, CHALLENGE_DAILY_STAT_STEP, challengeDailyMul, challengeDailyScale, stageFoe, STAGE_FRAGMENT, STAGE_FRAGMENT_MUL, stageFragmentChance, stageChallengeFragmentChance, stageFragmentCount, BLUE_SHARD_DROP_MUL, stageNpcHp, stageNpcExp, stageNpcStats, AI_NAMES, NEW_PLAYER, APPRENTICE_TRIBUTE_EXP_CAP, APPRENTICE_TRIBUTE_GOLD_CAP, ARENA_TITLES, NORMAL_PILLS, SUPER_PILLS, LOTTERY_SUPER_PILL_CHANCE, LOTTERY_PRICE, LOTTERY_PRIZES, GEAR_BASE, GEAR_BASE_ATTR, BLACK_GEAR_SETS, RARE_GEAR_SET_IDS, REGULAR_BLACK_SET_IDS, BLACK_SHARD_SET, BLACK_CARD_ID, BLACK_BOX_ID, registerBlackGear, registerHiddenGear, applyPropRemarkFixes, CONVERT_SHARD_ID, CONVERT_SHARD_NAME, CONVERT_SHARD_COST, CONVERT_FRUIT_ID, CONVERT_PILLS, registerLadderShard, EXTRA_RANK_GOODS, registerRankGoods, LEVEL_GIFT_SMALL, LEVEL_GIFT_BIG, LEVEL_GIFT_RARE, levelGift, GIFT_PACK_BOOST, giftPackPrize,
     PETS, PET_SKILLS, PET_SKILL_RULES, petSkillValue, petSkillTrigger, petSkillInfo, PET_GRADE_EXP, PET_GRADE_COST,
     CAMPAIGN_TICKET_ID, registerCampaignTicket, campaignTicketOnSale };

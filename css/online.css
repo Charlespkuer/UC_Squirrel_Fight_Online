@@ -247,6 +247,21 @@ p.online-update-hint {
 .online-forum-content { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; margin-top: 6px; font-size: 19px; }
 .online-forum-delete { border: 0; background: transparent; color: #9d4b31; font: inherit; font-size: 15px; cursor: pointer; padding: 2px 6px; }
 .online-forum-delete:hover { text-decoration: underline; }
+.online-forum-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
+.online-forum-reply-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.online-forum-like {
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+  min-height: 30px; padding: 2px 9px; border: 1px solid #d0ac6c; border-radius: 999px;
+  background: #f6e8c5; color: #7c5a2b; font: inherit; font-size: 15px; line-height: 1.2; cursor: pointer;
+}
+.online-forum-like-icon { display: block; width: 18px; height: 18px; flex: 0 0 auto; fill: currentColor; }
+.online-forum-like b { color: #9a6a22; font-size: 15px; }
+.online-forum-like:hover, .online-forum-like:focus-visible { border-color: #a97c2f; background: #f0dca8; }
+.online-forum-like.on { border-color: #a9781f; background: linear-gradient(#fff3a6,#e7b42c); color: #5f3b0c; }
+.online-forum-like.on .online-forum-like-icon { transform: translateY(-1px) rotate(-6deg); }
+.online-forum-like.on b { color: #5f3b0c; }
+.online-forum-like:active .online-forum-like-icon { transform: scale(.86); }
+.online-forum-like:disabled { opacity: .6; cursor: default; }
 .online-forum-pager { display: flex; align-items: center; justify-content: center; gap: 12px; flex: 0 0 auto; min-height: 40px; margin: 4px 0 0; color: #92764f; font-size: 16px; }
 .online-forum-pager button:disabled { opacity: .42; cursor: default; }
 .online-forum-form label { display: block; margin: 8px 0; }

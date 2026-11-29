@@ -286,8 +286,8 @@
   function statOf(c, key) { return stripped(c) ? c.baseStats[key] : c[key]; }
 
   function healOf(c, amount) { return Math.max(0, Math.round(Number(amount) * (c.healMul == null ? 1 : c.healMul))); }
-  // 空手 = 虚拟拳套白值 × (1 + 力量/120)：和武器共用同一套力量缩放，
-  // 拳套白值随等级成长（3 + 0.55×等级），保证徒手始终弱于同级中位武器。
+  // 空手 = 虚拟拳套白值 × (1 + 力量/120)：拳套白值随等级成长（3 + 0.55×等级），
+  // 保证徒手始终弱于同级中位武器；武器走半乘半加，不再与徒手共用力量斜率。
   function fistDamage(c, roll) {
     const lv = Math.max(1, Number(c.level) || 1);
     return (3 + 0.55 * lv) * (1 + effPower(c) / 120) * (roll == null ? 1 : roll);
@@ -1533,8 +1533,9 @@
         r.noteText = (r.noteText ? r.noteText + '·' : '') + '不消耗回合';
         r.noteSide = att.side;
       };
+      const P = effPower(att);
       let raw = R(w.lo, w.hi);
-      raw = Math.round(raw * (1 + effPower(att) / 120));
+      raw = Math.round(raw * (1 + P / 240) + P * GData.weaponMedianBase(w.level) / 240);
       if (skill(att, 5)) raw += (GData.passiveBonus(5, skill(att, 5)) * heroBaseMul(att, skill(att, 5))) * (1 + effect(att, 31) / 100);
 
       const specificId = w.id <= 15 ? w.id + 11 : (w.id === 16 ? 42 : w.id === 17 ? 43 : 0);
@@ -1638,7 +1639,11 @@
         } else if (wolfClubDodgeDot) {
           applyClubDot(def, w, r);
         }
-        if (w.id === 13 && chance(weaponEffect(w, 10, 3, 3) + trueW(w, 'stun'))) { def.stun = Math.max(def.stun, petDotRounds(def, 1)); r.stunApplied = true; }
+        // 板砖眩晕固定 1 回合：双投连续触发不叠加，也不吃幻兽的负面延长。
+        if (w.id === 13 && chance(weaponEffect(w, 10, 3, 3) + trueW(w, 'stun'))) {
+          def.stun = Math.max(def.stun, 1);
+          r.stunApplied = true;
+        }
         if (w.id === 16 && chance(weaponEffect(w, 10, 4, 4) + trueW(w, 'silence'))) { def.silence = Math.max(def.silence, petDotRounds(def, 4)); r.silenceApplied = true; }
       }
 

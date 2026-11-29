@@ -60,13 +60,13 @@ function postRow(row) {
   return {
     id: Number(row.id), title: row.title, body: row.body,
     createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
-    author: authorOf(row), replies: Number(row.reply_count || 0),
+    author: authorOf(row), replies: Number(row.reply_count || 0), likes: Number(row.like_count || 0),
   };
 }
 function replyRow(row) {
   return {
     id: Number(row.id), postId: Number(row.post_id), body: row.body,
-    createdAt: Number(row.created_at), author: authorOf(row),
+    createdAt: Number(row.created_at), author: authorOf(row), likes: Number(row.like_count || 0),
   };
 }
 function meOf(account) {
@@ -80,15 +80,49 @@ function requireAdmin(ctx) {
 }
 
 const POST_SELECT = `SELECT p.*, a.name, a.tag, fa.role AS author_role,
-    (SELECT COUNT(*) FROM forum_replies r WHERE r.post_id=p.id) AS reply_count
+    (SELECT COUNT(*) FROM forum_replies r WHERE r.post_id=p.id) AS reply_count,
+    (SELECT COUNT(*) FROM forum_post_likes l WHERE l.post_id=p.id) AS like_count
   FROM forum_posts p JOIN accounts a ON a.id=p.author_id
   LEFT JOIN forum_admins fa ON fa.account_id=p.author_id`;
-const REPLY_SELECT = `SELECT r.*, a.name, a.tag, fa.role AS author_role
+const REPLY_SELECT = `SELECT r.*, a.name, a.tag, fa.role AS author_role,
+    (SELECT COUNT(*) FROM forum_reply_likes l WHERE l.reply_id=r.id) AS like_count
   FROM forum_replies r JOIN accounts a ON a.id=r.author_id
   LEFT JOIN forum_admins fa ON fa.account_id=r.author_id`;
 
 function getPost(id) { return db.get(POST_SELECT + ' WHERE p.id=?', id); }
 function getReply(id) { return db.get(REPLY_SELECT + ' WHERE r.id=?', id); }
+
+// 当前页的「我赞过哪些」一次查完；表名 / 列名只来自下面的常量，不接受外部输入。
+function attachLiked(rows, table, column, accountId) {
+  const ids = rows.map((row) => Number(row.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+  if (!ids.length) return rows;
+  const marks = ids.map(() => '?').join(',');
+  const liked = new Set(db.all(`SELECT ${column} AS id FROM ${table} WHERE account_id=? AND ${column} IN (${marks})`,
+    Number(accountId), ...ids).map((row) => Number(row.id)));
+  for (const row of rows) row.liked = liked.has(Number(row.id));
+  return rows;
+}
+
+const LIKE_TARGETS = {
+  post: { table: 'forum_post_likes', column: 'post_id', owner: 'forum_posts', label: '帖子' },
+  reply: { table: 'forum_reply_likes', column: 'reply_id', owner: 'forum_replies', label: '回复' },
+};
+function setLike(kind, ctx) {
+  const target = LIKE_TARGETS[kind], id = idOf(ctx.params.id), actor = Number(ctx.account.id);
+  if (typeof ctx.body.liked !== 'boolean') throw fail('BAD_REQUEST', '点赞状态无效');
+  if (!db.get('SELECT 1 AS x FROM ' + target.owner + ' WHERE id=?', id)) {
+    throw fail('NOT_FOUND', target.label + '不存在或已删除');
+  }
+  rateLimit('forum-like:' + actor, 60, 60000);
+  if (ctx.body.liked) {
+    db.run('INSERT OR IGNORE INTO ' + target.table + ' (' + target.column + ',account_id,created_at) VALUES (?,?,?)',
+      id, actor, Date.now());
+  } else {
+    db.run('DELETE FROM ' + target.table + ' WHERE ' + target.column + '=? AND account_id=?', id, actor);
+  }
+  const likes = Number(db.get('SELECT COUNT(*) AS n FROM ' + target.table + ' WHERE ' + target.column + '=?', id).n) || 0;
+  return { ok: true, liked: ctx.body.liked, likes };
+}
 
 module.exports = {
   list(ctx) {
@@ -101,9 +135,11 @@ module.exports = {
     const page = Math.min(pageOf(ctx.query.page), pages);
     const rows = db.all(POST_SELECT + search.where + ' ORDER BY p.updated_at DESC, p.id DESC LIMIT ? OFFSET ?',
       ...search.params, size, (page - 1) * size);
+    const posts = rows.map(postRow);
+    attachLiked(posts, 'forum_post_likes', 'post_id', ctx.account.id);
     return {
       ok: true, page, pages, total,
-      posts: rows.map(postRow),
+      posts,
       search: { q: search.q, no: search.no },
       me: meOf(ctx.account),
       capacity: forum.stats(),
@@ -144,8 +180,11 @@ module.exports = {
     const page = Math.min(pageOf(ctx.query.page), pages);
     const rows = db.all(REPLY_SELECT + ' WHERE r.post_id=? ORDER BY r.id ASC LIMIT ? OFFSET ?',
       id, REPLIES_PER_PAGE, (page - 1) * REPLIES_PER_PAGE);
+    const outPost = postRow(post), outReplies = rows.map(replyRow);
+    attachLiked([outPost], 'forum_post_likes', 'post_id', ctx.account.id);
+    attachLiked(outReplies, 'forum_reply_likes', 'reply_id', ctx.account.id);
     return {
-      ok: true, post: postRow(post), replies: rows.map(replyRow), page, pages,
+      ok: true, post: outPost, replies: outReplies, page, pages,
       me: meOf(ctx.account), capacity: forum.stats(),
     };
   },
@@ -206,6 +245,9 @@ module.exports = {
     forum.invalidateStats();
     return { ok: true, admin: admin && !mine };
   },
+
+  likePost(ctx) { return setLike('post', ctx); },
+  likeReply(ctx) { return setLike('reply', ctx); },
 
 
   overview(ctx) {

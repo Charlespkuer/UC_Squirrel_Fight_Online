@@ -783,6 +783,24 @@ async function main() {
   const repeatedReply = await call('POST', threadUrl + '/replies', replyData, B.token);
   const listing = await call('GET', '/api/forum/posts', undefined, B.token);
   const detail = await call('GET', threadUrl, undefined, token);
+
+  // 点赞：帖子 / 回复各一条，重复点赞不叠加；列表与详情都回传当前账号的 liked。
+  const likePost = await call('POST', threadUrl + '/like', { liked: true }, B.token);
+  const likePostAgain = await call('POST', threadUrl + '/like', { liked: true }, B.token);
+  const likeReply = await call('POST', '/api/forum/replies/' + forumReply.reply.id + '/like', { liked: true }, token);
+  const likedList = await call('GET', '/api/forum/posts', undefined, B.token);
+  const likedRow = likedList.posts.find(p => p.id === post.post.id) || {};
+  const likedDetail = await call('GET', threadUrl, undefined, B.token);
+  const unlikePost = await call('POST', threadUrl + '/like', { liked: false }, B.token);
+  const unlikedDetail = await call('GET', threadUrl, undefined, B.token);
+  ok('论坛点赞：帖子/回复可赞、重复点赞幂等、取消后计数与状态归零',
+    likePost.likes === 1 && likePost.liked === true && likePostAgain.likes === 1 && likeReply.likes === 1
+    && likedRow.likes === 1 && likedRow.liked === true
+    && likedDetail.post.likes === 1 && likedDetail.post.liked === true
+    && likedDetail.replies[0].likes === 1 && likedDetail.replies[0].liked === false
+    && unlikePost.likes === 0 && unlikePost.liked === false
+    && unlikedDetail.post.likes === 0 && unlikedDetail.post.liked === false);
+
   let denied = false;
   try { await call('DELETE', threadUrl, undefined, B.token); } catch (e) { denied = e.status === 403; }
   await call('DELETE', '/api/forum/replies/' + forumReply.reply.id, undefined, B.token);

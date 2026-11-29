@@ -2687,6 +2687,9 @@ function checkFriendViewPolish() {
     '3911 悬停/按下要切第 2 帧绿色，离开回第 1 帧黄色');
   assert.match(st, /delBtn[\s\S]{0,200}removeFriendFromView/,
     '左下「删除好友」要接删除确认，不能落到查看装备');
+  const removeFriend = st.slice(st.indexOf('function removeFriendFromView()'), st.indexOf('async function openOnlineFriendMessage('));
+  assert.ok(/originalConfirm\(\{[\s\S]{0,300}?swapButtons:\s*true/.test(removeFriend) && /C\.modal\('删除好友'/.test(removeFriend),
+    '删除好友确认要挂原版 4421（取消在左、确定在右），加载失败才退回 DOM 弹窗');
   assert.match(st, /leaveBtn[\s\S]{0,200}openFriendMessage/,
     '右下「留言」要接留言界面，不能落到查看装备');
   const ofd = ch.slice(ch.indexOf('function openFriendDetail('), ch.indexOf('function openFriendGears('));

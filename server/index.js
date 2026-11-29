@@ -110,7 +110,9 @@ const ROUTES = [
   ['GET', '/api/forum/posts/:id', api.forum.detail, { auth: true }],
   ['DELETE', '/api/forum/posts/:id', api.forum.removePost, { auth: true }],
   ['POST', '/api/forum/posts/:id/replies', api.forum.reply, { auth: true, body: true }],
+  ['POST', '/api/forum/posts/:id/like', api.forum.likePost, { auth: true, body: true }],
   ['DELETE', '/api/forum/replies/:id', api.forum.removeReply, { auth: true }],
+  ['POST', '/api/forum/replies/:id/like', api.forum.likeReply, { auth: true, body: true }],
 
   // 论坛管理（登录 + forum_admins 角色；没有公开 token 接口）。
   ['GET', '/api/forum/admin/overview', api.forum.overview, { auth: true }],

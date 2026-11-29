@@ -220,6 +220,38 @@
     function syncAccountRole() {
       if (window.Net && Net.setAccount) Net.setAccount(Object.assign({}, Net.account() || {}, { forumAdmin: !!forumMe.admin, forumRole: forumMe.role || '' }));
     }
+    function likeBtn(kind, id, likes, liked) {
+      const on = !!liked, label = on ? '取消点赞' : '点赞';
+      return '<button type="button" class="online-forum-like' + (on ? ' on' : '') + '" data-forum="like-' + kind +
+        '" data-id="' + Number(id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + label + '" title="' + label + '">' +
+        '<svg class="online-forum-like-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+        '<path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/>' +
+        '</svg><b>' + Math.max(0, Number(likes) || 0) + '</b></button>';
+    }
+    function applyLike(button, liked, likes) {
+      if (!button) return;
+      const on = !!liked, label = on ? '取消点赞' : '点赞';
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      const count = button.querySelector('b');
+      if (count) count.textContent = String(Math.max(0, Number(likes) || 0));
+    }
+    async function toggleLike(button, kind, id) {
+      if (!button || button.disabled) return;
+      const liked = button.getAttribute('aria-pressed') !== 'true';
+      button.disabled = true;
+      try {
+        const out = await O.post('/api/forum/' + (kind === 'post' ? 'posts/' : 'replies/') + encodeURIComponent(id) + '/like', { liked });
+        if (!active() || !button.isConnected) return;
+        applyLike(button, out.liked, out.likes);
+      } catch (e) {
+        if (active()) toast(O.errText(e));
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
+    }
 
     async function loadList(page) {
       view = 'list'; const n = ++request;
@@ -240,7 +272,8 @@
           '<button class="online-forum-row" data-forum="open" data-id="' + p.id + '">' +
           '<span class="online-forum-no" title="帖子编号 ' + p.id + '">#' + p.id + '</span>' +
           '<b title="' + esc(p.title) + '">' + esc(p.title) + '</b>' +
-          '<span class="online-forum-row-meta">' + who(p.author) + ' · ' + esc(stamp(p.updatedAt)) + ' · ' + p.replies + ' 回复</span>' +
+          '<span class="online-forum-row-meta">' + who(p.author) + ' · ' + esc(stamp(p.updatedAt)) + ' · ' + p.replies + ' 回复' +
+            (p.likes ? ' · ' + p.likes + ' 赞' : '') + '</span>' +
           '</button>').join('') + '</div>'
           : '<p class="online-forum-empty">' + (data.search && (data.search.q || data.search.no) ? '没有找到匹配的帖子。' : '还没有帖子，来发布第一篇吧。') + '</p>';
         panel.innerHTML = '<div class="online-forum-head"><div class="online-forum-search-row">' + searchHtml() + '</div>' +
@@ -269,15 +302,17 @@
           return '<article class="online-forum-reply"><div class="online-forum-reply-head">' +
             '<span class="online-forum-no" title="回复编号 ' + r.id + '">回复 #' + r.id + '</span>' +
             '<span class="online-forum-meta">' + who(r.author) + ' · ' + esc(stamp(r.createdAt)) + '</span>' +
+            '<span class="online-forum-reply-actions">' + likeBtn('reply', r.id, r.likes, r.liked) +
             (canDelete ? '<button type="button" class="online-forum-delete" data-forum="delete-reply" data-id="' + r.id + '">删除</button>' : '') +
-            '</div><div class="online-forum-content">' + esc(r.body) + '</div></article>';
+            '</span></div><div class="online-forum-content">' + esc(r.body) + '</div></article>';
         }).join('') : '<p class="online-forum-empty">暂无回复。</p>';
         panel.innerHTML = '<div class="online-forum-head">' + toolsHtml({ back: true, reply: true, deletePost: canDeletePost, admin: admin }) + '</div>' +
           '<div class="online-forum-scroll">' +
           '<article class="online-forum-post"><div class="online-forum-post-head">' +
           '<span class="online-forum-no" title="帖子编号 ' + p.id + '">帖子 #' + p.id + '</span><h3>' + esc(p.title) + '</h3></div>' +
           '<div class="online-forum-meta">' + who(p.author) + ' · ' + esc(stamp(p.createdAt)) + '</div>' +
-          '<div class="online-forum-content">' + esc(p.body) + '</div></article>' +
+          '<div class="online-forum-content">' + esc(p.body) + '</div>' +
+          '<div class="online-forum-actions">' + likeBtn('post', p.id, p.likes, p.liked) + '</div></article>' +
           '<div class="online-forum-replies">' + replies + '</div></div>' +
           pager(data.page, data.pages);
       } catch (e) {
@@ -495,6 +530,8 @@
       else if (action === 'admin') void loadAdmin();
       else if (action === 'delete-post') confirmDelete('post', threadId, false);
       else if (action === 'delete-reply') confirmDelete('reply', Number(b.dataset.id), false);
+      else if (action === 'like-post') void toggleLike(b, 'post', Number(b.dataset.id));
+      else if (action === 'like-reply') void toggleLike(b, 'reply', Number(b.dataset.id));
       else if (action === 'admin-post-del') confirmDelete('post', Number(b.dataset.id), true);
       else if (action === 'admin-del') confirmRevoke({ accountId: Number(b.dataset.id), name: String(b.dataset.name || '该账号') });
       else if (action === 'word-del') confirmWord(String(b.dataset.word || ''));

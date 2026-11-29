@@ -7,7 +7,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { config } = require('./config');
 
-const SCHEMA_VERSION = 23;
+const SCHEMA_VERSION = 24;
 
 let db = null;
 const stmtCache = new Map();
@@ -482,6 +482,21 @@ const SCHEMA = [
      UNIQUE(author_id, request_key)
    )`,
   `CREATE INDEX IF NOT EXISTS ix_forum_replies_post ON forum_replies (post_id, id)`,
+  // 点赞：一条账号对一条帖子/回复最多一次；删帖/删回复/删账号都由外键级联清理。
+  `CREATE TABLE IF NOT EXISTS forum_post_likes (
+     post_id INTEGER NOT NULL REFERENCES forum_posts(id) ON DELETE CASCADE,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (post_id, account_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_forum_post_likes_account ON forum_post_likes (account_id, post_id)`,
+  `CREATE TABLE IF NOT EXISTS forum_reply_likes (
+     reply_id INTEGER NOT NULL REFERENCES forum_replies(id) ON DELETE CASCADE,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (reply_id, account_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_forum_reply_likes_account ON forum_reply_likes (account_id, reply_id)`,
 
 
   `CREATE TABLE IF NOT EXISTS forum_admins (
@@ -592,6 +607,7 @@ function migrate() {
     if (version < 21) migrateV21();
     if (version < 22) migrateV22();
     if (version < 23) migrateV23();
+    if (version < 24) migrateV24();
     db.exec('PRAGMA user_version = ' + SCHEMA_VERSION);
   });
 }
@@ -822,6 +838,9 @@ function migrateV22() {
 
 // v23：补查询索引（红点未读、按账号找征战房、过期会话、周奖/名次按时间清理）。
 function migrateV23() {}
+
+// v24：论坛点赞表由 SCHEMA 的 CREATE TABLE IF NOT EXISTS 建好；这里只占版本位。
+function migrateV24() {}
 
 function handle() {
   if (!db) open();
