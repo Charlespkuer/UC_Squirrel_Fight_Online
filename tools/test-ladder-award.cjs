@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 /* 天梯周奖励新口径：换周时冻结上周日 23:59 的最终名次，下一周只按这份快照结算。
-   覆盖：名次/场次/超过人机、隐身双榜、旧周已领过不重复、没参赛无记录、积分按换周曲线结算、
+   覆盖：名次/场次/超过人机、隐身双榜、旧规则领奖不阻断终榜奖励、没参赛无记录、积分按换周曲线结算、
    换周积分快照与论坛自动周报（排除隐身/开发者）。 */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -66,9 +66,9 @@ try {
   db.run('INSERT INTO ladder_week_stats (week,payload,created_at) VALUES (?,?,?)',
     settlement.previousWeekKey(prev), JSON.stringify({ accountsTotal: 3 }), Date.now());
   db.run("UPDATE meta SET value = ? WHERE key = 'rank_week'", prev);
-  // 旧口径下已经领过这一周的奖：换周后同一周不能再发一次。
+  // 旧口径按当周领奖，不能阻断换周后的终榜奖励。
   db.run('INSERT INTO rank_awards (account_id, week, rank, cups, created_at) VALUES (?,?,1,?,?)',
-    C, prev, 50, Date.now());
+    C, prev, 50, Date.now() - 86400000);
 
   // 第一次读取触发换周：先 capture 旧周终榜，再迁移积分 / 重置人机。
   const aAward = settlement.rankAwardStatus(A);
@@ -102,8 +102,14 @@ try {
   assert.equal(eAward.eligible, false);
   assert.equal(settlement.claimRankAward(E).ok, false);
 
-  assert.equal(settlement.rankAwardStatus(C).claimed, true, '旧周已领过要显示已领取');
+  assert.equal(settlement.rankAwardStatus(C).claimed, false, '旧规则领奖不阻断终榜奖励');
+  assert.equal(settlement.claimRankAward(C).ok, true);
   assert.equal(settlement.claimRankAward(C).already, true);
+
+  // 修复前已在快照生成后领过终榜奖励的裸周键仍必须识别。
+  db.run('INSERT INTO rank_awards (account_id, week, rank, cups, created_at) VALUES (?,?,1,50,?)',
+    D, prev, Date.now());
+  assert.equal(settlement.claimRankAward(D).already, true);
 
   const claim = settlement.claimRankAward(A);
   assert.equal(claim.ok, true);
@@ -156,7 +162,7 @@ try {
   const bot = db.get('SELECT * FROM rank_bots LIMIT 1');
   assert.equal(String(bot.week), current, '人机重置到新周');
 
-  console.log('PASS 天梯周奖励：上周日 23:59 终榜快照 / 隐身双榜 / 旧周已领不重复 / 下周结算一次 / 换周快照与论坛周报');
+  console.log('PASS 天梯周奖励：终榜快照 / 隐身双榜 / 旧规则记录不阻断 / 终榜奖励不重复 / 换周快照与论坛周报');
 } finally {
   db.close();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

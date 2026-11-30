@@ -2756,11 +2756,13 @@
       save();
       return { ok: true, success: true, msg: '合成成功：' + propMap.getValue(id + 1).name + ' ×1' };
     }
+    S.props[id] += 2;
     if (Math.random() < 0.5) {
       if (lv > 1) S.props[id - 1] = (S.props[id - 1] || 0) + 1;
       save();
       return { ok: true, success: false, msg: lv > 1 ? '合成失败！一颗宝石降为 ' + propMap.getValue(id - 1).name : '合成失败！一颗宝石碎裂了' };
     }
+    S.props[id] += 1;
     save();
     return { ok: true, success: false, msg: '合成失败，宝石没有变化' };
   }
@@ -3196,6 +3198,14 @@
     const partName = ['头巾', '手套', '衣服', '鞋子'][part] || '装备';
     const cost = fusionCostOf(q);
     if (S.goldPoint < cost) return { ok: false, msg: '融合费用不足（需要 ' + cost + ' 金松果）' };
+    const consumeMaterials = () => {
+      for (const material of gs) {
+        if (material.gem && gemLevel(material.gem.id)) {
+          S.props[material.gem.id] = (S.props[material.gem.id] || 0) + 1;
+        }
+      }
+      S.gears = S.gears.filter(g => !keys.includes(g.key));
+    };
     if (ONLINE_RULES) {
       const targetQuality = Math.min(5, q + 1);
       const pool = gearIdsOf(part, targetQuality);
@@ -3212,7 +3222,7 @@
       const candidates = available.length ? available : pool;
       const id = candidates[Math.floor(Math.random() * candidates.length)];
       S.goldPoint -= cost;
-      S.gears = S.gears.filter(g => !keys.includes(g.key));
+      consumeMaterials();
       const made = addGear(id, mergeExt(gs, targetQuality));
       const card = q >= 5 && Math.random() < 0.2 ? 1 : 0;
       if (card) S.props[80] = (S.props[80] || 0) + card;
@@ -3226,7 +3236,7 @@
       const target = pickBlackMergeTarget(gs, part);
       if (target == null) return { ok: false, msg: '这个部位还没有可融合的黑装' + partName + '。' };
       S.goldPoint -= cost;
-      S.gears = S.gears.filter((g) => !keys.includes(g.key));
+      consumeMaterials();
       const made = addGear(target.id, mergeExt(gs, 5));
       const card = Math.random() < 0.2 ? 1 : 0;
       if (card) S.props[80] = (S.props[80] || 0) + card;
@@ -3241,7 +3251,7 @@
       const target = familyUpgradeTarget(gs, part, 5) || pickMergeTarget(gs, part, 5);
       if (target == null) return { ok: false, msg: '这个部位还没有可合成的黑色' + partName + '。' };
       S.goldPoint -= cost;
-      S.gears = S.gears.filter((g) => !keys.includes(g.key));
+      consumeMaterials();
       const made = addGear(target.id, mergeExt(gs, 5));
       bumpDaily('merge', 1, true);
       save();
@@ -3252,7 +3262,7 @@
       const target = familyUpgradeTarget(gs, part, 4) || pickMergeTarget(gs, part, 4);
       if (target == null) return { ok: false, msg: '这个部位还没有可合成的传说' + partName + '。' };
       S.goldPoint -= cost;
-      S.gears = S.gears.filter((g) => !keys.includes(g.key));
+      consumeMaterials();
       const made = addGear(target.id, mergeExt(gs, 4));
       bumpDaily('merge', 1, true);
       save();
@@ -3262,7 +3272,7 @@
     const target = familyUpgradeTarget(gs, part, q + 1) || pickMergeTarget(gs, part, q + 1);
     if (target == null) return { ok: false, msg: '这个部位还没有更高品质的' + partName + '。' };
     S.goldPoint -= cost;
-    S.gears = S.gears.filter((g) => !keys.includes(g.key));
+    consumeMaterials();
     const g = addGear(target.id, mergeExt(gs, q + 1));
     bumpDaily('merge', 1, true);
     save();

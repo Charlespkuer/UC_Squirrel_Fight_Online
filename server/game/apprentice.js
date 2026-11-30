@@ -9,6 +9,7 @@ const battle = require('./battle');
 const snapshots = require('./snapshot');
 const vip = require('./vip');
 const cheer = require('./cheer');
+const oneWay = require('./one-way');
 const { fighterFromSnapshot, fighterFromState } = require('./fighter');
 const { config, localDate } = require('../config');
 
@@ -34,10 +35,14 @@ function rowFor(prenticeId) {
   return db.get('SELECT * FROM apprenticeships WHERE prentice_id = ? AND status = ?', Number(prenticeId), ACTIVE);
 }
 function rowsForMaster(masterId) {
+  oneWay.ensure();
   return db.all(
     `SELECT ap.*, a.name AS acc_name, a.tag AS acc_tag
      FROM apprenticeships ap JOIN accounts a ON a.id = ap.prentice_id
-     WHERE ap.master_id = ? AND ap.status = ? ORDER BY ap.since, ap.prentice_id`,
+     WHERE ap.master_id = ? AND ap.status = ?
+       AND NOT EXISTS (SELECT 1 FROM one_way_hidden_accounts o
+                       WHERE o.account_id = ap.prentice_id AND o.hide_from_master = 1)
+     ORDER BY ap.since, ap.prentice_id`,
     Number(masterId), ACTIVE
   );
 }
@@ -150,12 +155,14 @@ function applyPrenticeStatsInto(save, statsById) {
 
 function masterView(prenticeId) {
   const row = rowFor(prenticeId);
+  if (row && row.master_kind === 'account' && oneWay.hidesFromPrentices(row.master_id)) return null;
   if (!row) {
     // 旧档/关系表被清掉时，存档里的 `master` 也要能显示出来（否则界面会以为没有师父，
     // 但服务端又因为 `save.master` 拒绝重新拜师）。
     const save = store.peek(prenticeId);
     if (!save || !save.master) return null;
     const masterAccountId = Math.max(0, Number(save.master.accountId) || 0);
+    if (masterAccountId > 0 && oneWay.hidesFromPrentices(masterAccountId)) return null;
     const stats = displayStats((masterAccountId ? liveFighterOfAccount(masterAccountId) : null) || save.master);
     const snap = masterAccountId ? snapshots.currentSnapshot(masterAccountId, 'classic') : null;
     return Object.assign(stats, {
@@ -317,6 +324,7 @@ function areFriends(a, b) {
 }
 
 function recruitCandidates(accountId, save) {
+  oneWay.ensure();
   const level = Math.max(1, Math.min(90, Number(save.level) || 1));
   const mine = accountOf(accountId);
   const devices = db.all('SELECT device_hash FROM account_devices WHERE account_id = ?', Number(accountId))
@@ -341,6 +349,8 @@ function recruitCandidates(accountId, save) {
        AND a.last_seen >= ?
        AND EXISTS (SELECT 1 FROM friendships f
                    WHERE (f.account_id = ? AND f.friend_id = a.id) OR (f.account_id = a.id AND f.friend_id = ?))
+       AND NOT EXISTS (SELECT 1 FROM one_way_hidden_accounts o
+                       WHERE o.account_id = a.id AND o.hide_from_friends = 1)
        AND NOT EXISTS (SELECT 1 FROM apprenticeships ap
                        WHERE ap.prentice_id = a.id AND ap.status = 'active' AND ap.master_id = ?)
      ORDER BY ABS(s.level - ?), a.last_seen DESC, a.id LIMIT 24`,
@@ -673,6 +683,7 @@ function notify(accountId, kind, text, opts) {
 function currentMasterLevel(prenticeId, save) {
   const row = rowFor(prenticeId);
   if (row) {
+    if (row.master_kind === 'account' && oneWay.hidesFromPrentices(row.master_id)) return 0;
     if (row.master_kind === 'bot') {
       try {
         const f = JSON.parse(row.master_json || 'null');
@@ -686,6 +697,7 @@ function currentMasterLevel(prenticeId, save) {
   }
   const masterAccountId = Math.max(0, Number(save && save.master && save.master.accountId) || 0);
   if (masterAccountId > 0) {
+    if (oneWay.hidesFromPrentices(masterAccountId)) return 0;
     const m = db.get('SELECT level FROM saves WHERE account_id = ? AND mode = ?', masterAccountId, store.MODE);
     if (m) return Math.max(1, Number(m.level) || 1);
   }

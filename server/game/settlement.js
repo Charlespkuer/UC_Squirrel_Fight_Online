@@ -759,7 +759,11 @@ function legacyAwardStatus(accountId, week) {
 function finalAwardStatus(accountId, currentWeek) {
   const week = previousWeekKey(currentWeek);
   const row = db.get('SELECT * FROM rank_finals WHERE account_id = ? AND week = ?', Number(accountId), week);
-  const claimed = db.get('SELECT * FROM rank_awards WHERE account_id = ? AND week = ?', Number(accountId), week);
+  // 旧版裸周键同时用于当周奖励和终榜奖励；快照生成后的记录才属于终榜领取。
+  const claimed = db.get(
+    'SELECT * FROM rank_awards WHERE account_id = ? AND (week = ? OR (week = ? AND created_at >= ?))',
+    Number(accountId), 'final:' + week, week, row ? Number(row.created_at) : Number.MAX_SAFE_INTEGER
+  );
   const hidden = visibility.isHidden(accountId);
   const rank = row ? Math.max(0, Number(hidden ? row.rank_hidden : row.rank) || 0) : 0;
   const played = row ? Math.max(0, Number(row.played) || 0) : 0;
@@ -818,7 +822,7 @@ function claimRankAward(accountId) {
   }
   try {
     db.run('INSERT INTO rank_awards (account_id, week, rank, cups, created_at) VALUES (?,?,?,?,?)',
-      Number(accountId), week, status.rank, config.rankWeeklyCup, Date.now());
+      Number(accountId), final ? 'final:' + week : week, status.rank, config.rankWeeklyCup, Date.now());
   } catch (_) {
     // 并发重试：唯一键已存在就是领过了，不再发第二份。
     return { ok: false, msg: (final ? '上周' : '本周') + '的天梯奖励已经领取过了。', already: true, rank: status.rank, week };

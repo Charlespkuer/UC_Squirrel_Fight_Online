@@ -1,0 +1,479 @@
+"""Windows entry point for an Online release. Run via release-online.cmd."""
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tarfile
+
+
+ROOT = Path(__file__).resolve().parent.parent
+WORK = ROOT / "out" / "release-online"
+DIST = ROOT / "src-tauri" / "dist"
+STATE = WORK / "pending.json"
+REPO = "Charlespkuer/UC_Squirrel_Fight_Online"
+VERSION = "scripts/version.json"
+MANIFEST = "server/web-manifest.json"
+TAURI = "src-tauri/tauri.conf.json"
+VERSIONS = {VERSION, TAURI, MANIFEST, "server/update.json", "js/online-notice.js",
+            "src-tauri/package.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock"}
+REMOTE_SCRIPT = ROOT / "server/deploy/release-online.sh"
+PUBLIC = ("server/", "js/", "shared/", "css/", "audio/", "images/")
+AUXILIARY = {"scripts/index-online.html", VERSION, "tools/rebuild-demon-progression.cjs",
+             "tools/seed-demon-account.cjs"}
+
+
+def run(*cmd, capture=False, env=None, stdin=None, check=True):
+    result = subprocess.run(cmd, cwd=ROOT, env=env, input=stdin,
+                            capture_output=capture, text=True, encoding="utf-8",
+                            errors="replace", check=False)
+    if check and result.returncode:
+        if capture and result.stderr:
+            print(result.stderr.strip(), flush=True)
+        raise RuntimeError(f"{cmd[0]} {cmd[1]} 失败（退出码 {result.returncode}）")
+    return result
+
+
+def git(*args):
+    return run("git", *args, capture=True).stdout.strip()
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write_json(path, value):
+    temp = path.with_suffix(path.suffix + ".tmp")
+    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
+def names(version):
+    return [f"squirrel_fight_online-{version}.exe",
+            f"squirrel_fight_online-{version}-arm64.apk",
+            f"squirrel_fight_online-{version}-x86_64.apk",
+            f"squirrel_fight_online_{version}_ios_unsigned.ipa",
+            f"squirrel_fight_online_{version}_ios_legacy_unsigned.ipa"]
+
+
+def next_version(old):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", old):
+        raise RuntimeError(f"无法递增版本号 {old}")
+    version = tuple(map(int, old.split(".")))
+    if version[2] >= 999:
+        raise RuntimeError("补丁号已达 999，请先调整版本号，以免 Android versionCode 冲突")
+    return ".".join(map(str, (*version[:2], version[2] + 1)))
+
+
+def release_note(data, notes_file):
+    if notes_file:
+        items = notes_file.read_text(encoding="utf-8-sig").splitlines()
+    else:
+        items = data.get("nextNotes", [])
+    if not isinstance(items, list) or any(not isinstance(item, str) for item in items):
+        raise RuntimeError("scripts/version.json 的 nextNotes 必须是字符串数组")
+    items = [item.strip() for item in items if item.strip()]
+    if not items:
+        raise RuntimeError("缺少发布说明，请填写 scripts/version.json 的 nextNotes 或使用 --notes-file")
+    return "\n".join(items)
+
+
+def changes():
+    modified = run("git", "diff", "--name-only", "-z", "HEAD", capture=True).stdout
+    untracked = run("git", "ls-files", "--others", "--exclude-standard", "-z", capture=True).stdout
+    return set((modified + untracked).split("\0")) - {""}
+
+
+def bump(state):
+    def source(rel):
+        return git("show", f"{state['base']}:{rel}")
+
+    version, date, note = (state[key] for key in ("version", "date", "note"))
+    data = json.loads(source(VERSION))
+    data.pop("nextNotes", None)
+    write_json(ROOT / VERSION, dict(data, version=version, date=date, note=note))
+    for rel in (TAURI, "src-tauri/package.json"):
+        write_json(ROOT / rel, dict(json.loads(source(rel)), version=version))
+    policy = json.loads(source("server/update.json"))
+    if policy.get("minVersion") == state["old"]:
+        policy["minVersion"] = version
+    write_json(ROOT / "server/update.json", dict(policy, releasedAt=date, notes=note))
+
+    for rel in ("src-tauri/Cargo.toml", "src-tauri/Cargo.lock"):
+        content, count = re.subn(r'(?m)(^name = "ssdz-online"\nversion = ")[^"]+',
+                                 lambda match: match[1] + version, source(rel))
+        if count != 1:
+            raise RuntimeError(f"在 {rel} 找不到唯一的 ssdz-online 版本")
+        (ROOT / rel).write_text(content + "\n", encoding="utf-8", newline="\n")
+    notice = source("js/online-notice.js")
+    marker = "  const releases = [\n"
+    if notice.count(marker) != 1:
+        raise RuntimeError("找不到更新公告列表")
+    entry = (f"    {{\n      version: '{version}', date: '{date}',\n"
+             f"      notes: {json.dumps(note, ensure_ascii=False)},\n    }},\n")
+    (ROOT / "js/online-notice.js").write_text(notice.replace(marker, marker + entry) + "\n",
+                                             encoding="utf-8", newline="\n")
+
+
+def build(state, peer):
+    # APKs share their generated Android project and both refresh the web snapshot.
+    api = read_json(ROOT / "src-tauri/online-api.json")["base"]
+    run("node", "tools/build-online-app.cjs", "--api", api)
+    (DIST / "squirrel_fight_online.exe").replace(DIST / names(state["version"])[0])
+    for abi in ("arm64", "x86_64"):
+        run("node", "tools/build-online-apk.cjs", "--api", api, env=dict(os.environ, SSDZ_ONLINE_ABI=abi))
+    run("node", "tools/build-online-ios.cjs", "--peer", peer, "--variant", "both", "--api", api)
+    if read_json(ROOT / MANIFEST)["version"] != state["version"]:
+        raise RuntimeError("网页资源清单版本错误")
+    verify_notice("src-tauri/web/js/online-notice.js")
+
+
+def verify_notice(path):
+    run("node", "-e", """
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const manifest = require('./scripts/version.json');
+const policy = require('./server/update.json');
+const window = { __SSDZ_VERSION: manifest.version };
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), { window });
+const releases = window.OnlineNotice.releases;
+assert.equal(releases.filter(r => r.version === manifest.version).length, 1);
+assert.equal(releases[0].version, manifest.version);
+assert.equal(releases[0].date, manifest.date);
+assert.equal(releases[0].notes, manifest.note);
+assert.equal(policy.notes, manifest.note);
+""", path)
+
+
+def fingerprint(path):
+    if not path.is_file() or path.stat().st_size == 0:
+        raise RuntimeError(f"缺少发布文件 {path.name}")
+    with path.open("rb") as stream:
+        return {"size": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+
+
+def package_server():
+    bundle = WORK / "ssdz-api.tgz"
+    temporary = bundle.with_suffix(".tmp")
+    tracked = run("git", "ls-files", "-z", capture=True).stdout.split("\0")
+    with tarfile.open(temporary, "w:gz", compresslevel=3) as archive:
+        for rel in tracked:
+            if not rel or not (rel in AUXILIARY or rel.startswith(PUBLIC)):
+                continue
+            if rel.startswith("server/deploy/") or any(part.startswith(".") for part in rel.split("/")):
+                continue
+            if re.search(r"(?:\.local\.json|\.pem|\.key|\.p12|\.db|\.sqlite.*)$", rel, re.I):
+                continue
+            path = ROOT / rel
+            if path.resolve() != path or not path.is_file():
+                raise RuntimeError(f"发布目录含链接或缺少受版本控制的文件 {rel}")
+            archive.add(path, arcname=rel, recursive=False)
+    temporary.replace(bundle)
+    return bundle
+
+
+def gh_env():
+    env = dict(os.environ, GH_PROMPT_DISABLED="1")
+    # gh.exe uses the Windows trust store. Conda's Python bundle can override it.
+    if "__CONDA_OPENSSL_CERT_FILE_SET" in env:
+        env.pop("SSL_CERT_FILE", None)
+    if not env.get("GH_TOKEN") and not env.get("GITHUB_TOKEN"):
+        status = run("gh", "auth", "status", "--hostname", "github.com", capture=True, env=env, check=False)
+        if status.returncode:
+            result = run("git", "credential", "fill", capture=True, env=dict(env, GIT_TERMINAL_PROMPT="0"),
+                         stdin=f"protocol=https\nhost=github.com\npath={REPO}.git\n\n", check=False)
+            token = next((line[9:] for line in result.stdout.splitlines() if line.startswith("password=")), "")
+            if not token:
+                raise RuntimeError("GitHub 未登录，请先运行 gh auth login")
+            env["GH_TOKEN"] = token
+    return env
+
+
+def github(state, files, env, publish=False):
+    tag = "v" + state["version"]
+    def gh(*args, **kwargs):
+        return run("gh", "release", *args, "--repo", REPO, env=env, **kwargs)
+
+    def view():
+        return gh("view", tag, "--json", "isDraft,assets,url,body", capture=True, check=False)
+
+    release = view()
+    if release.returncode:
+        if publish or "release not found" not in release.stderr.lower():
+            raise RuntimeError("读取 GitHub Release 失败：" + release.stderr.strip())
+        gh("create", tag, "--verify-tag", "--draft", "--title", f"松鼠大战 Online {state['version']}",
+           "--notes-file", str(WORK / "notes.md"))
+        release = view()
+        if release.returncode:
+            raise RuntimeError("创建后无法读取 GitHub Release：" + release.stderr.strip())
+    info = json.loads(release.stdout)
+    existing = {asset["name"]: asset for asset in info["assets"]}
+    missing = files.keys() - existing.keys()
+    if missing and not publish and info["isDraft"]:
+        gh("upload", tag, *(str(DIST / name) for name in sorted(missing)))
+        release = view()
+        if release.returncode:
+            raise RuntimeError("上传后无法读取 GitHub Release：" + release.stderr.strip())
+        info = json.loads(release.stdout)
+        existing = {asset["name"]: asset for asset in info["assets"]}
+    if info["body"].strip() != state["note"].strip():
+        raise RuntimeError(f"GitHub Release {tag} 的说明与游戏内公告不一致")
+    for name, record in files.items():
+        asset = existing.get(name)
+        if not asset or asset["size"] != record["size"] or asset.get("state", "").lower() != "uploaded":
+            raise RuntimeError(f"GitHub Release 资产缺失或不一致：{name}")
+        if asset.get("digest") and asset["digest"] != "sha256:" + record["sha256"]:
+            raise RuntimeError(f"GitHub Release 资产校验失败：{name}")
+    if publish:
+        if info["isDraft"]:
+            gh("edit", tag, "--draft=false", "--latest")
+            release = view()
+            if release.returncode or json.loads(release.stdout)["isDraft"]:
+                raise RuntimeError(f"GitHub 尚未确认 {tag} 已正式发布")
+        print(info["url"], flush=True)
+
+
+def ssh_client():
+    import paramiko
+
+    settings = read_json(ROOT / "server/deploy/credentials.local.json")
+    client = paramiko.SSHClient()
+    client.load_system_host_keys()
+    known_hosts = Path.home() / ".ssh" / "known_hosts"
+    if known_hosts.is_file():
+        client.load_host_keys(str(known_hosts))
+    # Deployment credentials may pin the first connection when known_hosts has no entry.
+    pinned = settings.get("hostKeySha256")
+    if pinned:
+        import base64
+
+        class PinnedKey(paramiko.MissingHostKeyPolicy):
+            def missing_host_key(self, client, hostname, key):
+                actual = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+                if pinned != "SHA256:" + actual:
+                    raise paramiko.SSHException("部署服务器 SSH 指纹不匹配")
+
+        client.set_missing_host_key_policy(PinnedKey())
+    client.connect(settings["host"], port=int(settings.get("port", 22)),
+                   username=settings["user"], password=settings.get("password"), timeout=20,
+                   banner_timeout=20, auth_timeout=20)
+    return client
+
+
+def remote(client, command, stream=False):
+    _, output, _ = client.exec_command(command, timeout=1800)
+    output.channel.set_combine_stderr(True)
+    lines = []
+    for line in output:
+        if stream:
+            print(line, end="", flush=True)
+        else:
+            lines.append(line)
+    if output.channel.recv_exit_status():
+        raise RuntimeError("部署服务器命令失败：" + "".join(lines).strip())
+    return "".join(lines).strip()
+
+
+def live_version(client):
+    return json.loads(remote(client, "curl -fsS -m 10 http://127.0.0.1:5896/api/health"))["version"]
+
+
+def deploy(state, files):
+    with ssh_client() as client:
+        current = live_version(client)
+        if current not in (state["old"], state["version"]):
+            raise RuntimeError(f"线上版本已变为 {current}，停止部署")
+        stage = remote(client, "mktemp -d /tmp/ssdz-release.XXXXXXXX")
+        if not re.fullmatch(r"/tmp/ssdz-release\.[A-Za-z0-9]{8}", stage):
+            raise RuntimeError("服务器暂存目录无效")
+        print(f"服务器暂存目录 {stage}", flush=True)
+        payload = [WORK / "ssdz-api.tgz", REMOTE_SCRIPT, *(DIST / name for name in files)]
+        checks = {path.name: files.get(path.name) or fingerprint(path) for path in payload}
+        with client.open_sftp() as sftp:
+            for path in payload:
+                print(f"上传 {path.name}", flush=True)
+                sftp.put(str(path), f"{stage}/{path.name}")
+            with sftp.file(f"{stage}/SHA256SUMS", "w") as manifest:
+                for name, info in checks.items():
+                    manifest.write(f"{info['sha256']}  {name}\n")
+        command = " ".join(map(shlex.quote, ("bash", f"{stage}/{REMOTE_SCRIPT.name}",
+                                            state["old"], state["version"])))
+        remote(client, command, stream=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="构建并发布松鼠大战 Online 全平台版本")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="仅显示版本和计划，无网络请求")
+    mode.add_argument("--check", action="store_true", help="只读检查 GitHub、服务器和 Mac 构建前置条件")
+    mode.add_argument("--resume", action="store_true", help="继续未完成的同一版本")
+    parser.add_argument("--peer", default="mac", help="iOS 构建对端名称")
+    parser.add_argument("--notes-file", type=Path, help="指定 UTF-8 版本说明，覆盖 nextNotes")
+    args = parser.parse_args()
+
+    if not (args.dry_run or args.check):
+        if os.name != "nt":
+            raise RuntimeError("请在 Windows 上运行正式发布")
+        import msvcrt
+
+        WORK.mkdir(parents=True, exist_ok=True)
+        with (WORK / "release.lock").open("ab") as lock:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError("已有发布脚本在运行") from exc
+            execute(args)
+    else:
+        execute(args)
+
+
+def execute(args):
+    if STATE.exists():
+        state = read_json(STATE)
+        if args.notes_file:
+            raise RuntimeError("已开始的发布使用最初的公告，请去掉 --notes-file")
+        if not (args.resume or args.dry_run or args.check):
+            print("检测到未完成的发布，继续原版本。", flush=True)
+    elif args.resume:
+        raise RuntimeError("没有可恢复的发布")
+    else:
+        manifest = read_json(ROOT / VERSION)
+        old = manifest["version"]
+        if read_json(ROOT / TAURI)["version"] != old:
+            raise RuntimeError("Tauri 与网页版本不一致")
+        version = next_version(old)
+        date = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+        note = release_note(manifest, args.notes_file)
+        state = dict(old=old, version=version, date=date, note=note,
+                     base=git("rev-parse", "HEAD"), peer=args.peer)
+
+    version = state["version"]
+    tag = "v" + version
+    print(f"{state['old']} -> {version} | EXE / APK arm64 + x86_64 / IPA modern + legacy / Web", flush=True)
+    if args.dry_run:
+        for name in names(version):
+            print(name)
+        print(f"Mac: {state['peer']} | 服务器部署及验证 | GitHub {REPO} {tag}（五个安装包）")
+        print("更新公告：\n" + state["note"])
+        if changes():
+            print("正式发布时会自动提交工作树中未忽略的改动。")
+        return
+    if os.name != "nt" or git("branch", "--show-current") != "main":
+        raise RuntimeError("请从 Windows 上的 main 分支运行发布")
+    for option in ("", "--push"):
+        origin = git("remote", "get-url", *([option] if option else []), "origin")
+        if origin.rstrip("/").removesuffix(".git") not in (
+                f"https://github.com/{REPO}", f"git@github.com:{REPO}", f"ssh://git@github.com/{REPO}"):
+            raise RuntimeError("origin 不是预期的发布仓库")
+    pending = STATE.exists()
+    if pending and changes() - (VERSIONS if not state.get("commit") else set()):
+        raise RuntimeError("发布开始后工作树发生变化，请先处理这些改动，再继续原版本")
+    if not pending and changes():
+        print("当前未忽略的改动会自动提交并加入本次发布。", flush=True)
+        staged = run("git", "diff", "--cached", "--name-only", "-z", capture=True).stdout.split("\0")
+        ignored = run("git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z",
+                      capture=True).stdout.split("\0")
+        risky = [p for p in staged if p and (p in ignored or re.search(
+            r"(?:^|/)(?:credentials[^/]*|signing[^/]*|.*\.local\.json|.*\.(?:pem|key|p12|p8|jks|mobileprovision))$",
+            p, re.I))]
+        if risky:
+            raise RuntimeError("暂存区包含凭据或签名文件，请先移出暂存区：" + ", ".join(risky))
+    head = git("rev-parse", "HEAD")
+    if head != state["base"] and head != state.get("commit"):
+        # Recover if Git committed successfully just before the state file was saved.
+        if (not pending or state.get("commit") or changes() or
+                git("log", "-1", "--format=%P") != state["base"] or
+                git("log", "-1", "--format=%s") != f"release: {tag}"):
+            raise RuntimeError("发布期间 HEAD 已改变")
+        state["commit"] = head
+
+    for rel in ("src-tauri/keys/online-release.jks", "src-tauri/keys/signing.local.json"):
+        if not (ROOT / rel).is_file():
+            raise RuntimeError("缺少现有 Android 发布签名文件 " + rel)
+    env = gh_env()
+    if run("gh", "api", f"repos/{REPO}", "--jq", ".permissions.push", env=env,
+           capture=True).stdout.strip() != "true":
+        raise RuntimeError("GitHub 凭据缺少发布仓库的写权限")
+    if args.check:
+        print("GitHub 发布仓库写权限正常", flush=True)
+    # Inspect the live refs without updating FETCH_HEAD in check mode.
+    remote_refs = git("ls-remote", "origin", "refs/heads/main", f"refs/tags/{tag}")
+    refs = dict((ref, object_id) for object_id, ref in (line.split() for line in remote_refs.splitlines()))
+    remote_head = refs.get("refs/heads/main")
+    if not remote_head or run("git", "merge-base", "--is-ancestor", remote_head, "HEAD",
+                              check=False, capture=True).returncode:
+        raise RuntimeError("本地 main 未包含 GitHub 的最新提交，请先同步分支")
+    remote_tag = refs.get(f"refs/tags/{tag}")
+    local_tag = git("tag", "--list", tag)
+    if remote_tag and remote_tag != state.get("commit"):
+        raise RuntimeError(f"远端标签 {tag} 已存在")
+    if local_tag and git("rev-parse", tag) != state.get("commit"):
+        raise RuntimeError(f"本地标签 {tag} 已存在")
+    with ssh_client() as client:
+        current = live_version(client)
+        if current != state["old"] and not (state.get("commit") and current == version):
+            raise RuntimeError(f"线上版本 {current} 与此次发布的基线不一致")
+        verifier = remote(client, "systemctl show ssdz-online -p ExecStartPre --value")
+        if "ssdz-verify-enforcement" in verifier:
+            enforcement = "server/game/enforcement.js"
+            deployed = remote(client, "sha256sum /opt/ssdz/" + enforcement).split()[0]
+            if fingerprint(ROOT / enforcement)["sha256"] != deployed:
+                raise RuntimeError("反作弊源码与服务器验签版本不同，请先同步验签配置")
+        if state.get("deployed") and current != version:
+            state.pop("deployed")
+    if not state.get("commit"):
+        run("node", "tools/build-online-ios.cjs", "--check", "--peer", state["peer"])
+    if args.check:
+        print("发布前置检查通过")
+        return
+
+    if not pending and changes():
+        run("git", "add", "-A")
+        run("git", "commit", "-m", f"准备发布 {tag}")
+        state["base"] = git("rev-parse", "HEAD")
+    WORK.mkdir(parents=True, exist_ok=True)
+    write_json(STATE, state)
+    (WORK / "notes.md").write_text(state["note"] + "\n", encoding="utf-8")
+    if not state.get("commit"):
+        bump(state)
+        verify_notice("js/online-notice.js")
+        run("node", "tools/run-tests.cjs", "--jobs", "4")
+        build(state, state["peer"])
+        state["files"] = {name: fingerprint(DIST / name) for name in names(version)}
+        write_json(STATE, state)
+        if changes() - VERSIONS or git("rev-parse", "HEAD") != state["base"]:
+            raise RuntimeError("构建期间源代码发生变化，停止发布")
+        run("git", "add", "--", *sorted(VERSIONS))
+        run("git", "commit", "-m", f"release: {tag}", "--", *sorted(VERSIONS))
+        state["commit"] = git("rev-parse", "HEAD")
+        write_json(STATE, state)
+    else:
+        if any(fingerprint(DIST / name) != state["files"][name] for name in names(version)):
+            raise RuntimeError("已有发布包与构建记录不一致")
+    if changes():
+        raise RuntimeError("打包前工作树已变化")
+    package_server()
+    if not local_tag:
+        run("git", "tag", tag, state["commit"])
+    run("git", "push", "--atomic", "origin", f"{state['commit']}:refs/heads/main", f"refs/tags/{tag}")
+    github(state, state["files"], env)
+    if not state.get("deployed"):
+        deploy(state, state["files"])
+        state["deployed"] = True
+        write_json(STATE, state)
+    github(state, state["files"], env, publish=True)
+    STATE.unlink()
+    print(f"{tag} 发布完成", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from None

@@ -182,6 +182,7 @@ src-tauri/src/client_update.rs  主人「一键同步更改」：下载完整包
 
 - 经典界面维护：`js/ssfight/AGENTS.md` + 项目 skill `.agents/skills/classic-ui-maintenance/SKILL.md`。
 - 变更日志只有一份：`docs/更新记录.md`（**最新批次在最上面**）。不要新增过程报告。
+- 每次完成玩家可感知的改动，把玩家能看到的变化写入 `scripts/version.json` 的 `nextNotes` 数组，随改动一并提交。已发布公告保持原样；一键发布会消耗待发说明，并更新游戏内公告、更新提示和 GitHub Release。内部维护无需单独写入公告。
 - 运行时素材在 `images/ssfight/ui/`；本机参考素材目录叫 **`reference/`**（单数；历史文档里写作
   `references/`，`check-*` 工具两种拼写都跳过）。它不进仓库、不被运行时依赖；
   `reference/retired/` 存放已退场素材（2026-11 起，附 `deadset.json` 清单），已加入 `.gitignore`。

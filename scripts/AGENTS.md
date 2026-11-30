@@ -7,6 +7,14 @@
   `scripts/index-online.html`，服务端会把它映射成 `/`）。
 - `build-online.cmd` → `node tools/build-online-app.cjs`：完整包 / 轻壳共用入口（参数原样透传）。
 - `build-online-android.cmd` → `node tools/build-online-apk.cjs`：联机版安卓 APK。
+- `release-online.cmd`：在 Windows 的 `main` 上自动提交未忽略的工作区改动并递增补丁版本，测试后构建 EXE、两种 APK，
+  由配对 Mac 构建并拉回两种 IPA，再部署服务端和网页、推送 GitHub 提交及标签并发布五个安装包。
+  `--dry-run` 离线显示计划，`--check` 只读检查前置条件；中途失败再次运行会接续同一版本。
+  更新说明取自 `version.json` 的 `nextNotes`，也可用 `--notes-file <UTF-8 文件>` 覆盖。
+  缺少说明时停止，发布时清除待发条目，并核对游戏内公告、更新接口和 GitHub Release 内容一致。
+  可用 `--peer <名称>` 指定 Mac。
+  依赖 Python 3.11+、Paramiko、Git、GitHub CLI 和现有三端构建环境。SSH 使用本机部署凭据和
+  `known_hosts`（或凭据里的 `hostKeySha256`）。发布状态保存在 `out/release-online/pending.json`。
 - `一键同步.*` → `sync/sync-win.ps1`（Windows 菜单）→ `sync/sync.js`（双机同步逻辑，零依赖 Node）。
   端口 / 口令 / 对端在 `sync/sync.config.json`（本机私货，不进仓库）；日志写 `save/`
   （`sync.out.log` / `sync.err.log`，运行时产物）。

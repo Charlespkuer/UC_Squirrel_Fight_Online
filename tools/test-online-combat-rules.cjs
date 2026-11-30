@@ -6,6 +6,23 @@ const S=globalThis.Sim;
 const fighter=(extra={})=>({name:'test',level:90,power:40,agility:1,speed:10,hp:100000,maxHp:100000,weapons:[],skills:[],gears:[],...extra});
 const run=(seed,a,b)=>withSeed(seed,()=>S.simulate(a,b));
 const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skillBoost: {} }, n);
+{
+  // 固定种子覆盖师傅尚未出场时开始蓄力的情况。
+  let checked = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const rounds = withSeed(seed, () => S.simulate(
+      fighter({ weapons: [{ id: 1, level: 1 }], skills: ['13:1'], masterLevel: 10, pattern: ['weapon'] }),
+      fighter({ power: 1 }), { masterChance: 50, masterHpRatio: 1 }
+    )).rounds.filter(r => r.attacker === 0 && ['rest', 'weapon', 'skill', 'common'].includes(r.action));
+    for (let i = 0; i + 1 < rounds.length; i++) {
+      if (rounds[i].preparingWeapon !== 1) continue;
+      assert.equal(rounds[i + 1].action, 'weapon', '蓄力后必须优先出手');
+      assert.equal(rounds[i + 1].id, 1);
+      checked++;
+    }
+  }
+  assert.ok(checked > 0);
+}
 /* 武器伤害半乘半加：白值 × (1 + 力量/240) + 力量 × 中位白值/240。
  * 固定 Math.random=0.2：方天 10 级白值 123-133 → 125，力量 100 → 204（旧公式 229）。 */
 {

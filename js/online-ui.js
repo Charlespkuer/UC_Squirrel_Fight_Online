@@ -89,7 +89,7 @@
       updatedAt: String(newest.date || ''),
       pages: list.map((r) => ({
         title: 'v' + String(r.version || '') + (r.date ? ' · ' + r.date : ''),
-        html: '<p>' + String(r.notes || '') + '</p>',
+        html: '<p>' + esc(r.notes).replace(/\r?\n/g, '<br>') + '</p>',
       })),
     };
   }

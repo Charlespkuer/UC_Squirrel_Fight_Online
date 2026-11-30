@@ -12,6 +12,7 @@ const snapshots = require('./snapshot');
 const visibility = require('./visibility');
 const opponents = require('./opponents');
 const apprentice = require('./apprentice');
+const oneWay = require('./one-way');
 const chests = require('./chests');
 const settlement = require('./settlement');
 const { fighterFromState, fighterFromSnapshot } = require('./fighter');
@@ -673,6 +674,7 @@ function runRecruit({ accountId, targetAccountId, rev, idemKey }) {
   if (!meSave) { const e = new Error('还没有存档'); e.code = 'CONFLICT'; throw e; }
   const targetAccount = db.get('SELECT id, name, tag, banned FROM accounts WHERE id = ?', targetId);
   if (!targetAccount || Number(targetAccount.banned)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
+  if (oneWay.hidesFromFriends(targetId)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
   const targetRow = apprentice.rowFor(targetId);
   if (targetRow && targetRow.master_kind === 'account' && Number(targetRow.master_id) === Number(accountId)) {
     const e = new Error('已经是你的徒弟了'); e.code = 'CONFLICT'; throw e;
