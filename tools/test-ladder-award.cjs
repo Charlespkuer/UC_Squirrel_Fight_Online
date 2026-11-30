@@ -111,11 +111,14 @@ try {
     D, prev, Date.now());
   assert.equal(settlement.claimRankAward(D).already, true);
 
-  const claim = settlement.claimRankAward(A);
+  const beforeCup = Number(store.peek(A).goldCup) || 0;
+  const claim = require(path.join(ROOT, 'server', 'api', 'social.js')).claimRankAward({ account: { id: A } });
   assert.equal(claim.ok, true);
-  assert.equal(claim.week, prev);
+  assert.equal(claim.award.week, prev);
   assert.equal(claim.rank, 1);
   assert.equal(claim.cups, 50);
+  assert.equal(store.peek(A).goldCup, beforeCup + 50, '终榜奖励必须写入存档');
+  assert.equal(claim.patch.set.goldCup, beforeCup + 50, '客户端必须收到更新后的金杯');
   assert.equal(settlement.claimRankAward(A).already, true, '同周只能领一次');
 
   const currentRating = db.get('SELECT * FROM ratings WHERE account_id = ? AND season = ?', A, current);

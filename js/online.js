@@ -5,6 +5,8 @@
   const Net = window.Net;
   const PREF_KEY = 'ssdz-online-settings';
   const PREF_FIELDS = ['volume', 'muted', 'resolution', 'fullscreen', 'hideStatusBar', 'showSkip', 'backgroundRun'];
+  // 本页面会话里被改过的偏好键（localStorage 写入可能失败，adoptSave 时要用内存新值兜底）。
+  const prefDirty = new Set();
   // 同参数连点在 250ms 内只上行一次，纯客户端去抖；真正的闸门在服务端
   // （/api/action 的 240 次/分 + 最小间隔、/api/battle 的 2 秒间隔），不依赖这个开关。
   const CLICK_GUARD_MS = 250;
@@ -130,9 +132,18 @@
     // 联机镜像不能像单机读档那样把 `chestPending` 自动入账：
     // 服务端还留着 pending 等玩家「确认/领取」，客户端先结算会让界面以为箱子没了。
     // 真正的入账只由服务端 `confirmChest` 动作完成。
+    const currentPrefs = window.State.settings ? window.State.settings() : null;
     const ok = State.restorePayload(save, { deferSettle: true });
     if (!ok) { console.error('[online] restorePayload 拒绝服务端存档'); return false; }
-    State.setSettings(localPreferences());
+    const prefs = localPreferences();
+    // 本页面改过的偏好优先于 localStorage：Safari 隐私模式等会让 setItem 失败，
+    // 若 adoptSave 用旧 localStorage 覆盖内存新值，玩家刚点的开关会「被复原」。
+    if (currentPrefs) {
+      for (const key of prefDirty) {
+        if (Object.prototype.hasOwnProperty.call(currentPrefs, key)) prefs[key] = currentPrefs[key];
+      }
+    }
+    State.setSettings(prefs);
     emit('state', State.state());
     return true;
   }
@@ -425,6 +436,9 @@
       const settings = setLocalSettings.call(api, Object.assign({}, patch, { uiMode: 'classic' }));
       const prefs = {};
       for (const key of PREF_FIELDS) prefs[key] = settings[key];
+      if (patch && typeof patch === 'object') {
+        for (const key of Object.keys(patch)) if (PREF_FIELDS.includes(key)) prefDirty.add(key);
+      }
       try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (e) {}
       return settings;
     };

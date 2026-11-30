@@ -154,10 +154,15 @@ test('真化武技按等级累加（龟甲第二次按原表，第三次起走 3
   assert.strictEqual(globalThis.Sim.shellTailChanceOf({skills:{7:15},effects:{}}),30);
 });
 
-test('联机碎片合成与单机同价：白30 / 绿40 / 蓝50', () => {
+test('联机碎片合成与单机同价，结果页与背包实例属性一致', () => {
   const s = freshSave({ props: { 24: 10, 25: 10, 26: 10 } });
   s.goldPoint = 5000;
-  assert.strictEqual(State.composeGear(24).ok, true);
+  const composed = State.composeGear(24);
+  assert.strictEqual(composed.ok, true);
+  const stored = s.gears.find((gear) => gear.key === composed.gear.key);
+  assert.strictEqual(composed.gear.attr, stored.attr, '合成响应要带回已落库的主属性');
+  assert.strictEqual(State.gearInst(composed.gear.id, composed.gear.ext, composed.gear.attr).abilityVal,
+    composed.gear.abilityVal, '结果页重建后的主属性必须与背包一致');
   assert.strictEqual(s.goldPoint, 4970, '白色碎片合成 30 金松果');
   assert.strictEqual(State.composeGear(25).ok, true);
   assert.strictEqual(s.goldPoint, 4930, '绿色碎片合成 40 金松果');

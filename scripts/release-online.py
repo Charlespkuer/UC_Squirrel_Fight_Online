@@ -1,6 +1,7 @@
 """Windows entry point for an Online release. Run via release-online.cmd."""
 
 import argparse
+import ast
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -9,7 +10,10 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import tarfile
+import time
+from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,6 +30,73 @@ REMOTE_SCRIPT = ROOT / "server/deploy/release-online.sh"
 PUBLIC = ("server/", "js/", "shared/", "css/", "audio/", "images/")
 AUXILIARY = {"scripts/index-online.html", VERSION, "tools/rebuild-demon-progression.cjs",
              "tools/seed-demon-account.cjs"}
+NORMALIZER = ROOT / 'scripts/release-note-normalize.py'
+
+
+def load_normalizer(source):
+    tree = ast.parse(source)
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+        raise ValueError('只允许一个规范化函数')
+    fn = tree.body[0]
+    if (fn.name != 'normalize_note' or len(fn.args.args) != 1 or fn.args.args[0].arg != 'text'
+            or fn.decorator_list or fn.args.defaults or fn.args.kwonlyargs or fn.args.vararg or fn.args.kwarg
+            or len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)):
+        raise ValueError('规范化函数结构不合法')
+    def validate(node):
+        if isinstance(node, ast.Name) and node.id == 'text':
+            return
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and not node.keywords:
+            name = node.func.attr
+            if name == 'strip' and not node.args:
+                return validate(node.func.value)
+            if name == 'replace' and len(node.args) == 2 and all(
+                    isinstance(arg, ast.Constant) and isinstance(arg.value, str) and len(arg.value) <= 8
+                    and all(c in '\r\n' for c in arg.value)
+                    for arg in node.args):
+                return validate(node.func.value)
+        raise ValueError('规范化函数只能使用 text、strip() 和 replace(字符串, 字符串)')
+    validate(fn.body[0].value)
+    scope = {'__builtins__': {}}
+    exec(compile(tree, str(NORMALIZER), 'exec'), scope)
+    return scope['normalize_note']
+
+
+def repair_normalizer(actual, expected):
+    # The model receives line-ending symbols and the small helper only, never the release notes.
+    original = NORMALIZER.read_text(encoding='utf-8')
+    shape = lambda s: ''.join('C' if c == '\r' else 'N' if c == '\n' else 'S' if c.isspace() else 'X' for c in s)
+    prompt = ('Fix this Python normalization function so equivalent line endings and outer whitespace compare equal. '
+              'Return only JSON with a source field containing the complete function. '
+              'Allowed operations: text.replace(string,string) and strip(). '
+              'Preserve all meaningful text, punctuation, spaces and line breaks.\n'
+              'Function:\n' + original + '\nActual shape: ' + shape(actual)[:1200] +
+              '\nExpected shape: ' + shape(expected)[:1200])
+    payload = {'model': 'qwen36-35b-a3b-abl-q3k:latest', 'stream': False, 'think': False,
+               'format': 'json', 'options': {'num_predict': 400},
+               'messages': [{'role': 'user', 'content': prompt}]}
+    request = Request('http://127.0.0.1:11440/api/chat', json.dumps(payload).encode('utf-8'),
+                      headers={'Content-Type': 'application/json'})
+    with urlopen(request, timeout=60) as response:
+        result = json.loads(response.read(16384).decode('utf-8'))
+    candidate = json.loads(result['message']['content'])['source']
+    if not isinstance(candidate, str) or len(candidate) > 1000:
+        raise ValueError('模型返回的代码无效')
+    normalize = load_normalizer(candidate)
+    for a, b, same in [('甲\r\n乙\n', '甲\n乙', True), (' 甲 ', '甲', True),
+                       ('甲\n乙', '甲乙', False), ('甲乙', '甲丙', False),
+                       ('甲 乙', '甲乙', False), ('甲。', '甲！', False)]:
+        if (normalize(a) == normalize(b)) != same:
+            raise ValueError('模型补丁未通过公告内容保护测试')
+    if normalize(actual) != normalize(expected):
+        raise ValueError('模型补丁未修复当前错误')
+    if NORMALIZER.read_text(encoding='utf-8') != original:
+        raise RuntimeError('规范化文件在修复期间发生变化')
+    backup = WORK / 'release-note-normalize.before.py'
+    WORK.mkdir(parents=True, exist_ok=True)
+    backup.write_text(original, encoding='utf-8')
+    NORMALIZER.write_text(candidate.rstrip() + '\n', encoding='utf-8', newline='\n')
+    print('Qwen 已修复公告换行比较，原文件备份在 ' + str(backup), flush=True)
+    return normalize
 
 
 def run(*cmd, capture=False, env=None, stdin=None, check=True):
@@ -37,6 +108,50 @@ def run(*cmd, capture=False, env=None, stdin=None, check=True):
             print(result.stderr.strip(), flush=True)
         raise RuntimeError(f"{cmd[0]} {cmd[1]} 失败（退出码 {result.returncode}）")
     return result
+
+
+def checked_read(*cmd, env=None):
+    """Retry only known read-only probes; the model never executes commands or edits files."""
+    result = run(*cmd, capture=True, env=env, check=False)
+    if result.returncode == 0:
+        return result
+    detail = result.stderr.strip()
+    transient = re.search(r'timed?\s*out|timeout|connection (?:reset|refused|closed)|actively refused|'
+                          r'temporary failure|temporarily unavailable|\b(?:502|503|504)\b',
+                          detail, re.I)
+    if transient:
+        print('只读检查遇到网络故障，尝试一次恢复。', flush=True)
+        time.sleep(2)
+        result = run(*cmd, capture=True, env=env, check=False)
+        if result.returncode == 0:
+            return result
+        detail = result.stderr.strip()
+    if detail:
+        diagnostic = re.sub(r'([a-z][a-z0-9+.-]*://)[^\s/]+@', r'\1[已隐藏]@', detail, flags=re.I)
+        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+            if token := (env if env is not None else os.environ).get(name):
+                diagnostic = diagnostic.replace(token, "[已隐藏]")
+        print(diagnostic, file=sys.stderr, flush=True)
+    explain_failure('发布前的只读连接检查失败。', detail)
+    raise RuntimeError(f'{cmd[0]} 检查失败（退出码 {result.returncode}）')
+
+
+def explain_failure(context, detail):
+    # Only a short allowlisted error category reaches the local model, never command output or credentials.
+    category = '网络连接或超时' if re.search(r'timeout|timed out|connection', detail, re.I) else '检查失败'
+    payload = {'model': 'qwen36-35b-a3b-abl-q3k:latest', 'stream': False, 'think': False,
+               'options': {'num_predict': 150}, 'messages': [{'role': 'user', 'content':
+               f'{context} 错误类别：{category}。请用中文简短说明可能原因及检查方法。不要提供命令。'}]}
+    try:
+        request = Request('http://127.0.0.1:11440/api/chat',
+                          json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                          headers={'Content-Type': 'application/json'})
+        with urlopen(request, timeout=15) as response:
+            answer = json.loads(response.read(16384).decode('utf-8')).get('message', {}).get('content', '').strip()
+        if answer:
+            print('本地 Qwen 的诊断建议：' + answer[:500], flush=True)
+    except (OSError, ValueError, TimeoutError):
+        print('本地 Qwen 暂不可用，请查看上面的检查结果。', flush=True)
 
 
 def git(*args):
@@ -178,8 +293,19 @@ def package_server():
     return bundle
 
 
-def gh_env():
-    env = dict(os.environ, GH_PROMPT_DISABLED="1")
+def github_network_env():
+    env = dict(os.environ)
+    if os.name == "nt" and "HTTPS_PROXY" not in env and "ALL_PROXY" not in env:
+        from urllib.request import getproxies_registry
+
+        # gh and Git HTTPS don't inherit the Windows Internet Settings proxy.
+        if proxy := getproxies_registry().get("https"):
+            env["HTTPS_PROXY"] = proxy
+    return env
+
+
+def gh_env(network_env):
+    env = dict(network_env, GH_PROMPT_DISABLED="1")
     # gh.exe uses the Windows trust store. Conda's Python bundle can override it.
     if "__CONDA_OPENSSL_CERT_FILE_SET" in env:
         env.pop("SSL_CERT_FILE", None)
@@ -222,8 +348,18 @@ def github(state, files, env, publish=False):
             raise RuntimeError("上传后无法读取 GitHub Release：" + release.stderr.strip())
         info = json.loads(release.stdout)
         existing = {asset["name"]: asset for asset in info["assets"]}
-    if info["body"].strip() != state["note"].strip():
-        raise RuntimeError(f"GitHub Release {tag} 的说明与游戏内公告不一致")
+    actual, expected = info['body'], state['note']
+    normalize = load_normalizer(NORMALIZER.read_text(encoding='utf-8'))
+    if normalize(actual) != normalize(expected):
+        # Only attempt repair for the same text after normalizing line endings.
+        canonical = lambda text: text.replace('\r\n', '\n').replace('\r', '\n').strip()
+        if canonical(actual) == canonical(expected):
+            try:
+                normalize = repair_normalizer(actual, expected)
+            except (OSError, ValueError, KeyError, TypeError, SyntaxError) as exc:
+                print('Qwen 未能安全修复公告比较：' + str(exc), flush=True)
+        if normalize(actual) != normalize(expected):
+            raise RuntimeError(f"GitHub Release {tag} 的说明与游戏内公告不一致")
     for name, record in files.items():
         asset = existing.get(name)
         if not asset or asset["size"] != record["size"] or asset.get("state", "").lower() != "uploaded":
@@ -372,7 +508,8 @@ def execute(args):
                 f"https://github.com/{REPO}", f"git@github.com:{REPO}", f"ssh://git@github.com/{REPO}"):
             raise RuntimeError("origin 不是预期的发布仓库")
     pending = STATE.exists()
-    if pending and changes() - (VERSIONS if not state.get("commit") else set()):
+    resume_tool_changes = {"scripts/release-online.py", "scripts/release-note-normalize.py"}
+    if pending and changes() - (VERSIONS if not state.get("commit") else resume_tool_changes):
         raise RuntimeError("发布开始后工作树发生变化，请先处理这些改动，再继续原版本")
     if not pending and changes():
         print("当前未忽略的改动会自动提交并加入本次发布。", flush=True)
@@ -396,14 +533,15 @@ def execute(args):
     for rel in ("src-tauri/keys/online-release.jks", "src-tauri/keys/signing.local.json"):
         if not (ROOT / rel).is_file():
             raise RuntimeError("缺少现有 Android 发布签名文件 " + rel)
-    env = gh_env()
-    if run("gh", "api", f"repos/{REPO}", "--jq", ".permissions.push", env=env,
-           capture=True).stdout.strip() != "true":
+    network_env = github_network_env()
+    env = gh_env(network_env)
+    if checked_read("gh", "api", f"repos/{REPO}", "--jq", ".permissions.push", env=env).stdout.strip() != "true":
         raise RuntimeError("GitHub 凭据缺少发布仓库的写权限")
     if args.check:
         print("GitHub 发布仓库写权限正常", flush=True)
     # Inspect the live refs without updating FETCH_HEAD in check mode.
-    remote_refs = git("ls-remote", "origin", "refs/heads/main", f"refs/tags/{tag}")
+    remote_refs = checked_read("git", "ls-remote", "origin", "refs/heads/main", f"refs/tags/{tag}",
+                               env=network_env).stdout.strip()
     refs = dict((ref, object_id) for object_id, ref in (line.split() for line in remote_refs.splitlines()))
     remote_head = refs.get("refs/heads/main")
     if not remote_head or run("git", "merge-base", "--is-ancestor", remote_head, "HEAD",
@@ -456,12 +594,12 @@ def execute(args):
     else:
         if any(fingerprint(DIST / name) != state["files"][name] for name in names(version)):
             raise RuntimeError("已有发布包与构建记录不一致")
-    if changes():
+    if changes() - resume_tool_changes:
         raise RuntimeError("打包前工作树已变化")
     package_server()
     if not local_tag:
         run("git", "tag", tag, state["commit"])
-    run("git", "push", "--atomic", "origin", f"{state['commit']}:refs/heads/main", f"refs/tags/{tag}")
+    run("git", "push", "--atomic", "origin", f"{state['commit']}:refs/heads/main", f"refs/tags/{tag}", env=network_env)
     github(state, state["files"], env)
     if not state.get("deployed"):
         deploy(state, state["files"])

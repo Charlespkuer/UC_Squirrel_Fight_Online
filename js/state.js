@@ -3354,7 +3354,7 @@
     do { key = 'g' + Date.now() + '_' + (gearKeySeq++); } while (S.gears.some((g) => g.key === key));
     S.gears.push({ id: info.id, used: false, key, ext: info.ext, attr: rolled });
     save();
-    return Object.assign(info, { key, used: false });
+    return Object.assign(info, { key, used: false, attr: rolled });
   }
   // 5 级更换装备教程的随机白装：只从 5 级可穿的白色装备里抽一件。
   // 必须落存档（`starterGearGiven`）：不然每次重开游戏第一次进换装页都会再送一件。
