@@ -3315,8 +3315,17 @@
     }
     toast('村庄页还没加载，请刷新后再试。');
   }
-  const GUIDE_ITEMS = [1,2,3,4,5,7,8,10,11,12,13,15,16,17,18,19,21,22,23,24,25,26,28,29,30,31,32,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,77,78,79,80,82,89,90,101,102,103,104,105,106,107];
-  function guideSources(id) {
+  const HELP_ITEM_IDS = [
+    1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 14, 13, 15, 16, 17, 18, 19,
+    21, 22, 23, 24, 25, 26, 28, 29, 30, 31, 32, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 77, 78, 79, 80, 82,
+    87, 89, 90, 101, 102, 103, 104, 105, 106, 107,
+  ];
+  // 帮助页唯一索引：规则词条是 `topic:<key>`，物品详情是 `item:<id>`。
+  // 词条、物品按钮、高亮与跳转都只认这一种 key，不再混用 data-term / data-guide。
+  const HELP_INDEX = new Map();
+  function helpKey(kind, id) { return kind + ':' + String(id); }
+  function helpItemSources(id) {
     const lines = [];
     if (!State.blackGearEnabled() && State.BLACK_PROP_IDS.includes(Number(id))) return lines;
     const pool = (window.BattleDrops && BattleDrops.pool) || [];
@@ -3334,7 +3343,7 @@
       lines.push('天梯赛拾取：每张拾取卡 ' + (per * 100).toFixed(1) + '%，每场 3 张卡，期望 ' + (per * 3 * ladderDrop.count).toFixed(2) + ' 个/场（战斗里点飘出来的碎片）');
     }
     const prop = propMap.getValue(id);
-    if (prop && prop.buy === 'true') lines.push('道具商店：' + parseInt(prop.price) + ' 金松果/个，每日限购 ' + State.shopLimit(id) + ' 个');
+    if (prop && prop.buy === 'true') lines.push('道具商店：' + parseInt(prop.price, 10) + ' 金松果/个，每日限购 ' + State.shopLimit(id) + ' 个');
     const prizes = (window.GData && Array.isArray(GData.LOTTERY_PRIZES) && GData.LOTTERY_PRIZES.length)
       ? GData.LOTTERY_PRIZES
       : ((window.ClassicExtras && ClassicExtras.lotteryPrizes) || []);
@@ -3407,6 +3416,12 @@
     if ([21, 22].includes(id)) lines.push('金杯商店（每天开放）：100 金杯 + 100 金松果兑换 100 个，积分需 1200，每周限兑 1 次（每周一重置）');
     if (id === 40) lines.push('天梯赛：胜利 +3 杯、落败 +1 杯，获胜有 25% 概率额外夺得 3 杯（对手至少持有 3 杯时）');
     if (id === 51) lines.push('合成：属性碎片 ×10 + 50 金松果 → 随机 1 个力量/敏捷/速度转化丸');
+    if ([10, 11, 12].includes(id)) lines.push('属性碎片合成：10 片 + 50 金松果随机获得力量 / 敏捷 / 速度转化丸之一');
+    if ([10, 11, 12, 14].includes(id)) lines.push('金杯商店：50 金杯 + 50 金松果，积分需 180，每周限兑 2 次');
+    if (id === 87) {
+      lines.push('征战报名：每局消耗 1 个；4 人组队，每日 3 次；匹配超时 / 队伍解散不扣');
+      lines.push('每日礼包：周五、周六、周日领取时各 +1（按领取日星期，与连续天数无关）');
+    }
     if (id === 47) lines.push('合成：天使果实种子 ×10 + 50 金松果（背包中合成）');
     if (id === 48) lines.push('合成：恶魔果实种子 ×10 + 50 金松果（背包中合成）');
     if (id === 50) {
@@ -3478,17 +3493,19 @@
     if (!lines.length) lines.push('当前版本暂无产出途径（图鉴预留物品）');
     return lines;
   }
-  function openGuideItem(id) {
-    const prop = propMap.getValue(id);
+  function openHelpItem(id) {
+    const entry = HELP_INDEX.get(helpKey('item', id));
+    if (!entry || entry.kind !== 'item') return;
+    const prop = propMap.getValue(entry.id);
     if (!prop) return;
-    const m = modal(prop.name, '<div class="guide-detail"><span class="item-icon">' + icon('prop', id) + '</span><div class="guide-info"><p><b>效果</b>：' + esc(prop.remark || '—') + '</p><p><b>获取方式与概率</b>：</p><ul>' + guideSources(id).map((s) => '<li>' + esc(s) + '</li>').join('') + '</ul></div></div>', [], { small: true });
+    const m = modal(prop.name, '<div class="guide-detail"><span class="item-icon">' + icon('prop', entry.id) + '</span><div class="guide-info"><p><b>效果</b>：' + esc(prop.remark || '—') + '</p><p><b>获取方式与概率</b>：</p><ul>' + helpItemSources(entry.id).map((s) => '<li>' + esc(s) + '</li>').join('') + '</ul></div></div>', [], { small: true });
     const footer = $('.modal-buttons', m.element);
     if (!footer) return;
     // 关卡确认页同款 3644（键面 baked「返回」）；素材未到时 mountVectorButton 自己退回 DOM 药丸。
     footer.style.minHeight = '88px';
     mountVectorButton(footer, '3644', '返回', () => { m.close(); openHelp(); }, 'gold', { bundle: 'tags-daoju.json' });
   }
-  function onlineGuideItem(id) { return !window.__SSDZ_ONLINE__ || Number(id) !== 89; }
+  function onlineHelpItem(id) { return !window.__SSDZ_ONLINE__ || Number(id) !== 89; }
   // 帮助页最下面的公告入口（联机版专用）：系统公告 + 更新公告。
   const HELP_NOTICE_FOOTER = '<div class="help-notice-footer">' +
     '<button type="button" class="uc-button gold" data-help-notice>系统公告</button>' +
@@ -3497,38 +3514,61 @@
   // 帮助页词条总表（唯一真值）
   const HELP_TERMS = [
     { key: 'challenge', title: '挑战', text: '选择对手，再点「挑战他」。每场消耗10体力，战斗自动进行。挑战是获得经验与金松果的基本路径。' },
-    { key: 'attributes', title: '属性', text: '力量影响伤害，敏捷影响闪避与减伤，速度影响出手次数。战斗中随机使用已获得的武器与技能。' },
-    { key: 'growth', title: '成长', text: '战斗获得经验，升级有机会领悟武器与技能；71 级起每升 1 级还会获得 1 个金宝箱。' },
-    { key: 'stamina', title: '体力', text: '每5分钟恢复1点，也可以在道具中使用体力药剂。消耗体力进行战斗以获取各种奖励。' },
+    { key: 'attributes', title: '属性', text: '力量影响武器与徒手伤害：武器伤害 = 白值 × (1 + 力量/240) + 力量 × M/240（M 为该武器等级的白值中位数），徒手 = (3 + 0.55×等级) × (1 + 力量/120)；敏捷影响闪避，并按 (敏捷−1)/249×30% 提供减伤（250 点封顶 30%）；速度按 100×(速度/100)^0.36 攒行动条，同一方最多连续行动 5 次。' },
+    { key: 'growth', title: '成长', text: '战斗获得经验，升级有机会领悟武器与技能；71 级起每升 1 级还会获得 1 个金宝箱。' +
+      (window.__SSDZ_ONLINE__ ? '53、59、65 级各静默发放 1 本属性书；90 级满级。' : '') },
+    { key: 'stamina', title: '体力', text: '每5分钟恢复1点；上限随等级提升，超级松鼠期间 +60。也可以在道具中使用体力药剂，消耗体力进行战斗以获取各种奖励。' },
     { key: 'stages', title: '关卡', text: '5 级开启。消耗挑战书进行挑战，是获取金松果与装备碎片的途径。' },
-    { key: 'arena', title: '竞技场', text: '10级开启经验竞技场，15级开启碎片竞技场与幻兽竞技场。竞技场通过竞技获取各种道具。' },
-    { key: 'beast', title: '幻兽', text: '村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。幻兽竞技场报名消耗 30 体力，体力不足时用召唤证。' },
-    { key: 'ladder', title: '天梯赛', text: '30 级开启，战斗中可拾取属性碎片；通过在天梯战斗来证明自己吧！' },
+    { key: 'war', title: '征战', text: '35 级开启，在村庄「征战」报名；4 人组队挑战狡兔 / 狼王 / 妖狐 / 猿将（35/40/50/60 级）。报名扣 1 个征战令，每日 3 次；一局抽 3~5 份奖励，按四个座位的骰子点数分奖；匹配超时或队伍解散不扣票。', when: () => !!window.__SSDZ_ONLINE__ },
+    { key: 'arena', title: '竞技场', text: '10 级开启经验竞技场，15 级开启碎片竞技场与幻兽竞技场。报名消耗 30 体力，体力不足时用对应入场券（英雄帖 / 勇气徽章 / 召唤证）；4 人两轮，名次越高奖励越多。' },
+    { key: 'beast', title: '幻兽', text: '25 级后可在村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。15 级起可参加幻兽竞技场（报名 30 体力，体力不足用召唤证）。' },
+    { key: 'ladder', title: '天梯赛', text: '30 级开启，每 10 级一个赛区；防守输赢只 ±1积分。每周一 0 点积分重置，上周日终榜前 30 名且超过至少一个人机可领 50 金杯。' },
     { key: 'replay', title: '录像', text: '最近50场战斗保存在消息页，可通过回放进行查看。' },
+    { key: 'quests', title: '每日任务', text: (window.__SSDZ_ONLINE__ ? '活动页每天 3 条任务' : '活动页每天 4 条任务') + '（赢对战、消耗体力、抽奖、合成等），完成后领取金松果、经验或道具，每日 0 点重置。' },
+    { key: 'daily', title: '每日礼包', text: '按连续登录发金松果（第 1 天 100，之后每天 +10，200 封顶）和 1 个轮换道具；周五、周六、周日领取时额外 +1 征战令，断签从第 1 天重新算。', when: () => !!window.__SSDZ_ONLINE__ },
+    { key: 'lottery', title: '每日抽奖', text: '每天免费 1 次，之后每次 25 金松果；有抽奖卷时优先消耗 1 张。奖池 10 格，抽到道具会自动翻到背包对应页。' },
+    { key: 'social', title: '好友与师徒', text: '好友页可加好友、切磋、收徒；收徒只限好友，徒弟每日日供按 10%+10% 结算给师父。论坛可发帖、回复、点赞，天梯周报也会发在论坛。', when: () => !!window.__SSDZ_ONLINE__ },
     { key: 'gems', title: '宝石', text: window.__SSDZ_ONLINE__
-      ? '45 级后通关关卡（整轮）有 10% 掉落；关卡战斗中另有约 0.3% 掉落 1~2 级宝石（一级 75% / 二级 25%）；45 级后打完一轮竞技场另有 3% 掉落 1~2 级宝石；3 个同级宝石 + 10 金松果可合成高一级（可能失败）。宝石可镶入橙色或黑色装备，镶嵌免费、卸下 5 金松果。'
+      ? '45 级后通关关卡有 10% 掉落；45 级后竞技场另有 3% 掉落 1~2 级宝石；3 个同级宝石 + 10 金松果可合成高一级，失败有 50% 让一颗材料降一级（1 级则碎裂）。宝石可镶入橙色或黑色装备。'
       : '45 级后通关关卡（整轮）、关卡战斗或竞技场获胜有几率获得 1~2 级宝石（关卡战斗中约 0.3%）；3 个同级宝石 + 10 金松果可合成高一级（可能失败）。宝石可镶入橙色或黑色装备，镶嵌免费、卸下 5 金松果。' },
     { key: 'tower', title: '无尽塔', text: '村庄右上角的小径进入（20 级解锁）。免门票的 Roguelike 无尽模式，可从中获取抽奖卷道具。' },
     { key: 'fusion', title: '装备融合', text: '3 件同品质、未穿戴的装备可融合成 1 件更高品质装备，黑装可继续融合洗词条。' +
       (window.__SSDZ_ONLINE__
-        ? '产物部位从三件材料中随机；同套材料约 98% 仍是同套下一档（2% 变异），三件材料互不同套且互不同部位时变异率 5%，词条按星级继承，详见融合页「融合规则」。'
+        ? '产物部位从三件材料中随机；同套材料约 98% 仍是同套下一档（2% 变异），三件材料互不同套且互不同部位时变异率 5%（5 品狂战变异只出凤凰 / 圣熊），词条按星级继承，详见融合页「融合规则」。'
         : '产物部位随第一件材料、优先同套；词条按星级从高到低继承前两条，第三条随机。'),
       when: () => State.blackGearEnabled() },
   ];
+  // 索引只在这里建立一次：词条先注册，物品后注册，保证帮助页的阅读顺序不变。
+  for (const term of HELP_TERMS) HELP_INDEX.set(helpKey('topic', term.key), Object.freeze({ kind: 'topic', term }));
+  for (const id of HELP_ITEM_IDS) HELP_INDEX.set(helpKey('item', id), Object.freeze({ kind: 'item', id }));
+
+  function helpItems() {
+    const blackGear = State.blackGearEnabled();
+    return [...HELP_INDEX.values()].filter((entry) =>
+      entry.kind === 'item' &&
+      (blackGear || !State.BLACK_PROP_IDS.includes(Number(entry.id))) &&
+      onlineHelpItem(entry.id));
+  }
   // 当前要显示的词条（顺序就是页面上的阅读顺序）。
-  function helpTerms() { return HELP_TERMS.filter((t) => !t.when || t.when()); }
+  function helpTerms() {
+    return [...HELP_INDEX.values()]
+      .filter((entry) => entry.kind === 'topic' && (!entry.term.when || entry.term.when()))
+      .map((entry) => entry.term);
+  }
   // 按词条索引取一条（找不到 = null）：别处要引用帮助文案请走这里，不要抄一份。
   function helpTerm(key) {
-    const k = String(key == null ? '' : key);
-    return HELP_TERMS.find((t) => t.key === k) || null;
+    const entry = HELP_INDEX.get(helpKey('topic', key == null ? '' : key));
+    return entry && entry.kind === 'topic' && (!entry.term.when || entry.term.when()) ? entry.term : null;
   }
   function helpTermsHtml() {
-    return helpTerms().map((t) => '<p data-term="' + esc(t.key) + '"><b>' + esc(t.title) + '</b>：' + t.text + '</p>').join('');
+    return helpTerms().map((t) => '<p data-help="' + helpKey('topic', t.key) + '"><b>' + esc(t.title) + '</b>：' + t.text + '</p>').join('');
   }
 
   function focusHelpTerm(p, key) {
-    if (!key) return;
-    const el = p.querySelector('[data-term="' + String(key).replace(/["\\]/g, '') + '"]');
+    const term = helpTerm(key);
+    if (!term) return;
+    const target = helpKey('topic', term.key);
+    const el = [...p.querySelectorAll('[data-help]')].find((node) => node.dataset.help === target);
     if (!el) return;
     el.classList.add('help-term-focus');
     if (typeof el.scrollIntoView === 'function') {
@@ -3536,14 +3576,20 @@
     }
   }
   function openHelp(termKey) {
-    const guideIds = State.blackGearEnabled()
-      ? GUIDE_ITEMS
-      : GUIDE_ITEMS.filter((id) => !State.BLACK_PROP_IDS.includes(Number(id)));
-    const items = guideIds.filter(onlineGuideItem).map((id) => '<button type="button" class="help-item" data-guide="' + id + '"><span class="item-icon">' + icon('prop', id) + '</span><span>' + esc(propMap.getValue(id).name) + '</span></button>').join('');
+    const items = helpItems().map((entry) => {
+      const prop = propMap.getValue(entry.id);
+      if (!prop) return '';
+      return '<button type="button" class="help-item" data-help="' + helpKey('item', entry.id) + '"><span class="item-icon">' + icon('prop', entry.id) + '</span><span>' + esc(prop.name) + '</span></button>';
+    }).join('');
     const p = page('system', 'help', '<div class="help-box">' + helpTermsHtml() +
       '<h3 class="help-items-title">可获得物品一览</h3><div class="help-items">' + items + '</div>' +
       '<p class="small-label">点击物品可查看效果、获取方式以及具体的概率与期望；标注“暂无产出途径”的为图鉴预留物品。</p></div>', { cls: 'help-board' });
-    $$('[data-guide]', p).forEach((b) => b.onclick = () => openGuideItem(+b.dataset.guide));
+    p.addEventListener('click', (ev) => {
+      const node = ev.target && ev.target.closest ? ev.target.closest('[data-help]') : null;
+      if (!node || !p.contains(node)) return;
+      const entry = HELP_INDEX.get(node.dataset.help);
+      if (entry && entry.kind === 'item') openHelpItem(entry.id);
+    });
     wireSystemFeedback(p);
     // 公告入口放在帮助页最下面；在 wireSystemFeedback 之后再插入，
     const helpBox = p.querySelector('.help-box');

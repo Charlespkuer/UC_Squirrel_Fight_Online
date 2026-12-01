@@ -2909,27 +2909,31 @@ function checkNewbieTutorials() {
   );
 }
 
-/* ---------- 41c. 帮助页：词条统一走 HELP_TERMS 表（按 key 索引），联机版不出死词条 ---------- */
+/* ---------- 41c. 帮助页：词条 / 物品统一走 HELP_INDEX（topic: / item:），联机版不出死词条 ---------- */
 function checkHelpContent() {
   const cu = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
-  const list = (cu.match(/const GUIDE_ITEMS = \[([^\]]*)\]/) || [])[1] || '';
-  const ids = list.split(',').map((x) => Number(x.trim()));
+  const list = (cu.match(/const HELP_ITEM_IDS = \[([\s\S]*?)\];/) || [])[1] || '';
+  const ids = list.split(',').map((x) => Number(x.trim())).filter((id) => Number.isFinite(id) && id > 0);
   const table = (cu.match(/const HELP_TERMS = \[([\s\S]*?)\n  \];/) || [])[1] || '';
   const keys = [...table.matchAll(/key: '([a-z]+)'/g)].map((m) => m[1]).join(',');
   assert.ok(
-    !ids.includes(6) && !ids.includes(9) && ids.includes(51) &&
-    /* 顺序就是页面上的阅读顺序：挑战 … 无尽塔 …（黑装开着才有）装备融合 */
-    keys === 'challenge,attributes,growth,stamina,stages,arena,beast,ladder,replay,gems,tower,fusion' &&
+    !ids.includes(6) && !ids.includes(9) && ids.includes(51) && ids.includes(87) && ids.includes(14) &&
+    ids.indexOf(14) === ids.indexOf(12) + 1 && ids.indexOf(13) === ids.indexOf(14) + 1 &&
+    /* 顺序就是页面上的阅读顺序：挑战 … 征战 … 无尽塔 …（黑装开着才有）装备融合 */
+    keys === 'challenge,attributes,growth,stamina,stages,war,arena,beast,ladder,replay,quests,daily,lottery,social,gems,tower,fusion' &&
     /* 联机版没有入口的三个词条：**只看帮助词条表**（注释里说明「已删除」是允许的），
      * 且「按标题事后删/改写」那套实现不能再存在。 */
     !/存档与设置/.test(table) && !/套装收益/.test(table) && !/挑战塔<\/b>/.test(table) &&
     !/function\s+removeOnlineTowerHelp/.test(cu) &&
-    /* 渲染只认表；跳转按 key 找 data-term，动作入口带参数 */
-    /helpTermsHtml\(\)/.test(cu) && /data-term="' \+ esc\(t\.key\)/.test(cu) &&
+    /* 渲染只认索引；跳转按 data-help 的 topic: / item: key，动作入口带参数 */
+    /const HELP_INDEX = new Map\(\)/.test(cu) &&
+    /helpKey\('topic', term\.key\)/.test(cu) && /helpKey\('item', id\)/.test(cu) &&
+    /helpTermsHtml\(\)/.test(cu) && /data-help="' \+ helpKey\('topic', t\.key\)/.test(cu) &&
     /function helpTerm\(key\)/.test(cu) && /focusHelpTerm\(p, termKey\)/.test(cu) &&
     /function runAction\(key, arg\)/.test(cu) &&
-    /属性碎片/.test(cu) && /title: '宝石'/.test(cu),
-    '帮助页词条要来自 HELP_TERMS（key 可索引），联机版不显示的挑战塔/存档与设置/套装收益已删'
+    /属性碎片/.test(cu) && /title: '宝石'/.test(cu) &&
+    /征战报名：每局消耗 1 个/.test(cu) && /每周限兑 2 次/.test(cu),
+    '帮助页词条 / 物品要统一走 HELP_INDEX（topic: / item:），联机版不显示的挑战塔/存档与设置/套装收益已删'
   );
 }
 

@@ -23,8 +23,11 @@
 
     npcSkillChance: 30,
 
-    jueDuiFirstBase: 20, jueDuiFirstStep: 0.5, jueDuiRepeat: 0.5,
-    jueDuiTrueFirst: 24.5, jueDuiTrueSecond: 5, jueDuiTrueSecondStep: 5, jueDuiTrueSecondMax: 24, jueDuiTrueRepeat: 0.5,
+    // 绝对防御一场最多用几次：1~10 级 1 次，11~15 级（真化）2 次。超过上限不再掷骰，
+    // 所以不存在「一场挡三四次」的续触尾链（道具/词条也不会给次数，别在别处加）。
+    jueDuiFirstBase: 20, jueDuiFirstStep: 0.5,
+    jueDuiTrueFirst: 24.5, jueDuiTrueSecond: 5, jueDuiTrueSecondStep: 5, jueDuiTrueSecondMax: 24,
+    jueDuiFirstMaxUses: 1, jueDuiTrueMaxUses: 2,
     shellFirstBase: 20, shellFirstStep: 0.5, shellRepeat: 1,
     shellTrueFirst: 24.5,
     // 龟甲术真化尾链：第 3 次起以 N%×0.30 起步，每次再乘 0.30；一场最多 6 次。
@@ -591,20 +594,19 @@
     const n = Math.max(0, Math.min(coreMaxStacks(), Math.floor(Number(count) || 0)));
     return Math.round(Math.min(cap, n * per) * 100) / 100;
   }
+  // 绝对防御每场能触发的次数由等级决定（唯一真值，`jueDuiChanceOf` 与面板/测试都读它）。
+  function jueDuiMaxUsesOf(def) {
+    const lv = Math.max(1, Math.floor(Number(def && def.skills && def.skills[16]) || 1));
+    return lv > 10 ? RULES.jueDuiTrueMaxUses : RULES.jueDuiFirstMaxUses;
+  }
+  // 1~10 级首次 20+0.5×(级−1)；11~15 级首次 24.5、第二次 5/10/15/20/24。到上限一律 0。
   function jueDuiChanceOf(def, count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     const lv = Math.max(1, Math.floor(Number(def && def.skills && def.skills[16]) || 1));
-    let base;
-    if (lv <= 10) {
-
-      base = n === 0 ? RULES.jueDuiFirstBase + RULES.jueDuiFirstStep * (lv - 1) : RULES.jueDuiRepeat;
-    } else {
-      const t = Math.max(1, Math.min(5, lv - 10));
-
-      base = n === 0 ? RULES.jueDuiTrueFirst
-        : n === 1 ? Math.min(RULES.jueDuiTrueSecondMax, RULES.jueDuiTrueSecond + RULES.jueDuiTrueSecondStep * (t - 1))
-          : RULES.jueDuiTrueRepeat;
-    }
+    if (n >= jueDuiMaxUsesOf(def)) return 0;
+    const base = n === 0
+      ? (lv <= 10 ? RULES.jueDuiFirstBase + RULES.jueDuiFirstStep * (lv - 1) : RULES.jueDuiTrueFirst)
+      : Math.min(RULES.jueDuiTrueSecondMax, RULES.jueDuiTrueSecond + RULES.jueDuiTrueSecondStep * (Math.max(1, Math.min(5, lv - 10)) - 1));
     const boost = passiveSkillBoost(def, 16);
     const out = base * (1 + boost);
     if (!boost) return out;
@@ -2167,7 +2169,7 @@
 
     coreReduceOf, coreMaxStacks,
 
-    jueDuiChanceOf, shellChanceOf, shellTailChanceOf, passiveSkillBoost,
+    jueDuiChanceOf, jueDuiMaxUsesOf, shellChanceOf, shellTailChanceOf, passiveSkillBoost,
 
     dmgReduce,
     // 敏捷减伤的唯一出口（面板 / 测试直接读，避免复制公式）。

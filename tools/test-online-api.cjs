@@ -863,6 +863,33 @@ async function main() {
     && !afterJoin.save.props[36] && afterJoin.save.props[39] === 1
     && afterJoin.save.props[1] === 2 && afterJoin.save.props[2] === 1);
 
+  /* 竞技场三个对手与征战助战同一个签池：等级相近的真人快照各 1 签 + 30 个空签。
+     借乙鼠的 20 级快照当「可达真人」（临时改级再改回），固定随机流把真人签留在池首；
+     真人席位的今日金杯要读对方账号当前值（快照里没有当日夺冠数）。 */
+  {
+    const bid = B.profile.account.accountId;
+    const todayKey = require('../server/config').localDate();
+    db.tx(() => store.runOnSave(bid, ({ save }) => { save.level = 20; }, { snapshotSource: 'test-arena-pool' }));
+    db.tx(() => store.runOnSave(bid, ({ save }) => {
+      save.level = 30;
+      save.arenaCupToday = 4; save.arenaCupDate = todayKey;
+      save.goldCupToday = 4; save.goldCupDate = todayKey;
+    }, { snapshotSource: 'test-arena-pool-back' }));
+    db.tx(() => store.runOnSave(cid, ({ save }) => { save.props[36] = 1; save.classicArenaRun = null; }));
+    const poolRev = (await call('GET', '/api/state', undefined, C.token)).rev;
+    const savedRandom = Math.random;
+    let poolJoin = null;
+    try {
+      Math.random = () => 0.999999;
+      poolJoin = await call('POST', '/api/arena/join', { kind: 0, rev: poolRev }, C.token);
+    } finally { Math.random = savedRandom; }
+    ok('竞技场三个对手走「真人快照 1 签 + 30 空签」的同一签池（与征战助战同一条抽签），真人席位读账号当前今日金杯',
+      poolJoin && poolJoin.run && poolJoin.run.foe && poolJoin.run.foe.source === 'player'
+      && Number(poolJoin.run.foe.level) === 20 && String(poolJoin.run.foe.name) === '乙鼠'
+      && Number(poolJoin.run.foe.arenaCupToday) === 4
+      && [poolJoin.run.finalist, poolJoin.run.consolation].every((f) => f && f.name && f.source && Number(f.arenaCupToday) === 0));
+  }
+
   /* 竞技场药丸口径（用户 2026-11）：属性丸不进面板、也不扣次数；经验丸只在经验场发经验时扣 1 次。 */
   db.tx(() => store.runOnSave(cid, ({ save }) => {
     save.propsStates = { 3: 20, 7: 20 };

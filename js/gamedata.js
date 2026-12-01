@@ -1158,7 +1158,7 @@
     if (map.getValue(CAMPAIGN_TICKET_ID)) return 0;
     map.put(String(CAMPAIGN_TICKET_ID), [
       String(CAMPAIGN_TICKET_ID), '征战令',
-      '村庄中的"征战"所需门票。道具商店每天出售。',
+      '村庄「征战」报名门票。道具商店每天 200 金松果限购 1 个；每日礼包周五 / 周六 / 周日各送 1 个。',
       '200', 'true', '1',
     ]);
     return 1;

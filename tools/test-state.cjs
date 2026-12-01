@@ -506,6 +506,30 @@ test('随机对手：武技总数跟等级走，高等级能出橙装与宝石',
   assert.equal(low.weapons.length + low.skills.length, g.GData.wsLimit(10),
     '10 级随机对手的武技总数必须是 wsLimit(10)');
   assert.ok((low.gears || []).every((gear) => !gear.orange), '10 级不能出橙装');
+  // 穿戴上限：AI 装备的实际 useLevel 不能超过它自己的等级；橙装是 50 级档，
+  // 50 级以下带橙色会让对手装备页看起来像「48 级穿 50 级橙装」。
+  for (const lv of [1, 5, 16, 17, 20, 48, 49, 50, 70, 90]) {
+    S.state().level = lv;
+    for (let i = 0; i < 20; i++) {
+      const foe = S.genAI(lv, '', { levelJitter: 0, statScale: 1.08 });
+      assert.equal(foe.level, lv, 'levelJitter:0 时等级必须等于入参');
+      for (const gear of foe.gears || []) {
+        const info = S.gearInst(gear.id);
+        assert.ok(info && Number(info.useLevel) <= foe.level,
+          foe.level + ' 级 AI 穿了 ' + (info && info.useLevel) + ' 级装备：' + (info && info.name));
+        if (gear.orange) assert.ok(foe.level >= 50, foe.level + ' 级 AI 出现橙装（橙装是 50 级档）');
+      }
+    }
+  }
+  // 老好友缺装备时就地补：按好友自己的等级生成，不能吃 genAI 默认的 ±2 级抖动。
+  for (let i = 0; i < 20; i++) {
+    const friend = { name: '老好友' + i, level: 17 };
+    S.ensureFriendLoadout(friend);
+    for (const gear of friend.gears || []) {
+      const info = S.gearInst(gear.id);
+      assert.ok(info && Number(info.useLevel) <= 17, '好友补装备超过 17 级：' + (info && info.useLevel));
+    }
+  }
 });
 
 /* 用户 2026-11 口径：人机随机昵称不超过 7 个汉字；「前缀+核心+称号」的组合词
@@ -2259,7 +2283,9 @@ test('出手权重新表：技能 5 / 普通武器 8 / 投掷前两次 100 / 徒
   const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skillBoost: {} }, n);
   assert.deepEqual([1, 5, 10].map((lv) => d16(lv, 0)), [20, 22, 24.5]);
   assert.deepEqual([11, 13, 15].map((lv) => d16(lv, 1)), [5, 15, 24]);
-  assert.equal(d16(10, 1), 0.5); assert.equal(d16(15, 2), 0.5);
+  assert.equal(d16(10, 1), 0); assert.equal(d16(15, 2), 0, '绝对防御到次数上限后不再判定');
+  assert.equal(S.jueDuiMaxUsesOf({ skills: { 16: 10 } }), 1, '1~10 级一场只挡 1 次');
+  assert.equal(S.jueDuiMaxUsesOf({ skills: { 16: 11 } }), 2, '真化后一场最多 2 次');
   const s7 = (lv, n) => S.shellChanceOf({ skills: { 7: lv }, effects: {}, skillBoost: {} }, n);
   assert.deepEqual([1, 5, 10].map((lv) => s7(lv, 0)), [20, 22, 24.5]);
   assert.deepEqual([11, 13, 15].map((lv) => s7(lv, 1)), [20, 60, 100]);

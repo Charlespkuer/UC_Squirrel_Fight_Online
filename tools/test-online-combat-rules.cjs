@@ -43,7 +43,9 @@ const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skill
 console.log('PASS weapon damage: half multiply half add, median anchored');
 assert.deepEqual([1, 5, 10].map((lv) => d16(lv, 0)), [20, 22, 24.5]);
 assert.deepEqual([11, 13, 15].map((lv) => d16(lv, 1)), [5, 15, 24]);
-assert.equal(d16(10, 1), 0.5); assert.equal(d16(15, 2), 0.5);
+assert.equal(d16(10, 1), 0); assert.equal(d16(15, 2), 0, '绝对防御到次数上限后不再判定');
+assert.equal(S.jueDuiMaxUsesOf({ skills: { 16: 10 } }), 1, '1~10 级一场只挡 1 次');
+assert.equal(S.jueDuiMaxUsesOf({ skills: { 16: 11 } }), 2, '真化后一场最多 2 次');
 const s7 = (lv, n) => S.shellChanceOf({ skills: { 7: lv }, effects: {}, skillBoost: {} }, n);
 assert.deepEqual([1, 5, 10].map((lv) => s7(lv, 0)), [20, 22, 24.5]);
 /* 真化：首次仍是 24.5；「可多次使用」的 N% 只决定第二次，第三次起走 30% 递减尾链。 */

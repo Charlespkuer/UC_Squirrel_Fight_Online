@@ -310,6 +310,26 @@ test('深海/机器猫 q3 与普通黑装上位进字典，融合能产出稀有
   assert.ok([265, 269, 273, 277].includes(mut.gear.id), '变异目标是黑狂战/怒战/深海/机器猫之一');
 });
 
+test('5 品狂战的小概率变异只出凤凰 / 圣熊', () => {
+  function merge(ids, draws) {
+    freshSave({ level: 90 });
+    const gear = ids.map((id) => State.addGear(id));
+    const old = Math.random; let i = 0;
+    try {
+      Math.random = () => (i < draws.length ? draws[i++] : 0.5);
+      return State.mergeGears(gear.map((g) => g.key));
+    } finally { Math.random = old; }
+  }
+  /* 橙狂战升 5 品 / 3 件黑狂战洗练，走的是同一条「产物 5 品 + 材料家族狂战」路径。 */
+  for (const ids of [[205, 205, 205], [265, 265, 265]]) {
+    const mut = merge(ids, [0.5, 0.019, 0.5]);
+    assert.strictEqual(mut.ok, true, mut.msg || '融合应成功');
+    assert.strictEqual(mut.gear.mutant, true, '2% 变异应命中');
+    assert.strictEqual(mut.gear.quality, 5);
+    assert.ok([281, 285].includes(mut.gear.id), '狂战变异只出凤凰 / 圣熊，实际 ' + mut.gear.id);
+  }
+});
+
 test('属性碎片随机合成力量/敏捷/速度转化丸，不产出永久属性丸', () => {
   const s = freshSave();
   s.props[GData.CONVERT_SHARD_ID] = 20;

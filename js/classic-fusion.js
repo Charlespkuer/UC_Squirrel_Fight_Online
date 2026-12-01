@@ -199,7 +199,8 @@
           '3 橙 → 黑色装备；3 黑 → 同部位黑装洗练（词条重掷）。</p>' +
           '<p><b>套装与变异</b>产物优先取随机材料所属套装的下一档；三件同套且该套有下一档时 98% 仍是同套（2% 变异）；' +
           '三件材料互不同套且互不同部位时变异率 5%，其余情况 2%；' +
-          '变异池按目标品质：紫装「狂战 / 深海 / 机器猫」、橙装「狂战 / 怒战 / 深海 / 机器猫」、黑装「狂战 / 怒战 / 深海 / 机器猫」。该套没有下一档时从其它套装随机。</p>' +
+          '变异池按目标品质：紫装「狂战 / 深海 / 机器猫」、橙装「狂战 / 怒战 / 深海 / 机器猫」、黑装「狂战 / 怒战 / 深海 / 机器猫」；' +
+          '5 品狂战是例外：变异只会出凤凰 / 圣熊（碎片合成的两套隐藏黑装）的对应部位。该套没有下一档时从其它套装随机。</p>' +
           '<p><b>名称</b>产物名称由目标套装的对应部位决定，没有保名规则；变异时换成变异套的对应装备。</p>' +
           '<p><b>词条</b>先按星级从高到低排序，前两条必继承（橙 / 黑共 3 槽）；两件以上材料共有的词条在超过槽位时随机保留槽位数条；' +
           '剩余槽位从其余材料词条里随机继承，材料词条不够时随机补一条；每条继承后有 ' +
@@ -242,7 +243,7 @@
       const gear = result.gear;
       const effects = State.extText(gear.ext);
       // 「卖出」：融合产物常是拿去变现的，介绍页直接给卖出入口（点不开确认就关弹窗，
-      const success = classic.modal('融合成功', '<div class="fusion-success"><div class="fusion-success-item q' + gear.quality + '"><span class="fusion-frame">' + art(gear) + '</span><strong>' + esc(gear.name) + '</strong></div><div class="fusion-success-details"><div class="fusion-quality-change"><span class="q' + previousQuality + '">' + qualities[previousQuality] + '</span><span aria-hidden="true"> → </span><strong class="q' + gear.quality + '">' + qualities[gear.quality] + '</strong></div><p>基本属性：' + esc(gear.attrName) + ' +' + gear.abilityVal + '<br>使用等级：' + gear.useLevel + ' 级</p>' + (gear.mutant ? '<p class="fusion-mutant">⚡ <b>' + (gear.quality === 5 ? '黑装变异' : '狂战变异') + '</b>：这次没保住原名，变成了该部位的' + (gear.quality === 5 ? '深海/机器猫/怒战/狂战' : '狂战') + '装备</p>' : '') + (effects.length ? '<p class="fusion-effects">' + effects.map(esc).join('<br>') + '</p>' : '') + '</div></div><p class="fusion-success-note">已消耗 3 件材料和 ' + previousCost + ' 金松果，新装备（' + (PART_NAME[State.gearPart(gear.id)] || '装备') + '）已放入装备背包。</p>', [
+      const success = classic.modal('融合成功', '<div class="fusion-success"><div class="fusion-success-item q' + gear.quality + '"><span class="fusion-frame">' + art(gear) + '</span><strong>' + esc(gear.name) + '</strong></div><div class="fusion-success-details"><div class="fusion-quality-change"><span class="q' + previousQuality + '">' + qualities[previousQuality] + '</span><span aria-hidden="true"> → </span><strong class="q' + gear.quality + '">' + qualities[gear.quality] + '</strong></div><p>基本属性：' + esc(gear.attrName) + ' +' + gear.abilityVal + '<br>使用等级：' + gear.useLevel + ' 级</p>' + (gear.mutant ? '<p class="fusion-mutant">⚡ <b>' + (gear.quality === 5 ? '黑装变异' : '狂战变异') + '</b>：这次没保住原名，变成了「' + esc(gear.name) + '」</p>' : '') + (effects.length ? '<p class="fusion-effects">' + effects.map(esc).join('<br>') + '</p>' : '') + '</div></div><p class="fusion-success-note">已消耗 3 件材料和 ' + previousCost + ' 金松果，新装备（' + (PART_NAME[State.gearPart(gear.id)] || '装备') + '）已放入装备背包。</p>', [
         { label: '卖出', cls: 'muted', close: false, run: () => {
             const range = State.gearSellRange(State.gearQuality(gear));
             classic.modal('卖出装备', '<p>将以 <b>' + range[0] + '~' + range[1] + '</b> 金松果随机卖出【' + esc(gear.name) + '】吗？</p>', [

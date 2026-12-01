@@ -1002,6 +1002,27 @@ function summarizeStageSettle(settle) {
 
 const ARENA_FALLBACK = { exp: [150, 100, 50, 30], shards: [8, 6, 4, 3], hatch: [40, 35, 30, 25], entryCost: 30 };
 
+// 赛事页席位的「今日金杯」：真人对手要在报名那一刻读对方账号的当前值 —— 快照里没有
+// 当日夺冠数，用快照面板永远显示 0。只读对方存档，不回写；日期口径与 `State.arenaCupToday` 一致。
+function arenaCupTodayOf(accountId) {
+  const id = Number(accountId) || 0;
+  if (!id) return 0;
+  const save = store.peek(id);
+  if (!save) return 0;
+  // 与 `State.arenaCupToday()` 同口径：`arenaCupDate` 不是今天就是 0（不读 goldCup* 镜像，
+  // 旧档那两个字段曾是「当天全部金杯进账」，会显示成总杯数）。
+  if (String(save.arenaCupDate || '') !== localDate()) return 0;
+  return Math.max(0, Math.floor(Number(save.arenaCupToday) || 0));
+}
+// 三个席位各自刷新：人机（accountId 0）恒为 0，真人快照读账号实时值。
+function fillArenaSeatCups(run) {
+  if (!run) return run;
+  for (const foe of [run.foe, run.finalist, run.consolation]) {
+    if (foe) foe.arenaCupToday = arenaCupTodayOf(foe.accountId);
+  }
+  return run;
+}
+
 function arenaTables() {
   const G = globalThis.GData || {};
   return {
@@ -1033,6 +1054,16 @@ function arenaJoin({ accountId, kind, rev }) {
   const k = Math.max(0, Math.min(2, Number(kind) || 0));
   const tables = arenaTables();
   const seed = battle.randomSeed();
+  // 三个对手与「征战助战 / 随机挑战」同一个签池（`opponents.drawTeammates`）：
+  // 等级相近的真人快照各占 1 签，再混入 `RANDOM_BOT_SLOTS` 个空签，洗牌取 3 个；
+  // 空签或快照失效时现场生成人机。签池必须在 `runOnSave` 外抽 —— 内部的 `withState`
+  // 会重装存档，把回调里拿到的 `S` / `save` 变成过期引用。
+  const base = store.peek(accountId);
+  if (!base) { const e = new Error('还没有存档'); e.code = 'CONFLICT'; throw e; }
+  const level = Math.max(1, Number(base.level) || 1);
+  const picked = opponents.drawTeammates(accountId, base, level, 3, [accountId]).map((g) => Object.assign(
+    g.fighter, { source: g.kind === 'snapshot' ? 'player' : 'bot', accountId: Number(g.accountId) || 0 }
+  ));
   let out;
   db.tx(() => {
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
@@ -1041,19 +1072,14 @@ function arenaJoin({ accountId, kind, rev }) {
       if (s.classicArenaRun) { const e = new Error('已经报过名了，先把这一轮打完'); e.code = 'CONFLICT'; throw e; }
       const pay = payArenaEntry(S, s, k, tables.entryCost);
       if (!pay.ok) { const e = new Error('体力不足 30，也没有可用的入场券'); e.code = 'CONFLICT'; throw e; }
-      const foes = battle.withSeed(seed, () => [
-        S.genAI(s.level, '', { statScale: S.RANDOM_FOE_SCALE || 1.08 }),
-        S.genAI(s.level, '', { statScale: S.RANDOM_FOE_SCALE || 1.08 }),
-        S.genAI(s.level, '', { statScale: S.RANDOM_FOE_SCALE || 1.08 }),
-      ]);
       const otherSeed = seed ^ 0x5f3759df;
-      const other = battle.withSeed(otherSeed, () => globalThis.Sim.simulate(foes[1], foes[2]));
-      s.classicArenaRun = {
-        kind: k, phase: 'semi', foe: foes[0],
-        finalist: foes[other.winner === 0 ? 1 : 2],
-        consolation: foes[other.winner === 0 ? 2 : 1],
+      const other = battle.withSeed(otherSeed, () => globalThis.Sim.simulate(picked[1], picked[2]));
+      s.classicArenaRun = fillArenaSeatCups({
+        kind: k, phase: 'semi', foe: picked[0],
+        finalist: picked[other.winner === 0 ? 1 : 2],
+        consolation: picked[other.winner === 0 ? 2 : 1],
         busy: false, settled: false, matching: true,
-      };
+      });
       return { run: s.classicArenaRun, pay };
     }, { expectRev: rev, snapshotSource: 'arena-join' });
   });
@@ -1131,6 +1157,9 @@ function arenaFight({ accountId, rev, idemKey }) {
           boostPct, buffNote, title: ['冠军', '亚军', '季军', '第四名'][position],
         };
       }
+      // 半决赛打完赛事页会再画一次：真人席位的今日金杯在这里重读一遍，
+      // 不要让它停在报名那一刻（决赛前对手可能又拿过杯子）。
+      if (s.classicArenaRun) fillArenaSeatCups(s.classicArenaRun);
       const entry = S.recordBattle({ me, foe: foeF, result, region: 0, kind: 'arena', online: { combatId: id } });
       return { me, foe: foeF, result, win, rewards, battleId: entry ? entry.id : null, kind: Number(run.kind) || 0 };
     }, { expectRev: rev, snapshotSource: 'arena' });

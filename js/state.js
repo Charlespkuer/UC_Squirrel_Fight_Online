@@ -2931,6 +2931,10 @@
   const FUSION_MUTANT_SETS = Object.freeze([48, 49, 51]);
   const FUSION_ORANGE_MUTANT_SETS = Object.freeze([45, 50, 52, 53]);
   const FUSION_BLACK_MUTANT_SETS = Object.freeze([67, 68, 69, 70]);
+  // 5 品狂战的小概率变异只出凤凰 / 圣熊（71 / 72，就是碎片合成的两套隐藏黑装），
+  // 不再落到怒战 / 深海 / 机器猫。只影响「产物是 5 品且材料家族是狂战」这一条路径。
+  const FUSION_RARE_MUTANT_FAMILY = '狂战';
+  const FUSION_RARE_MUTANT_SETS = Object.freeze([71, 72]);
   // 兼容旧导出；新逻辑只读上面的数组。
   const FUSION_MUTANT_SET = 51;
   const FUSION_ORANGE_MUTANT_SET = 52;
@@ -3214,8 +3218,12 @@
       const inherited = pool.filter(id => fusionSetFamily(gearSetOf(id)) === family);
       const mutationSets = fusionMutantSets(targetQuality);
       const alternatives = pool.filter(id => fusionSetFamily(gearSetOf(id)) !== family);
+      // 狂战在 5 品的变异只出凤凰 / 圣熊；其它家族仍按本品质的常规变异池。
+      const rare = (targetQuality === 5 && family === FUSION_RARE_MUTANT_FAMILY)
+        ? alternatives.filter(id => FUSION_RARE_MUTANT_SETS.includes(gearSetOf(id)))
+        : [];
       const special = alternatives.filter(id => mutationSets.includes(gearSetOf(id)));
-      const mutants = special.length ? special : alternatives;
+      const mutants = rare.length ? rare : (special.length ? special : alternatives);
       const mutationRate = fusionScattered(gs) ? FUSION_SCATTERED_MUTANT_RATE : FUSION_ONLINE_MUTANT_RATE;
       const mutated = mutants.length > 0 && Math.random() < mutationRate;
       const available = mutated ? mutants : (inherited.length ? inherited : pool.filter(id => !mutants.includes(id)));
@@ -4917,7 +4925,7 @@
     const needSkills = !Array.isArray(f.skills);
     if (!needGears && !needWeapons && !needSkills) return f;
     try {
-      const roll = genAI(Math.max(1, Math.min(MAX_PLAYER_LEVEL, integer(f.level, 1, 1))), '', { gearSelfLevel: true });
+      const roll = genAI(Math.max(1, Math.min(MAX_PLAYER_LEVEL, integer(f.level, 1, 1))), '', { levelJitter: 0, gearSelfLevel: true });
       if (needGears) f.gears = normalizeFoeGears(roll.gears);
       if (needWeapons) f.weapons = (roll.weapons || []).slice(0, 8);
       if (needSkills) f.skills = (roll.skills || []).slice(0, 16);
@@ -5420,6 +5428,9 @@
   // 橙装不是靠「高 id」：和玩家融合出来的橙装一样，是实例级 `orange: true`
   // 只对紫装档（info.quality >= 3）掷橙装 —— 白/绿/蓝装不能直接变成橙装。
   const AI_ORANGE_FROM_LEVEL = 30;
+  // 橙装是 50 级档（真实 q4 行 useLevel=50）；AI 的实例橙只是同一档的模拟，
+  // 低于 50 级的 AI 一旦带 orange 标记，对手装备页就会出现「48 级穿 50 级橙装」。
+  const AI_ORANGE_MIN_WEAR_LEVEL = 50;
   const AI_GEM_FROM_LEVEL = 45;
   function aiOrangeChance(level) {
     const lv = Math.max(0, Number(level) || 0);
@@ -5516,7 +5527,8 @@
       const piece = { id: gid, used: true, ext, attr: rollGearAttr(gid) };
 
       const ref = Math.max(1, Math.floor(Number(refLevel) || level));
-      if (info.quality === 3 && Math.random() < aiOrangeChance(ref)) {
+      const wearerLevel = Math.max(1, Math.floor(Number(foeLevel) || level));
+      if (info.quality === 3 && wearerLevel >= AI_ORANGE_MIN_WEAR_LEVEL && Math.random() < aiOrangeChance(ref)) {
         piece.orange = true;
         if (Math.random() < aiGemChance(ref)) {
           const lv = aiGemLevel(ref);

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tarfile
@@ -110,28 +111,60 @@ def run(*cmd, capture=False, env=None, stdin=None, check=True):
     return result
 
 
+def transient_network_error(detail):
+    return re.search(r'timed?\s*out|timeout|connection (?:reset|refused|closed)|actively refused|'
+                     r'(?:failed|could not) to connect|could not resolve (?:host|proxy)|'
+                     r'temporary failure|temporarily unavailable|\b(?:502|503|504)\b|'
+                     r'remote end hung up unexpectedly|unexpected disconnect|HTTP/2 stream.*closed|early EOF',
+                     detail, re.I)
+
+
+def redact_diagnostic(detail, env):
+    detail = re.sub(r'([a-z][a-z0-9+.-]*://)[^\s/]+@', r'\1[已隐藏]@', detail, flags=re.I)
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if token := env.get(name):
+            detail = detail.replace(token, "[已隐藏]")
+    return detail
+
+
+def report_release_command(log_path, step, result, env, *, show_stdout=True):
+    stdout = redact_diagnostic(result.stdout.strip(), env)
+    stderr = redact_diagnostic(result.stderr.strip(), env)
+    with log_path.open("a", encoding="utf-8") as log:
+        log.write(f"[{datetime.now().astimezone().isoformat(timespec='seconds')}] "
+                  f"{step}，退出码 {result.returncode}\n{stdout}\n{stderr}\n")
+    if stdout and (show_stdout or result.returncode):
+        print(stdout, flush=True)
+    if stderr:
+        print(stderr, file=sys.stderr, flush=True)
+
+
 def checked_read(*cmd, env=None):
     """Retry only known read-only probes; the model never executes commands or edits files."""
     result = run(*cmd, capture=True, env=env, check=False)
     if result.returncode == 0:
         return result
     detail = result.stderr.strip()
-    transient = re.search(r'timed?\s*out|timeout|connection (?:reset|refused|closed)|actively refused|'
-                          r'temporary failure|temporarily unavailable|\b(?:502|503|504)\b',
-                          detail, re.I)
-    if transient:
+    if transient_network_error(detail):
         print('只读检查遇到网络故障，尝试一次恢复。', flush=True)
         time.sleep(2)
+        if env is not None:
+            refreshed = github_network_env()
+            for key in list(env):
+                if key.lower() in ('https_proxy', 'all_proxy'):
+                    del env[key]
+            env.update({key: value for key, value in refreshed.items()
+                        if key.lower() in ('https_proxy', 'all_proxy')})
         result = run(*cmd, capture=True, env=env, check=False)
         if result.returncode == 0:
             return result
         detail = result.stderr.strip()
     if detail:
-        diagnostic = re.sub(r'([a-z][a-z0-9+.-]*://)[^\s/]+@', r'\1[已隐藏]@', detail, flags=re.I)
-        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
-            if token := (env if env is not None else os.environ).get(name):
-                diagnostic = diagnostic.replace(token, "[已隐藏]")
-        print(diagnostic, file=sys.stderr, flush=True)
+        print(redact_diagnostic(detail, env if env is not None else os.environ), file=sys.stderr, flush=True)
+    if re.search(r'(?:127\.0\.0\.1|\[::1\]):443', detail):
+        print('GitHub 域名指向本机，但没有可用的 HTTPS 代理。请启动 Clash Verge 代理核心或配置 HTTPS_PROXY，然后重试。', flush=True)
+    elif re.search(r'proxyconnect|proxy.*(?:refused|connect|timeout)', detail, re.I):
+        print('GitHub 代理连接失败，请检查代理核心是否运行及代理地址是否正确，然后重试。', flush=True)
     explain_failure('发布前的只读连接检查失败。', detail)
     raise RuntimeError(f'{cmd[0]} 检查失败（退出码 {result.returncode}）')
 
@@ -295,12 +328,21 @@ def package_server():
 
 def github_network_env():
     env = dict(os.environ)
-    if os.name == "nt" and "HTTPS_PROXY" not in env and "ALL_PROXY" not in env:
+    if os.name == "nt" and not any(key.lower() in ("https_proxy", "all_proxy") for key in env):
         from urllib.request import getproxies_registry
 
-        # gh and Git HTTPS don't inherit the Windows Internet Settings proxy.
         if proxy := getproxies_registry().get("https"):
             env["HTTPS_PROXY"] = proxy
+        else:
+            config = Path(os.environ.get("APPDATA", "")) / "io.github.clash-verge-rev.clash-verge-rev" / "clash-verge.yaml"
+            try:
+                match = re.search(r"(?m)^mixed-port:\s*(\d+)\s*(?:#.*)?$", config.read_text(encoding="utf-8"))
+                port = int(match.group(1)) if match else 0
+                if 0 < port < 65536:
+                    with socket.create_connection(("127.0.0.1", port), timeout=1):
+                        env["HTTPS_PROXY"] = f"http://127.0.0.1:{port}"
+            except (OSError, ValueError):
+                pass
     return env
 
 
@@ -321,13 +363,61 @@ def gh_env(network_env):
     return env
 
 
-def github(state, files, env, publish=False):
+def github_refs(tag, env):
+    output = checked_read("git", "ls-remote", "origin", "refs/heads/main", f"refs/tags/{tag}", env=env).stdout
+    return {ref: object_id for object_id, ref in (line.split() for line in output.splitlines())}
+
+
+def push_release(commit, tag, refs):
+    main_ref, tag_ref = "refs/heads/main", f"refs/tags/{tag}"
+    if refs.get(main_ref) == commit and refs.get(tag_ref) == commit:
+        print(f"GitHub main 和 {tag} 已指向发布提交。", flush=True)
+        return
+    env = github_network_env()
+    log_path = WORK / f"git-push-{tag}.log"
+    for attempt in (1, 2):
+        result = run("git", "push", "--atomic", "--porcelain", "origin", f"{commit}:{main_ref}", tag_ref,
+                     env=env, capture=True, check=False)
+        report_release_command(log_path, f"{commit} 第 {attempt} 次推送", result, env)
+        if result.returncode == 0:
+            return
+        if not transient_network_error(result.stderr):
+            raise RuntimeError(f"Git 推送 {tag} 失败（退出码 {result.returncode}）。详见 {log_path}。")
+        time.sleep(2)
+        env = github_network_env()
+        try:
+            refs = github_refs(tag, env)
+        except RuntimeError as exc:
+            raise RuntimeError(f"GitHub 连接中断，无法确认 {tag} 的推送结果。恢复连接后用 --resume 续发。"
+                               f"详见 {log_path}。") from exc
+        if refs.get(main_ref) == commit and refs.get(tag_ref) == commit:
+            print(f"已确认 GitHub 收到 {tag}。", flush=True)
+            return
+        if attempt == 1:
+            print(f"GitHub 尚未收到完整的 {tag} 推送，再试一次。", flush=True)
+    raise RuntimeError(f"Git 推送 {tag} 失败（退出码 {result.returncode}）。恢复 GitHub 连接后用 --resume 续发。"
+                       f"详见 {log_path}。")
+
+
+def github(state, files, publish=False):
     tag = "v" + state["version"]
-    def gh(*args, **kwargs):
-        return run("gh", "release", *args, "--repo", REPO, env=env, **kwargs)
+    env = gh_env(github_network_env())
+    log_path = WORK / f"github-release-{tag}.log"
+
+    def gh(*args):
+        result = run("gh", "release", *args, "--repo", REPO, env=env, capture=True, check=False)
+        operation = args[0]
+        if operation != "view":
+            report_release_command(log_path, f"GitHub Release {operation}", result, env, show_stdout=False)
+            if result.returncode:
+                detail = ("恢复 GitHub 连接后用 --resume 续发。"
+                          if transient_network_error(result.stderr) else "")
+                raise RuntimeError(f"GitHub Release {operation} 失败（退出码 {result.returncode}）。"
+                                   f"{detail}详见 {log_path}。")
+        return result
 
     def view():
-        return gh("view", tag, "--json", "isDraft,assets,url,body", capture=True, check=False)
+        return gh("view", tag, "--json", "isDraft,assets,url,body")
 
     release = view()
     if release.returncode:
@@ -342,6 +432,7 @@ def github(state, files, env, publish=False):
     existing = {asset["name"]: asset for asset in info["assets"]}
     missing = files.keys() - existing.keys()
     if missing and not publish and info["isDraft"]:
+        print(f"正在上传 GitHub Release 的 {len(missing)} 个安装包。", flush=True)
         gh("upload", tag, *(str(DIST / name) for name in sorted(missing)))
         release = view()
         if release.returncode:
@@ -370,7 +461,11 @@ def github(state, files, env, publish=False):
         if info["isDraft"]:
             gh("edit", tag, "--draft=false", "--latest")
             release = view()
-            if release.returncode or json.loads(release.stdout)["isDraft"]:
+            if release.returncode:
+                detail = redact_diagnostic(release.stderr.strip(), env)
+                raise RuntimeError(f"无法核实 GitHub Release {tag} 的发布结果。{detail}")
+            info = json.loads(release.stdout)
+            if info["isDraft"]:
                 raise RuntimeError(f"GitHub 尚未确认 {tag} 已正式发布")
         print(info["url"], flush=True)
 
@@ -540,9 +635,7 @@ def execute(args):
     if args.check:
         print("GitHub 发布仓库写权限正常", flush=True)
     # Inspect the live refs without updating FETCH_HEAD in check mode.
-    remote_refs = checked_read("git", "ls-remote", "origin", "refs/heads/main", f"refs/tags/{tag}",
-                               env=network_env).stdout.strip()
-    refs = dict((ref, object_id) for object_id, ref in (line.split() for line in remote_refs.splitlines()))
+    refs = github_refs(tag, network_env)
     remote_head = refs.get("refs/heads/main")
     if not remote_head or run("git", "merge-base", "--is-ancestor", remote_head, "HEAD",
                               check=False, capture=True).returncode:
@@ -599,13 +692,13 @@ def execute(args):
     package_server()
     if not local_tag:
         run("git", "tag", tag, state["commit"])
-    run("git", "push", "--atomic", "origin", f"{state['commit']}:refs/heads/main", f"refs/tags/{tag}", env=network_env)
-    github(state, state["files"], env)
+    push_release(state["commit"], tag, refs)
+    github(state, state["files"])
     if not state.get("deployed"):
         deploy(state, state["files"])
         state["deployed"] = True
         write_json(STATE, state)
-    github(state, state["files"], env, publish=True)
+    github(state, state["files"], publish=True)
     STATE.unlink()
     print(f"{tag} 发布完成", flush=True)
 

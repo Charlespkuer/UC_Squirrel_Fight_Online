@@ -1162,9 +1162,9 @@
     const cap = State.MAX_PLAYER_LEVEL || 90;
     return Array.from({ length: RECRUIT_CANDIDATE_COUNT }, () => {
       const base = Math.max(1, s.level + (Math.random() < 0.5 ? -2 : 0));
-      const foe = State.genAI(base, '', { levelJitter: 2, gearSelfLevel: true });
-      foe.level = Math.max(1, Math.min(cap, Math.min(foe.level, s.level + 1)));
-      return foe;
+      // 先定最终等级再生成：genAI 的装备按自身等级抽，事后改 level 会让装备超出显示等级。
+      const level = Math.max(1, Math.min(cap, Math.min(base + Math.floor(Math.random() * 5) - 2, s.level + 1)));
+      return State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true });
     });
   }
 
