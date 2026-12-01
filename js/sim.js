@@ -1807,6 +1807,7 @@
     maybeCounter(att, def, r, 'common');
     pushRound(r);
   }
+  // 缴械 / 沉默按「行动」扣：额外行动（小宇宙、装死、双投、连击）也算一回合，与 `actions++` 同口径。
   function battleTickRestrictions(S, actor) {
     if (actor.silence > 0) actor.silence--;
     if (actor.disarm > 0) actor.disarm--;
@@ -2037,8 +2038,8 @@
         if (B.hp <= 0 || A.hp <= 0) break;
       }
       if (tickDot(actor)) break;
-      if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); if (!followup) tickRestrictions(actor); tickOnlineStrips(); continue; }
-      if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); if (!followup) tickRestrictions(actor); tickOnlineStrips(); continue; }
+      if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); tickOnlineStrips(); continue; }
+      if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); tickOnlineStrips(); continue; }
 
 
       if (petAssist(actor, def, pushRound)) {
@@ -2052,14 +2053,14 @@
         if (pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def)) {
           const resume = followup && followup.reason === 'doubleThrow' ? followup : null;
           queueImmediate({ actor, reason: 'resumeTurn', resume });
-          if (!followup) tickRestrictions(actor);
+          tickRestrictions(actor);
           tickOnlineStrips();
           continue;
         }
       }
 
       takeMainAction(actor, def, followup);
-      if (!followup) tickRestrictions(actor);
+      tickRestrictions(actor);
       tickOnlineStrips();
       if (A.hp <= 0 && godSave(A)) A.hp = 1;
       if (B.hp <= 0 && godSave(B)) B.hp = 1;

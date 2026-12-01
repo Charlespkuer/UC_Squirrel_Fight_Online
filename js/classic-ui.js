@@ -979,7 +979,7 @@
   }
   function openStatusDom(context) {
     const hero = context && context.hero;
-    const S=hero ? null : State.state(),st=hero ? heroSourceStats(hero) : (State.panelStats ? State.panelStats() : State.totalStats()),fights=S ? S.dailyWins+S.dailyFails : 0;
+    const S=hero ? null : State.state(),st=hero ? heroSourceStats(hero) : State.totalStats(),fights=S ? S.dailyWins+S.dailyFails : 0;
     const fields = hero ? heroStatusFields(hero) : '<div class="status-exp"><span class="home-exp-label">Exp</span><div class="exp-meter"><i style="width:'+Math.min(100,100*S.exp/GData.nextExp(S.level))+'%"></i><span>'+S.exp+'/'+GData.nextExp(S.level)+'</span></div></div><dl class="status-lines"><dt>今日胜率：</dt><dd>'+(fights?Math.round(S.dailyWins/fights*100):0)+'%</dd><dt>战斗场次：</dt><dd>'+(S.allWins+S.allFails)+'</dd></dl><div class="status-buttons">'+btn('更换装备','gears','gold',true)+btn('装备融合','merge','gold')+'</div>';
     const p=page('status','status','<canvas class="status-character" width="497" height="341" aria-label="'+(hero?'勇者':'我的松鼠')+'"></canvas><div class="status-right">'+fields+'</div>'+statsHtml(st, null, hero), hero ? {
       pageClass: 'hero-context-page', homeLabel: '返回', noAccountPrompts: true,
@@ -3521,7 +3521,7 @@
     { key: 'stages', title: '关卡', text: '5 级开启。消耗挑战书进行挑战，是获取金松果与装备碎片的途径。' },
     { key: 'war', title: '征战', text: '35 级开启，在村庄「征战」报名；4 人组队挑战狡兔 / 狼王 / 妖狐 / 猿将（35/40/50/60 级）。报名扣 1 个征战令，每日 3 次；一局抽 3~5 份奖励，按四个座位的骰子点数分奖；匹配超时或队伍解散不扣票。', when: () => !!window.__SSDZ_ONLINE__ },
     { key: 'arena', title: '竞技场', text: '10 级开启经验竞技场，15 级开启碎片竞技场与幻兽竞技场。报名消耗 30 体力，体力不足时用对应入场券（英雄帖 / 勇气徽章 / 召唤证）；4 人两轮，名次越高奖励越多。' },
-    { key: 'beast', title: '幻兽', text: '25 级后可在村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。15 级起可参加幻兽竞技场（报名 30 体力，体力不足用召唤证）。' },
+    { key: 'beast', title: '幻兽', text: '25 级后可在村庄「幻兽牧场」孵化、编队、喂养、进化；孵化消耗 200 孵化点。15 级起可参加幻兽竞技场（报名 30 体力，体力不足用召唤证）。出战幻兽只提供触发式特技，不改变力 / 敏 / 速 / 命。' },
     { key: 'ladder', title: '天梯赛', text: '30 级开启，每 10 级一个赛区；防守输赢只 ±1积分。每周一 0 点积分重置，上周日终榜前 30 名且超过至少一个人机可领 50 金杯。' },
     { key: 'replay', title: '录像', text: '最近50场战斗保存在消息页，可通过回放进行查看。' },
     { key: 'quests', title: '每日任务', text: (window.__SSDZ_ONLINE__ ? '活动页每天 3 条任务' : '活动页每天 4 条任务') + '（赢对战、消耗体力、抽奖、合成等），完成后领取金松果、经验或道具，每日 0 点重置。' },

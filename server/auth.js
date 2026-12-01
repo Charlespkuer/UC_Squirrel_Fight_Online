@@ -38,13 +38,6 @@ function sha256(text) {
   return crypto.createHash('sha256').update(String(text)).digest('hex');
 }
 
-function safeEqualHex(a, b) {
-  const ba = Buffer.from(String(a), 'hex');
-  const bb = Buffer.from(String(b), 'hex');
-  if (ba.length !== bb.length || ba.length === 0) return false;
-  return crypto.timingSafeEqual(ba, bb);
-}
-
 // 名字校验：最多 7 个汉字（英文/数字按 1/3 个汉字计，最多 21 个），
 function normalizeName(raw) {
   const out = nickname.check(raw);

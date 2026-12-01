@@ -1,4 +1,5 @@
 'use strict';
+const assert = require('node:assert/strict');
 /* 服务端冒烟：临时库 + 随机端口，跑注册/登录/存档/动作/战斗/回放/天梯/好友/征战。 */
 const path = require('node:path');
 const fs = require('node:fs');
@@ -444,9 +445,9 @@ async function main() {
     ok('rank daily counted', rank.daily && rank.daily.played >= 2);
     const settleMod = require('../server/game/settlement');
     const scoreRange = (my, foe, lo, hi) => {
-      const at = (r) => settleMod.integralDelta(my, foe, true, r);
+      const at = (r) => settleMod.rankDeltaPair(my, foe, true, r).attackerDelta;
       const low = at(0), high = at(0.999999);
-      const neg = settleMod.integralDelta(my, foe, false, 0);
+      const neg = settleMod.rankDeltaPair(my, foe, false, 0).attackerDelta;
       return low >= lo && low <= hi && high >= lo && high <= hi && neg === -low;
     };
     ok('天梯积分差新档位（0-50 / 51-100 / 101-200 / 201-500 / 501+；低于对手 1-50 / 51-100 / 101-300 / 301+）',
@@ -706,6 +707,56 @@ async function main() {
   const friendsOther = await call('GET', '/api/friends', undefined, B.token);
   ok('双方好友列表都出现对方、待验证数归零', friendsAfter.friends.length === 1 && friendsOther.friends.length === 1
     && friendsAfter.requestCount === 0 && friendsOther.requestCount === 0);
+
+  /* 11b. 单向好友 owner：申请直接通过，只写 owner → 对方 一条关系；对方收不到任何东西。 */
+  {
+    const oneWay = require('../server/game/one-way');
+    const localDate = require('../server/config').localDate;
+    /* 注册按 IP 限流 6 次/小时：这里和「纯数字昵称」用例一样临时信任 X-Forwarded-For 换 IP。 */
+    const regCfg = require('../server/config').config, oldTrust = regCfg.trustProxy;
+    let ownerAcc, otherAcc;
+    regCfg.trustProxy = true;
+    try {
+      ownerAcc = await call('POST', '/api/register', { name: '单向甲', password: 'pass-o1' }, undefined,
+        { ...qaDevice('qa-oneway-o'), 'x-forwarded-for': '192.0.2.61' });
+      otherAcc = await call('POST', '/api/register', { name: '单向乙', password: 'pass-t1' }, undefined,
+        { ...qaDevice('qa-oneway-t'), 'x-forwarded-for': '192.0.2.62' });
+    } finally { regCfg.trustProxy = oldTrust; }
+    const oId = Number(ownerAcc.profile.account.accountId), tId = Number(otherAcc.profile.account.accountId);
+    db.tx(() => store.runOnSave(tId, ({ save }) => {
+      save.level = 33;
+      save.dailyStatsDate = localDate();
+      save.dailyWins = 4; save.dailyFails = 1;
+    }));
+    oneWay.setFriendOwner(oId);
+    oneWay.markHiddenFromFriends(oId);
+    const addOne = await call('POST', '/api/friends', { accountId: tId }, ownerAcc.token);
+    const ownerList = await call('GET', '/api/friends', undefined, ownerAcc.token);
+    const otherList = await call('GET', '/api/friends', undefined, otherAcc.token);
+    const otherReq = await call('GET', '/api/friends/requests', undefined, otherAcc.token);
+    const otherMsgs = await call('GET', '/api/messages', undefined, otherAcc.token);
+    const otherBadge = await call('GET', '/api/messages/badge', undefined, otherAcc.token);
+    const row = ownerList.friends.find((f) => Number(f.accountId) === tId);
+    const reverseRow = db.get('SELECT 1 AS x FROM friendships WHERE account_id = ? AND friend_id = ?', tId, oId);
+    const requestRow = db.get('SELECT 1 AS x FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)', oId, tId, tId, oId);
+    /* 单向好友也能正常切磋：对方收到战报就算「任何消息」，所以这条路径也要静音。 */
+    const otherState = await call('GET', '/api/state', undefined, otherAcc.token);
+    const ownerState = await call('GET', '/api/state', undefined, ownerAcc.token);
+    const spar = await call('POST', '/api/battle', {
+      kind: 'friend', snapshotId: otherState.snapshot.id, rev: ownerState.rev, idemKey: 'oneway-spar-1',
+    }, ownerAcc.token);
+    const otherMsgsAfter = await call('GET', '/api/messages', undefined, otherAcc.token);
+    const leaked = otherMsgsAfter.messages.some((m) => m.from && Number(m.from.accountId) === oId);
+    ok('单向好友：owner 加好友直接通过并按账号实时显示对方；对方无好友/无申请/无消息/无红点/无反向关系',
+      addOne.ok === true && addOne.accepted === true && addOne.pending !== true
+      && !!row && Number(row.level) === 33 && Number(row.dailyWins) === 4
+      && otherList.friends.length === 0 && otherList.requestCount === 0
+      && otherReq.count === 0 && otherBadge.requests === 0
+      && !otherMsgs.messages.some((m) => m.from && Number(m.from.accountId) === oId)
+      && !reverseRow && !requestRow
+      && spar.ok === true && !leaked,
+      { addOne, row, otherFriends: otherList.friends.length, otherReq: otherReq.count, badge: otherBadge, spar: spar.ok, leaked });
+  }
   /* 超级松鼠等级是账号实时状态，不能跟着战斗快照冻结。 */
   const vipBefore = JSON.parse(JSON.stringify(stB.save.vip || {}));
   db.tx(() => store.runOnSave(target.accountId, ({ save }) => {
@@ -887,7 +938,40 @@ async function main() {
       poolJoin && poolJoin.run && poolJoin.run.foe && poolJoin.run.foe.source === 'player'
       && Number(poolJoin.run.foe.level) === 20 && String(poolJoin.run.foe.name) === '乙鼠'
       && Number(poolJoin.run.foe.arenaCupToday) === 4
-      && [poolJoin.run.finalist, poolJoin.run.consolation].every((f) => f && f.name && f.source && Number(f.arenaCupToday) === 0));
+      && [poolJoin.run.finalist, poolJoin.run.consolation].every((f) => f && f.name && f.source && Number(f.arenaCupToday) === 0)
+      && [poolJoin.run.foe, poolJoin.run.finalist, poolJoin.run.consolation]
+        .every((f) => f.level >= store.peek(cid).level - 2 && f.level <= store.peek(cid).level + 1));
+    const opponents = require('../server/game/opponents');
+    const save = store.peek(cid);
+    const originalRandom = Math.random;
+    let seed = 12345;
+    try {
+      Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      for (const level of [1, 20, 90]) {
+        const bounds = { minLevel: Math.max(1, level - 2), maxLevel: Math.min(90, level + 1) };
+        const bots = Array.from({ length: 120 }, () => opponents.buildRandomFoe(globalThis.State, level, bounds).level);
+        assert(bots.every((n) => n >= bounds.minLevel && n <= bounds.maxLevel));
+        assert.deepEqual([...new Set(bots)].sort((a, b) => a - b),
+          Array.from({ length: bounds.maxLevel - bounds.minLevel + 1 }, (_, i) => bounds.minLevel + i));
+      }
+      assert(opponents.randomPlayers(cid, 22, [], { minLevel: 20, maxLevel: 23 }).some((row) => row.accountId === bid && row.level === 20));
+      assert(!opponents.randomPlayers(cid, 23, [], { minLevel: 21, maxLevel: 24 }).some((row) => row.accountId === bid && row.level === 20));
+      assert(opponents.drawTeammates(cid, save, 20, 3, [cid], { minLevel: 18, maxLevel: 21 })
+        .every((row) => row.level >= 18 && row.level <= 21));
+      const snapshotModule = require('../server/game/snapshot');
+      const readSnapshot = snapshotModule.snapshotById;
+      try {
+        Math.random = () => 0.999999;
+        snapshotModule.snapshotById = (id) => {
+          const snap = readSnapshot(id);
+          if (snap && snap.accountId === bid) snap.fighter.level = 38;
+          return snap;
+        };
+        const matched = opponents.drawTeammates(cid, save, 20, 3, [cid], { minLevel: 18, maxLevel: 21 });
+        assert(matched.every((row) => row.fighter.level >= 18 && row.fighter.level <= 21));
+        assert(!matched.some((row) => row.accountId === bid), '快照实际等级越界时不能入选');
+      } finally { snapshotModule.snapshotById = readSnapshot; }
+    } finally { Math.random = originalRandom; }
   }
 
   /* 竞技场药丸口径（用户 2026-11）：属性丸不进面板、也不扣次数；经验丸只在经验场发经验时扣 1 次。 */
@@ -980,9 +1064,10 @@ async function main() {
 
   db.tx(() => store.runOnSave(cid, ({ save }) => { save.level = 40; save.props[87] = 1; }, { snapshotSource: 'campaign-test' }));
   const campaigns = require('../server/game/campaign');
-  const createdRoom = campaigns.create({ accountId: cid, bossId: 1 });
-  const playedRoom = campaigns.runRoom(createdRoom.room.id);
-  const campaignReplay = await call('GET', '/api/combat/' + playedRoom.settled[0].reward.combatId, undefined, C.token);
+  const createdRoom = campaigns.enqueue({ accountId: cid, bossId: 1 });
+  campaigns.resolveRoom(createdRoom.room.id);
+  const playedRoom = campaigns.current({ accountId: cid }).room;
+  const campaignReplay = await call('GET', '/api/combat/' + playedRoom.me.reward.combatId, undefined, C.token);
   ok('征战录像保留参战者与真实首领外观', campaignReplay.me.name === '丙鼠测'
     && campaignReplay.foe.campaign.bossId === 1 && campaignReplay.result.rounds.length > 0);
   campaigns.ack({ accountId: cid, code: createdRoom.room.code });
@@ -992,11 +1077,11 @@ async function main() {
   const did = D.profile.account.accountId, eid = E.profile.account.accountId;
   for (const id of [cid, did, eid]) db.tx(() => store.runOnSave(id, ({ save }) => { save.level = 40; save.props[87] = 1; }));
   const queue = campaigns.enqueue({ accountId: cid, bossId: 1 });
-  campaigns.join({ accountId: did, code: queue.room.code });
+  campaigns.enqueue({ accountId: did, bossId: 1 });
   const repeatJoin = campaigns.enqueue({ accountId: did, bossId: 1 }); // 已在队列里，返回原房间。
   const left = campaigns.leave({ accountId: cid, code: queue.room.code });
   const afterHost = campaigns.roomOf(queue.room.id);
-  campaigns.join({ accountId: eid, code: queue.room.code });
+  campaigns.enqueue({ accountId: eid, bossId: 1 });
   const seats = db.all('SELECT seat FROM campaign_members WHERE room_id = ? ORDER BY seat', queue.room.id).map(r => r.seat);
   const dailyMod = require('../server/game/settlement');
   db.run('UPDATE campaign_rooms SET resolve_at = ? WHERE id = ?', Date.now() - 1, queue.room.id);
@@ -1017,11 +1102,11 @@ async function main() {
   db.tx(() => store.runOnSave(cid, ({ save }) => { save.props[87] = 5; }, { snapshotSource: 'campaign-test' }));
   let dailyError = null;
   for (let i = 0; i < 2; i++) {
-    const room = campaigns.create({ accountId: cid, bossId: 1 });
-    campaigns.runRoom(room.room.id);
+    const room = campaigns.enqueue({ accountId: cid, bossId: 1 });
+    campaigns.resolveRoom(room.room.id);
     campaigns.ack({ accountId: cid, code: room.room.code });
   }
-  try { campaigns.create({ accountId: cid, bossId: 1 }); } catch (e) { dailyError = e; }
+  try { campaigns.enqueue({ accountId: cid, bossId: 1 }); } catch (e) { dailyError = e; }
   ok('征战每天 3 次：第 4 次被拒，服务端计数为 3',
     dailyMod.todayCount(cid, 'campaign') === 3 && dailyError && /3 次/.test(dailyError.message));
 

@@ -1337,17 +1337,15 @@
     } else {
       if (typeof opts.adjustMe === 'function') opts.adjustMe(me);
 
-      // 幻兽出战队伍：先把宠物加成落到玩家面板，再给随机 AI 对手生成 1~3 只幻兽。
+      // 幻兽出战队伍：只把特技带进战斗（名字 / 等级不上 HUD），不再加面板。
       try {
         me.pets = State.petTeam ? State.petTeam() : [];
-        if (window.State && State.applyPetBonuses) State.applyPetBonuses(me, me.pets);
       } catch (e) { if (window.__errs) window.__errs.push('pet battle: ' + (e && e.message)); }
     }
     try {
       if (!sheetsReady && foe && foe.isAI && !Array.isArray(foe.pets) && opts.pets !== false && State.randomPetLoadout) {
         foe.pets = State.randomPetLoadout(foe.level);
       }
-      if (!sheetsReady && foe && Array.isArray(foe.pets) && State.applyPetBonuses) State.applyPetBonuses(foe, foe.pets);
     } catch (e) { if (window.__errs) window.__errs.push('pet battle: ' + (e && e.message)); }
     mode = 'battle';
     cancelAnimationFrame(rafId);

@@ -30,9 +30,9 @@ function prune(owner) {
   while (offers.size > 20000) offers.delete(offers.keys().next().value);
 }
 
-function buildRandomFoe(S, myLevel) {
-  const lo = Math.max(1, myLevel - 1);
-  const hi = Math.min(S.MAX_PLAYER_LEVEL, myLevel + 3);
+function buildRandomFoe(S, myLevel, bounds) {
+  const lo = Math.max(1, bounds ? bounds.minLevel : myLevel - 1);
+  const hi = Math.min(S.MAX_PLAYER_LEVEL, bounds ? bounds.maxLevel : myLevel + 3);
   const level = lo + Math.floor(Math.random() * (hi - lo + 1));
   const foe = S.genAI(level, '', { levelJitter: 0, statScale: S.RANDOM_FOE_SCALE || 1.08 });
   // `randomAIName` 现在保证 «前缀 + 核心 + 称号» 不超过 7 个汉字（称号只在放得下时追加），
@@ -121,10 +121,10 @@ function resolveTarget(id, owner, kind, meLevel) {
   return isOffer(key) ? resolve(key, owner, kind) : resolveSnapshotRef(key, owner, meLevel, kind);
 }
 
-function randomPlayers(owner, level, excluded) {
+function randomPlayers(owner, level, excluded, bounds) {
   const viewerHidden = visibility.isHidden(owner);
-  const params = [Number(owner), Math.max(1,level-config.opponentLevelSpread),
-    Math.min(90,level+config.opponentLevelSpread), Date.now()-config.opponentIdleDays*86400000];
+  const params = [Number(owner), Math.max(1, bounds ? bounds.minLevel : level-config.opponentLevelSpread),
+    Math.min(90, bounds ? bounds.maxLevel : level+config.opponentLevelSpread), Date.now()-config.opponentIdleDays*86400000];
   if (!viewerHidden) params.push(Date.now());
   const rows = db.all(`SELECT b.id,b.account_id,b.level,b.revision,b.is_current,a.name,a.tag,
       sv.vip_level AS vip_level, sv.vip_until AS vip_until
@@ -146,7 +146,7 @@ function randomPlayers(owner, level, excluded) {
   }
   const result=[];
   for (const [accountId, levels] of groups) {
-    const lo=Math.max(1,level-1), hi=Math.min(90,level+3);
+    const lo=Math.max(1,bounds ? bounds.minLevel : level-1), hi=Math.min(90,bounds ? bounds.maxLevel : level+3);
     const target=lo+Math.floor(Math.random()*(hi-lo+1));
     const choices=[...levels.values()];
     const best=Math.min(...choices.map(r=>Math.abs(r.level-target)));
@@ -335,11 +335,11 @@ function candidates(accountId, save, options) {
 // 征战随机匹配的助战队友：与随机挑战同一套抽签——
 // 等级相近的真人快照各占 1 个签，再混入 `randomBotSlots` 个空签；
 // 快照队友只作为战斗体参战，不写对方账号、不发奖。
-function drawTeammates(owner, save, level, count, excluded) {
+function drawTeammates(owner, save, level, count, excluded, bounds) {
   const want = Math.max(0, Math.floor(Number(count) || 0));
   if (!want) return [];
   const skip = new Set((excluded || []).map(Number));
-  const rows = randomPlayers(Number(owner), Math.max(1, Number(level) || 1), []).filter((r) => !skip.has(Number(r.accountId)));
+  const rows = randomPlayers(Number(owner), Math.max(1, Number(level) || 1), [], bounds).filter((r) => !skip.has(Number(r.accountId)));
   const slots = drawRandomPool(rows, want, config.randomBotSlots);
   const out = [];
   const used = new Set();
@@ -348,6 +348,8 @@ function drawTeammates(owner, save, level, count, excluded) {
     if (!row || used.has(Number(row.accountId))) continue;
     const snap = snapshots.snapshotById(row.snapshotId);
     if (!snap || !snap.fighter) continue;
+    if (bounds && (Number(snap.fighter.level) !== Number(snap.level) ||
+        Number(snap.level) < bounds.minLevel || Number(snap.level) > bounds.maxLevel)) continue;
     used.add(Number(row.accountId));
     out.push({
       kind: 'snapshot', accountId: Number(row.accountId), snapshotId: String(row.snapshotId),
@@ -359,7 +361,7 @@ function drawTeammates(owner, save, level, count, excluded) {
   if (out.length < want) {
     runtime.withState(save, ({ api: S }) => {
       while (out.length < want) {
-        const fighter = buildRandomFoe(S, Math.max(1, Number(level) || 1));
+        const fighter = buildRandomFoe(S, Math.max(1, Number(level) || 1), bounds);
         out.push({
           kind: 'bot', accountId: 0, snapshotId: '', name: String(fighter.name || '助战'),
           tag: '', level: Math.max(1, Number(fighter.level) || 1), fighter,

@@ -406,6 +406,23 @@ module.exports = {
     const target = internalId ? db.get('SELECT * FROM accounts WHERE id=?', internalId) : auth.findAccountStrict(ctx.body.target);
     if (!target) throw fail('NOT_FOUND', '找不到这个玩家（可写昵称或玩家 ID）');
     if (Number(target.id) === me) throw fail('BAD_REQUEST', '不能加自己');
+    // 单向好友 owner：申请自动通过，只写「自己 → 对方」这一条关系。
+    // 对方不落 friendships / friend_requests / 消息，好友页也看不到 owner（配 hide_from_friends）。
+    if (oneWay.isFriendOwner(me)) {
+      if (db.get('SELECT 1 AS x FROM friendships WHERE account_id = ? AND friend_id = ?', me, Number(target.id)))
+        return { ok: true, already: true, friend: publicFrom(target.id), message: '你们已经是好友。' };
+      if (Number(db.get('SELECT COUNT(*) AS c FROM friendships WHERE account_id = ?', me).c) >= config.friendLimit)
+        throw fail('CONFLICT', '好友已满（' + config.friendLimit + ' 个）');
+      db.tx(() => {
+        db.run('INSERT OR IGNORE INTO friendships (account_id, friend_id, created_at) VALUES (?,?,?)',
+          me, Number(target.id), Date.now());
+        db.run('DELETE FROM friendships WHERE account_id = ? AND friend_id = ?', Number(target.id), me);
+        db.run('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)',
+          me, Number(target.id), Number(target.id), me);
+        addFriendToSave(me, Number(target.id));
+      });
+      return { ok: true, accepted: true, friend: publicFrom(target.id), message: '已成功添加好友。' };
+    }
     if (oneWay.blocksOutgoingFriendRequests(me) || oneWay.hidesFromFriends(Number(target.id))) {
       return { ok: true, pending: true, suppressed: true, message: '已发送好友申请！在其验证通过后双方即自动成为好友。' };
     }

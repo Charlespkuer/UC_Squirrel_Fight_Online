@@ -342,4 +342,23 @@ console.log(`PASS fake die takes the next action and swallows the second throw (
     '装死立即行动（色诱）消耗行动点后不能再接一次正常行动，实测 ' + seq.join('>'));
 }
 console.log('PASS fake die grants initiative without an extra action point (charm follow-up only)');
+/* 吸铁大法 / 沉默之斧的「4 回合」按行动扣：小宇宙这类额外行动也算一回合。
+ * 老写法 `if (!followup) tickRestrictions()` 会把额外行动漏掉，4 回合被拖成 5~8 拍
+ * （用户 2026-12-01 报「一直在限制武器」）。 */
+{
+  const bWeapons = [1, 2, 3, 11, 12, 15].map((id) => ({ id, level: 10 }));
+  const rounds = run(2,
+    fighter({ agility: 300, speed: 1000, skills: ['18:15'], weapons: [{ id: 1, level: 10 }],
+      pattern: ['skill', 'weapon', 'weapon', 'weapon', 'weapon', 'weapon'] }),
+    fighter({ agility: 1, speed: 1, skills: ['14:1'], weapons: bWeapons,
+      pattern: ['skill', 'weapon', 'weapon', 'weapon', 'weapon', 'weapon', 'weapon', 'weapon'] })
+  ).rounds;
+  const cast = rounds.findIndex((r) => r.attacker === 0 && r.action === 'skill' && Number(r.id) === 18 && r.disarmApplied);
+  assert.ok(cast >= 0, 'seed 2 必须打出缴械');
+  const after = rounds.filter((r, i) => i > cast && r.attacker === 1 && ['weapon', 'common', 'skill'].includes(r.action));
+  assert.equal(after[0].action, 'skill', '第一拍必须是 14 的额外行动，才覆盖得了 followup 漏扣');
+  const firstWeapon = after.findIndex((r) => r.action === 'weapon');
+  assert.equal(firstWeapon, 4, '缴械应正好卡 4 次行动（含额外行动），实测 ' + firstWeapon);
+}
+console.log('PASS disarm/silence counter ticks on every action (extra actions count as a round)');
 console.log(`PASS throws, ordinary/true defensive limits, charm free action and 4 action strip (${casts} casts, ${freeActions} free, ${strips} strip)`);

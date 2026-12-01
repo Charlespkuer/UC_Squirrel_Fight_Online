@@ -518,8 +518,8 @@ const { buildFrames } = SfRender;
   assert.ok(/freezeDescendants\(view\)/.test(st),
     '状态页挂载后必须整页设成静态页（一个例外名单都不该有：冻结不碰帧号，数字精灵照样能写）');
   assert.ok(!/function valueClips/.test(st), '状态页不该再有"数值精灵不许冻结"的保护名单（老机制的补丁）');
-  assert.ok(/State\.panelStats/.test(st) && /\['hp', 'hp'\]/.test(st),
-    '四维要走 State.panelStats()（含出战幻兽，和好友页 / 战斗体同源；写 maxHp 的话命那格恒为 0）');
+  assert.ok(/State\.totalStats/.test(st) && /\['hp', 'hp'\]/.test(st),
+    '四维要走 State.totalStats()（基础面板：装备 / 被动技能 / 道具丸，不含出战幻兽；写 maxHp 的话命那格恒为 0）');
   assert.ok(/showBigNumber\(allFights/.test(st), '战斗场次要按原版 showbigNumber 拆成两颗数字精灵');
 }
 
@@ -3134,9 +3134,11 @@ function checkVillageBuildings() {
     /function hatchPet\(/.test(st) && /hatchPoint/.test(st) && /petsCapacity/.test(st) &&
     /const PETS = \[/.test(gd) &&
     /try \{ paintBuildingNumbers\(\); paintBuildTimers\(\); \} catch/.test(main) &&
-    /function petBattleBonus\(/.test(st) && /function randomPetLoadout\(/.test(st) &&
-    !/showPetLineup\(/.test(fr) && /applyPetBonuses\(me/.test(fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8')),
-    '村庄要显示祭坛/神迹/幻兽等级，升级能落地，幻兽牧场要有孵化/编队/喂养/进化并接入战斗/敌人随机'
+    /function randomPetLoadout\(/.test(st) &&
+    !/petBattleBonus|applyPetBonuses|aiPetlessPanel/.test(st) &&
+    !/showPetLineup\(/.test(fr) && /me\.pets = State\.petTeam/.test(fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8')) &&
+    !/applyPetBonuses/.test(fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8')),
+    '村庄要显示祭坛/神迹/幻兽等级，升级能落地，幻兽牧场要有孵化/编队/喂养/进化；幻兽只带特技进战斗（不加面板）'
   );
   /* 重挂牧场页时 `mountSymbol(host,…)` 会清掉旧宿主子节点，缓存探针因此脱离 DOM，
    * `getBoundingClientRect().width` 变 0 → layoutScale 退回 1 → 新孵出的幻兽图偏右偏大。

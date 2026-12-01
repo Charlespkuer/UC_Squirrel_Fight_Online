@@ -640,12 +640,6 @@ function integralMagnitude(attackerScore, defenderScore, roll) {
   return lo + Math.floor(t * (hi - lo + 1));
 }
 
-// 兼容旧接口：主动方赢 +mag / 输 -mag；不处理上下限。
-function integralDelta(attackerScore, defenderScore, attackerWin, roll) {
-  const mag = integralMagnitude(attackerScore, defenderScore, roll);
-  return attackerWin ? mag : -mag;
-}
-
 // 防守方已经贴在下限（真人 0 / 人机 50）或上限 100000 时压成 0。
 function rankDefenderDelta(defenderScore, attackerWin, floor) {
   const foe = Math.round(Number(defenderScore) || 0);
@@ -871,7 +865,7 @@ function ladder(accountId, limit) {
 
 module.exports = {
   DIVISIONS, divisionOf, divisionOfAccount, levelOf,
-  ensureRating, ratingOf, scoreOf, syncIntegral, rankOf, rankPositions, integralDelta, rankDeltaPair, rankBotLoseDelta, rankDefenderDelta,
+  ensureRating, ratingOf, scoreOf, syncIntegral, rankOf, rankPositions, rankDeltaPair, rankBotLoseDelta, rankDefenderDelta,
   clampScore, weekResetScore, weekTopRows,
   todayCount, bumpDaily, refundDaily, rankDailyStatus, weekKey, weekTick, rollWeekIfNeeded,
   previousWeekKey, captureWeekFinals, finalRows,

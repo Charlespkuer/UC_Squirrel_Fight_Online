@@ -475,16 +475,6 @@ function saveTimeOf(info) {
   if (Number.isFinite(t) && t > 0) return t;
   return Number(info.savedAt) || 0;
 }
-/** 对端存档的真实时间：新版 /api/save/meta 会直接给 saveTime；老版本就取整份存档来读。 */
-async function remoteSaveTime(peer, meta) {
-  if (meta && Number(meta.saveTime)) return Number(meta.saveTime);
-  try {
-    const full = await getJson(peer.host, peer.port, '/api/save', 8000);
-    const t = full && full.data && Number(full.data.savedAt);
-    if (Number.isFinite(t) && t > 0) return t;
-  } catch (e) {}
-  return meta ? (Number(meta.savedAt) || 0) : 0;
-}
 /** 存档的「进度」：判断哪一份更靠前。**不看时间** ——
  *  这游戏自动保存非常频繁（打开游戏、每次操作都存），谁刚打开过谁的时间就最新，
  *  用 savedAt 判断「谁更新」完全没有意义。改成比 等级 → 经验 → 金松果。 */

@@ -66,7 +66,7 @@ function measure(stageId, level, runs) {
   let cleared = 0;
   const perFight = [0, 0, 0];
   for (let i = 0; i < runs; i++) {
-    const me = State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true });
+    const me = State.genAI(level, '', { levelJitter: 0 });
     const maxHp = me.hp;
     let ratio = 1, ok = true;
     for (let idx = 1; idx <= 3 && ok; idx++) {

@@ -294,7 +294,7 @@ function botMasterCandidates(accountId, save) {
     const out = [];
     for (let i = 0; i < 3; i++) {
       const lv = Math.min(90, Math.max(2, level + 2 + i * 4));
-      out.push(Object.assign(displayStats(S.genAI(lv, '', { levelJitter: 0, gearSelfLevel: true })), {
+      out.push(Object.assign(displayStats(S.genAI(lv, '', { levelJitter: 0 })), {
         bot: true, accountId: 0, tag: '',
       }));
     }

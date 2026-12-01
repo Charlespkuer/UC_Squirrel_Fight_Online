@@ -270,8 +270,8 @@ try {
     ],
   });
   try {
-    const forced = campaign.create({ accountId: F, bossId: 1 });
-    campaign.runRoom(forced.room.id);
+    const forced = campaign.enqueue({ accountId: F, bossId: 1 });
+    campaign.resolveRoom(forced.room.id);
     const forcedRoom = (campaign.current({ accountId: F }).room || {});
     const forcedReward = forcedRoom.me ? forcedRoom.me.reward || {} : {};
     assert.equal(forcedRoom.roll.count, 2, '重复 index 只公开一份');
@@ -297,9 +297,9 @@ try {
   {
     assert.equal(typeof globalThis.State.gearSetOf, 'function', 'State.gearSetOf 必须导出（applyPrize 的套装过滤依赖它）');
     const fakeS = {
-      state: () => ({ gears: [] }),
       gearCapacity: () => 20,
       gearIdsOf: (part, quality) => globalThis.State.gearIdsOf(part, quality),
+      gearSetOf: globalThis.State.gearSetOf,
       randomExtForQuality: () => [],
       addGear: (id) => ({ key: 'forced-gear-' + id, id, name: '装备', ext: [] }),
       addGold: () => {},
@@ -350,8 +350,8 @@ try {
     }],
   });
   try {
-    const forced = campaign.create({ accountId: H, bossId: 1 });
-    campaign.runRoom(forced.room.id);
+    const forced = campaign.enqueue({ accountId: H, bossId: 1 });
+    campaign.resolveRoom(forced.room.id);
     const forcedRoom = campaign.current({ accountId: H }).room || {};
     const forcedReward = forcedRoom.me ? forcedRoom.me.reward || {} : {};
     assert.equal(forcedRoom.roll.prizes[0].prize.pet.id, 3, '公开 rollDatas 必须带掷定的幻兽');
@@ -401,7 +401,7 @@ try {
     let solo = 0, team = 0, seats = 0, wins = 0, n = 0;
     for (let p = 0; p < 10; p++) {
       const me = battle.withSeed(1000 + boss.bossId * 100 + p,
-        () => State.genAI(boss.level, '', { levelJitter: 0, gearSelfLevel: true }));
+        () => State.genAI(boss.level, '', { levelJitter: 0 }));
       me.hp = me.maxHp = me.maxHp || me.hp;
       for (let i = 0; i < 10; i++) {
         const seed = 7000 + boss.bossId * 100 + p * 10 + i;

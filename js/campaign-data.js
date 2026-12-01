@@ -170,7 +170,7 @@
 
     const seed = (0xC0FFEE ^ Math.imul(Number(boss.bossId) || 1, 2654435761)) >>> 0;
     const base = withSeed(seed, () => State.genAI(level, '', {
-      name: boss.name, levelJitter: 0, gearSelfLevel: true,
+      name: boss.name, levelJitter: 0,
     }));
     const bias = boss.bias || { power: 1, agility: 1, speed: 1, hp: 1 };
     const power = Math.max(1, Math.round(base.power * (bias.power || 1)));

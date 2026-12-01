@@ -121,7 +121,7 @@ function makeFoe(stageId, npcIndex) {
 }
 
 function runStage(stageId, level) {
-  const me = State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true, freePointBias: TUNE.alloc });
+  const me = State.genAI(level, '', { levelJitter: 0, freePointBias: TUNE.alloc });
   const maxHp = me.hp;
   let ratio = 1;
   const fightWins = [];

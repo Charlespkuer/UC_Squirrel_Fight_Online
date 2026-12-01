@@ -128,12 +128,6 @@ const ROUTES = [
   ['POST', '/api/campaign/random', api.campaign.randomMatch, { auth: true, body: true }],
   ['GET', '/api/campaign/current', api.campaign.current, { auth: true }],
   ['POST', '/api/campaign/queue/leave', api.campaign.leaveQueue, { auth: true, body: true }],
-  ['POST', '/api/campaign/rooms', api.campaign.create, { auth: true, body: true }],
-  ['GET', '/api/campaign/rooms', api.campaign.list, { auth: true }],
-  ['POST', '/api/campaign/rooms/:code/join', api.campaign.join, { auth: true, body: true }],
-  ['GET', '/api/campaign/rooms/:code', api.campaign.status, { auth: true }],
-  ['POST', '/api/campaign/rooms/:code/leave', api.campaign.leave, { auth: true, body: true }],
-  ['POST', '/api/campaign/rooms/:code/roll', api.campaign.roll, { auth: true, body: true }],
   ['POST', '/api/campaign/rooms/:code/ack', api.campaign.ack, { auth: true, body: true }],
 ];
 

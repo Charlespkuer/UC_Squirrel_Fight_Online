@@ -8,18 +8,17 @@
   function esc(v) { return SfRender.esc(v); }
 
   // 原版四维的名字与显示顺序（第 1 帧里四个 4315 数字精灵的实例名，导出数据实测）：
-  // ⚠ 第 4 格画的是「命」（生命值）。原版那一行是
-  // 而复刻 `State.panelStats()` 返回的四个字段就叫 `power/agility/speed/hp`
+  // ⚠ 第 4 格画的是「命」（生命值），而 `State.totalStats()` 那四个字段正好叫 `power/agility/speed/hp`
   const STATS = [
     ['power', 'power'],
     ['agility', 'agility'],
     ['speed', 'speed'],
     ['hp', 'hp'],
   ];
-  // 自己的面板必须和好友页 / 查看页 / 战斗体同源（含出战幻兽）；老缓存没有 panelStats 时退回旧值。
+  // 自己的状态页只显示 `totalStats`（装备 / 被动技能 / 道具丸）。
+  // 幻兽只提供特技，不加任何面板属性，所以这里（和战斗体）都不叠幻兽。
   function ownStats() {
     if (typeof State === 'undefined' || !State) return {};
-    if (typeof State.panelStats === 'function') return State.panelStats() || {};
     return (State.totalStats && State.totalStats()) || {};
   }
 

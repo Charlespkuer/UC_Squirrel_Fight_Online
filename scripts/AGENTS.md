@@ -14,8 +14,7 @@
   缺少说明时停止，发布时清除待发条目，并核对游戏内公告、更新接口和 GitHub Release 内容一致。
   可用 `--peer <名称>` 指定 Mac。
   GitHub 只读检查遇到常见瞬时网络错误会自动重试一次；仍失败时本地 Qwen 可给出诊断建议。
-  公告仅换行差异导致比较失败时，Qwen 可修改 `scripts/release-note-normalize.py` 中受限的纯文本规范化函数；
-  语法、允许操作及内容保护测试通过后才应用并继续，原文件备份在 out 中。其他失败仍须查看错误后处理。
+  比较公告时统一 CRLF、CR 和 LF，并去除首尾空白。正文、标点或段落有差异时停止发布。
   依赖 Python 3.11+、Paramiko、Git、GitHub CLI 和现有三端构建环境。SSH 使用本机部署凭据和
   `known_hosts`（或凭据里的 `hostKeySha256`）。发布状态保存在 `out/release-online/pending.json`。
 - `一键同步.*` → `sync/sync-win.ps1`（Windows 菜单）→ `sync/sync.js`（双机同步逻辑，零依赖 Node）。

@@ -143,7 +143,7 @@ test('对手（genAI）与玩家共用同一套成长预算、三项口径与占
   const g = setup();
   for (const level of [5, 10, 15, 20, 25, 40, 53, 70, 90]) {
     for (let i = 0; i < 30; i++) {
-      const foe = g.State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true, gear: false });
+      const foe = g.State.genAI(level, '', { levelJitter: 0, gear: false });
       assert.equal(foe.baseStats.power + foe.baseStats.agility + foe.baseStats.speed + foe.baseStats.hp / 5,
         22 + (level - 1) * 4, '等级 ' + level);
       assert.equal(foe.baseStats.hp % 5, 0);
@@ -178,7 +178,7 @@ test('随机敌人总属性夹在正常玩家与高配上限之间，且期望�
     const hi = g.State.playerMaxTotal(level);
     let sum = 0;
     for (let i = 0; i < 40; i++) {
-      const foe = g.State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true });
+      const foe = g.State.genAI(level, '', { levelJitter: 0 });
       const total = g.State.foeTotalStats(foe);
       assert.ok(total >= lo - 1e-6, level + ' 级总属性低于正常玩家：' + total + ' < ' + lo);
       assert.ok(total <= hi + 1e-6, level + ' 级总属性超过高配上限：' + total + ' > ' + hi);
@@ -204,7 +204,7 @@ test('随机对手难度系数只放大最终战斗属性，不改成长预算',
   const g = setup();
   for (const level of [15, 30, 50, 70, 90]) {
     for (let i = 0; i < 10; i++) {
-      const foe = g.State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true, gear: false, statScale: 1.08 });
+      const foe = g.State.genAI(level, '', { levelJitter: 0, gear: false, statScale: 1.08 });
       assert.equal(foe.baseStats.power + foe.baseStats.agility + foe.baseStats.speed + foe.baseStats.hp / 5,
         22 + (level - 1) * 4, '成长预算仍按原值');
       assert.equal(foe.statScale, 1.08);

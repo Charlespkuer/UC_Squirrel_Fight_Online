@@ -1153,7 +1153,7 @@
     const base = Math.max(3, Math.min(s.level, cap));
     return Array.from({ length: MASTER_CANDIDATE_COUNT }, () => {
       const level = Math.min(cap, Math.max(2, base + 2 + Math.floor(Math.random() * 11)));
-      return State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true });
+      return State.genAI(level, '', { levelJitter: 0 });
     });
   }
 
@@ -1164,7 +1164,7 @@
       const base = Math.max(1, s.level + (Math.random() < 0.5 ? -2 : 0));
       // 先定最终等级再生成：genAI 的装备按自身等级抽，事后改 level 会让装备超出显示等级。
       const level = Math.max(1, Math.min(cap, Math.min(base + Math.floor(Math.random() * 5) - 2, s.level + 1)));
-      return State.genAI(level, '', { levelJitter: 0, gearSelfLevel: true });
+      return State.genAI(level, '', { levelJitter: 0 });
     });
   }
 

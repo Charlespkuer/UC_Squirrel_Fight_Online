@@ -1,7 +1,7 @@
 'use strict';
 // server/game/fighter.js — 存档 → 战斗体 / 快照
-// `applyPetBonuses`。任何一处偏离，回放的血条和伤害就跟服务端对不上。
 // ⚠ 顺序不能改：`totalStats` 已经把「被动技能 + 装备主属性」算进去了，
+// 任何一处偏离，回放的血条和伤害就跟服务端对不上。
 
 const runtime = require('./runtime');
 const cheer = require('./cheer');
@@ -39,13 +39,9 @@ function fighterFromState(opts) {
     npcType: o.npcType || null,
     isPrentice: o.isPrentice === true,
   };
-  // 幻兽加成必须在 totalStats 之后。
-  if (pets.length) {
-    f.pets = pets;
-    S.applyPetBonuses(f, pets);
-  } else {
-    f.pets = [];
-  }
+  // 幻兽只带特技进战斗（`Sim` 读 `f.pets` 的触发式技能），不加力 / 敏 / 速 / 命。
+  if (pets.length) f.pets = pets;
+  else f.pets = [];
   // 徒弟加油：只在主动战斗的调用点传 cheerAccountId；防守快照 / 被动战斗不传，
   if (o.cheerAccountId) {
     try { cheer.apply(Number(o.cheerAccountId), f); } catch (_) {  }

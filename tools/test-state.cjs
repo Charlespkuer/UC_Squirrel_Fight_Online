@@ -405,13 +405,11 @@ test('好友系统：随机 NPC 也能加为好友，重名/超长名字/安全�
    * 这条钉住旧的 20 上限已撤销、客户端与服务端同一口径。 */
   assert.equal(S.friendLimit(), 50);
   assert.equal(S.friendList().length, 0);
-  const cands = S.rollFriendCandidates(3);
-  assert.equal(cands.length, 3);
-  assert.ok(cands.every((c) => c.level >= 1 && c.level <= S.MAX_PLAYER_LEVEL), '推荐等级不超过满级');
-  const first = S.addFriend(cands[0]);
+  const candidate = S.genAI(5, '', { levelJitter: 0 });
+  const first = S.addFriend(candidate);
   assert.equal(first.ok, true); assert.equal(S.friendList().length, 1);
-  assert.equal(S.friendList()[0].name, cands[0].name);
-  assert.equal(S.addFriend(cands[0]).ok, false, '同名不能重复加');
+  assert.equal(S.friendList()[0].name, candidate.name);
+  assert.equal(S.addFriend(candidate).ok, false, '同名不能重复加');
   assert.equal(S.addFriend({ name: '   ' }).ok, false, '空名字不给加');
   /* 师徒与好友是两套关系：师父/徒弟也可以同时出现在好友列表里（联机收徒会自动补好友），
    * 好友页会把师徒行额外重复显示一次；删好友不会拆师徒。 */
@@ -483,33 +481,40 @@ test('好友留言：落存档、只给好友留言、删除好友一起清掉',
 
 /* 随机对手的「武器 + 技能」总数必须等于该等级的可拥有上限（不是随机个数）；
  * 高等级还要能随机出橙装与宝石，低等级不能出橙装。 */
-test('随机对手：武技总数跟等级走，高等级能出橙装与宝石', () => {
-  const g = game(), S = g.State;
+test('随机对手按人机等级分档配装，橙装使用字典 ID', () => {
+  const g = game(undefined, { online: true }), S = g.State;
   S.state().level = 70; S.save();
   const high = S.genAI(70, '', { levelJitter: 0 });
   assert.equal(high.weapons.length + high.skills.length, g.GData.wsLimit(70),
     '70 级随机对手的武技总数必须是 wsLimit(70)');
-  let orange = 0, gem = 0, gemLevels = [];
+  let orange = 0, gem = 0, gemLevels = [], berserk = 0, pieces = 0;
+  // game() 固定随机流，比较 70 级人机分档结果。
   for (let i = 0; i < 240; i++) {
     const foe = S.genAI(70, '', { levelJitter: 0 });
     for (const gear of foe.gears || []) {
-      if (!gear.orange) continue;
+      const info = S.gearInst(gear.id);
+      pieces++;
+      if (info.setId === S.BERSERK_SET_ID || (info.quality === 4 && /狂战/.test(info.name))) berserk++;
+      assert.equal(gear.orange, undefined, '新生成的装备不写旧式橙装标记');
+      if (info.quality !== 4) continue;
       orange++;
       if (gear.gem) { gem++; gemLevels.push(S.gemLevel(gear.gem.id)); }
     }
   }
   assert.ok(orange > 0, '70 级随机对手应能出橙装（实得 ' + orange + ' 件）');
   assert.ok(gem > 0, '橙装上应能随机镶宝石（实得 ' + gem + ' 颗）');
+  assert.equal(S.berserkChance(70), 0.5);
+  assert.ok(berserk / pieces > 0.43 && berserk / pieces < 0.57, '70 级狂战应按每部位约 50%，实际 ' + berserk / pieces);
   assert.ok(gemLevels.every((lv) => lv >= 1 && lv <= 7), '宝石等级夹在 1~7：' + gemLevels.join(','));
   S.state().level = 10;
   const low = S.genAI(10, '', { levelJitter: 0 });
   assert.equal(low.weapons.length + low.skills.length, g.GData.wsLimit(10),
     '10 级随机对手的武技总数必须是 wsLimit(10)');
-  assert.ok((low.gears || []).every((gear) => !gear.orange), '10 级不能出橙装');
+  assert.ok((low.gears || []).every((gear) => S.gearInst(gear.id).quality < 4), '10 级不能出橙装');
   // 穿戴上限：AI 装备的实际 useLevel 不能超过它自己的等级；橙装是 50 级档，
   // 50 级以下带橙色会让对手装备页看起来像「48 级穿 50 级橙装」。
   for (const lv of [1, 5, 16, 17, 20, 48, 49, 50, 70, 90]) {
-    S.state().level = lv;
+    S.state().level = lv < 50 ? 90 : 5;
     for (let i = 0; i < 20; i++) {
       const foe = S.genAI(lv, '', { levelJitter: 0, statScale: 1.08 });
       assert.equal(foe.level, lv, 'levelJitter:0 时等级必须等于入参');
@@ -517,8 +522,9 @@ test('随机对手：武技总数跟等级走，高等级能出橙装与宝石',
         const info = S.gearInst(gear.id);
         assert.ok(info && Number(info.useLevel) <= foe.level,
           foe.level + ' 级 AI 穿了 ' + (info && info.useLevel) + ' 级装备：' + (info && info.name));
-        if (gear.orange) assert.ok(foe.level >= 50, foe.level + ' 级 AI 出现橙装（橙装是 50 级档）');
+        if (info.quality === 4) assert.ok(foe.level >= 50, foe.level + ' 级 AI 出现橙装（橙装是 50 级档）');
       }
+      if (lv >= 40) assert.equal(foe.gears.length, 4, '高等级人机应按自身等级穿满装备');
     }
   }
   // 老好友缺装备时就地补：按好友自己的等级生成，不能吃 genAI 默认的 ±2 级抖动。
@@ -2203,7 +2209,7 @@ test('师父驾到使用师父等级，下一次普通攻击保留必中', () =>
 test('空手用虚拟拳套：同级始终弱于中位武器', () => {
   const g = game(); g.math.random = () => 0.5;
   for (const lv of [10, 30, 60, 90]) {
-    const me = g.State.genAI(lv, '', { levelJitter: 0, gearSelfLevel: true });
+    const me = g.State.genAI(lv, '', { levelJitter: 0 });
     const ws = (me.weapons || []).map((w) => typeof w === 'string' ? g.State.weaponInst(w) : w).filter(Boolean);
     const dmg = ws.map((w) => {
       const white = (w.harmLo + w.harmHi) / 2;
@@ -3017,68 +3023,51 @@ test('村庄建筑：祭坛当日状态、神迹属性点、幻兽升级/孵化/
   const skillInfo = S.pets().find((p) => p.key === 'skillProbe');
   same([skillInfo.skillValue, skillInfo.skillNextValue, skillInfo.skillLevelupRemark],
     [11, 12, '额外承受伤害提高至X%'], '详情页要知道 X 的当前值/下一级值，说明里的 X 由页面替换');
-  // 幻兽战斗加成与随机敌人幻兽
+  // 幻兽只提供特技：进 / 出出战队伍都不改四维；随机敌人仍按等级抽 1~3 只。
+  const statBefore = S.totalStats();
   const team = S.setPetTeam([evo.pet.key]);
   if (!team.ok) S.setPetTeam([]);
-  const bonus = S.petBattleBonus(S.petTeam());
-  assert.ok(bonus.power + bonus.agility + bonus.speed + bonus.hp > 0, '出战幻兽要给战斗加成');
-  const target = { power: 10, agility: 10, speed: 10, hp: 100, maxHp: 100 };
-  S.applyPetBonuses(target, S.petTeam());
-  assert.ok(target.maxHp >= 100 && target.power >= 10, '战斗面板能落到属性上');
+  same(S.totalStats(), statBefore, '出战幻兽不再给任何面板加成');
   const foes = S.randomPetLoadout(50);
   assert.ok(foes.length >= 1 && foes.length <= 3, '随机敌人 1~3 只幻兽');
   assert.ok(foes.every((p) => p.level >= 1 && p.name), '随机敌人幻兽有等级和名字');
 });
 
-/* 回光术（skill 4）的效果是「装死后按上限 X% 回血」，不是开战加生命上限：
- * 以前 petBattleBonus 按 grade×8 + level×4 预加 maxHp，玩家看到的就是开战直接加上限，
- * 带几只还叠几份（用户 2026-10-29 反馈）。现在这类触发型技能不预加血量。 */
-test('回光术不在开战加生命上限，也不会带多只叠加', () => {
-  const g = game(), S = g.State;
-  const target = { power: 10, agility: 10, speed: 10, hp: 700, maxHp: 700 };
-  const healPet = { grade: 4, level: 10, skillId: 4 };
-  const bonus = S.petBattleBonus([healPet, healPet, healPet]);
-  assert.equal(bonus.hp, 0, '回光术不能给开战生命上限加成');
-  S.applyPetBonuses(target, [healPet, healPet, healPet]);
-  assert.equal(target.maxHp, 700, '开战上限保持原值');
-  assert.equal(target.hp, 700, '当前血量也不因回光术预加');
-  const foe = S.genAI(70, '', { levelJitter: 0 });
-  assert.equal(foe.maxHp, foe.hp, '随机对手生成时就要带满血上限');
-});
-
-/* 状态页是「查看」给玩家自己和好友页对比的面板：好友页读快照（含幻兽），
- * 自己少了幻兽那一层就会比好友页低一截。 */
-test('状态页面板含出战幻兽加成，与好友页 / 战斗体同一份', () => {
+/* 幻兽只提供触发式特技，不再给力 / 敏 / 速 / 命：状态页与随机对手面板都不因幻兽变化。 */
+test('幻兽不加面板：状态页与随机对手都不因幻兽变强', () => {
   const g = game(), S = g.State;
   const base = S.totalStats();
-  const pet = { key: 'panelPet', id: 1, name: '面板探针', grade: 1, maxLevel: 10,
-    leadership: 5, skillId: 7, level: 1, exp: 0, nextExp: 100 };
+  const pet = { key: 'panelPet', id: 1, name: '面板探针', grade: 4, maxLevel: 10,
+    leadership: 5, skillId: 1, level: 10, exp: 0, nextExp: 100 };
   S.state().pets.push(pet);
   const team = S.setPetTeam([pet.key]);
   assert.equal(team.ok, true, team.msg);
-  const bonus = S.petBattleBonus(S.petTeam());
-  const panel = S.panelStats();
-  assert.deepEqual(
-    [panel.power, panel.agility, panel.speed, panel.hp],
-    [base.power + bonus.power, base.agility + bonus.agility, base.speed + bonus.speed, base.hp + bonus.hp]
-  );
+  same(S.totalStats(), base, '出战幻兽不能改状态页面板');
+  // 固定随机流：带不带幻兽，同一等级生成出来的对手面板必须一模一样。
+  const saved = g.math.random;
+  let withPets, noPets;
+  try {
+    g.math.random = () => 0.5;
+    withPets = S.genAI(70, '', { levelJitter: 0 });
+    g.math.random = () => 0.5;
+    noPets = S.genAI(70, '', { levelJitter: 0, pets: false });
+  } finally { g.math.random = saved; }
+  assert.ok(Array.isArray(withPets.pets) && withPets.pets.length >= 1, '对手仍要带幻兽（特技）');
+  same([withPets.power, withPets.agility, withPets.speed, withPets.hp],
+    [noPets.power, noPets.agility, noPets.speed, noPets.hp], '幻兽不能再改变对手面板');
+  assert.equal(withPets.maxHp, withPets.hp, '随机对手仍是合法满血面板');
 });
 
-/* 随机挑战的预告读 `genAI` 的同一只 foe；幻兽若等 `Main.startBattle` 才抽，
- * 预告看到的力敏速命就是没加幻兽的旧值，进战斗后凭空变高。 */
-test('随机挑战预告与实战同源：genAI 生成时就抽幻兽并落到面板', () => {
+/* 随机挑战的预告读 `genAI` 的同一只 foe：幻兽在生成时就抽定（特技要进战斗），
+ * 但面板不带幻兽加成，预览 / 实战 / 回放读的是同一份。 */
+test('随机挑战预告与实战同源：genAI 生成时就抽幻兽，但不落到面板', () => {
   const g = game(), S = g.State;
   const foe = S.genAI(40, '', { levelJitter: 0, statScale: 1.08 });
   assert.ok(Array.isArray(foe.pets) && foe.pets.length >= 1 && foe.pets.length <= 3,
     'genAI 生成时就要带 1~3 只幻兽：' + JSON.stringify(foe.pets));
-  assert.equal(foe.__petBonusesApplied, true, '幻兽加成要在生成时落到面板（预览读的就是这份）');
-  const bonus = S.petBattleBonus(foe.pets);
-  assert.ok(foe.petBonus && foe.petBonus.power === bonus.power && foe.petBonus.hp === bonus.hp,
-    '面板要记录已经加过的幻兽加成，供预览/实战共用');
-  const before = { power: foe.power, agility: foe.agility, speed: foe.speed, hp: foe.hp, maxHp: foe.maxHp };
-  S.applyPetBonuses(foe, foe.pets);
-  same({ power: foe.power, agility: foe.agility, speed: foe.speed, hp: foe.hp, maxHp: foe.maxHp }, before);
-  assert.ok(foe.maxHp >= foe.hp && foe.hp > 0, '幻兽加血后仍是合法满血面板');
+  assert.equal(foe.petBonus, undefined, '对手面板不能记幻兽加成');
+  assert.equal(foe.__petBonusesApplied, undefined, '生成后不再有「已加幻兽加成」标记');
+  assert.ok(foe.maxHp >= foe.hp && foe.hp > 0, '随机对手是合法满血面板');
 });
 
 /* 原版 25 级后才开放幻兽牧场（MainMovie.as:1362 的提示）；随机敌人也不能提前带。 */
@@ -3230,7 +3219,7 @@ test('血牙·狂噬：每损失 25% 生命攻击 +20%（不是旧的 20% / +35%
 /* 现代随机战斗的「查看对手」：武技等级与装备加成要能从 foe 原始字段翻出来。 */
 test('现代随机对手详情：武技等级与装备加成可读', () => {
   const g = game(), S = g.State;
-  const foe = S.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+  const foe = S.genAI(70, '', { levelJitter: 0 });
   const d = S.foeLoadout(foe);
   assert.ok(d && d.level === 70, '详情要带对手等级');
   assert.ok(d.weapons.length + d.skills.length > 0, '至少能看到一件武器或技能');

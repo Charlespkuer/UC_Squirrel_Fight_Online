@@ -1595,27 +1595,6 @@
   const HERO_GEAR_SINGLE_TIER_SETS = new Set([46, 47, 48, 49, 50, 51, 52, 53, 67, 68, 69, 70, 71, 72]);
   const HERO_GEAR_TIER_CAPS = new Map([[126, 2], [142, 2]]);
 
-  function heroGearSetIndexOf(item) {
-    const row = item || {};
-    const id = Math.max(0, Number(row.id) || 0);
-    let setId = Number(row.setId);
-    if (!(setId > 0) && id > 0) {
-      try {
-        const inst = State.gearInst ? State.gearInst(id) : null;
-        setId = Number(inst && inst.setId) || 0;
-      } catch (e) { setId = 0; }
-      if (!(setId > 0)) {
-        const rows = (window.GData && Array.isArray(GData.GEAR_BASE)) ? GData.GEAR_BASE : null;
-        const base = rows ? rows.find((r) => Number(r && r[0]) === id) : null;
-        setId = Number(base && base[1]) || 0;
-      }
-    }
-    if (!(setId > 0)) return NaN;
-    try {
-      const set = window.gearSetMap && gearSetMap.getValue(String(setId));
-      return set ? Number(set.index) : NaN;
-    } catch (e) { return NaN; }
-  }
   function isModernUi() {
     try { return !!(window.UI && UI.currentUiMode && UI.currentUiMode() === 'modern'); } catch (e) { return false; }
   }

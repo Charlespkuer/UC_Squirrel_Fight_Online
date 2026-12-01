@@ -96,7 +96,7 @@ function cachedMeta(saved) {
 function cachedTopSettlement(saved) {
   const out = {};
   for (const key of Object.keys(saved || {})) {
-    if (key === '__meta' || key === '__packet' || key === '__revenge') continue;
+    if (key === '__meta' || key === '__packet' || key === '__revenge' || key === '__revenged') continue;
     out[key] = saved[key];
   }
   return out;
@@ -109,7 +109,6 @@ function duplicateCombat(accountId, kind, key) {
     Number(accountId), kind, idemFor(accountId, kind, key), String(key));
   if (!row) return null;
   const saved = JSON.parse(row.settlement || '{}');
-  const { __packet, __meta, __revenged, ...settled } = saved;
   const repro = row.repro ? store.decode(row.repro) : null;
   const result = repro ? reproduceCombat(row, repro) : store.decode(row.result);
   const current = store.getRow(accountId);
@@ -142,10 +141,6 @@ function simVersion() {
   try { return runtime.boot().simVersion; } catch (_) { return 'unknown'; }
 }
 
-function buildRandomFoe(S, myLevel) {
-  return opponents.buildRandomFoe(S, myLevel);
-}
-
 function runRandom({ accountId, snapshotId, rev, idemKey, revengeOf }) {
   // ssfight 的复仇只认天梯战报（`getRankMessage` / `revenge.do`）；
   // 随机挑战的败绩没有复仇入口。旧客户端误传时明确拒绝，避免又开出一条无消耗重打。
@@ -169,7 +164,7 @@ function runRandom({ accountId, snapshotId, rev, idemKey, revengeOf }) {
       const me = fighterFromState({ useProps: true, cheerAccountId: accountId });
       // offer 或「查看」保存下来的原始快照号都能打：后者不受内存 offer 重启/TTL 影响。
       selected = snapshotId ? opponents.resolveTarget(snapshotId, accountId, 'random', me.level) : null;
-      const foe = selected ? fighterFromSnapshot(selected.fighter) : battle.withSeed(seed, () => buildRandomFoe(S, me.level));
+      const foe = selected ? fighterFromSnapshot(selected.fighter) : battle.withSeed(seed, () => opponents.buildRandomFoe(S, me.level));
       const opponent = selected ? selected.public : {
         source: 'bot', player: false, bot: true, practice: false, kind: 'random', accountId: 0,
         snapshotId: '', name: foe.name, level: foe.level, tag: '', display: foe.name + '（AI对手）',
@@ -301,8 +296,6 @@ function markRevenge(combatId, accountId, win) {
   saved.__revenge = Object.assign({}, saved.__revenge || {}, {
     [key]: { count, lastAt: Date.now(), lastWin: !!win },
   });
-  // 兼容旧客户端/旧字段：胜利也写一次 `__revenged`，但新逻辑不再用它拦截重复复仇。
-  if (win) saved.__revenged = Object.assign({}, saved.__revenged || {}, { [key]: Date.now() });
   db.run('UPDATE combats SET settlement = ? WHERE id = ?', JSON.stringify(saved), id);
 }
 
@@ -871,18 +864,21 @@ function runFriend({ accountId, snapshotId, rev, idemKey }) {
       attackerRev: out.rev, packet: response,
     });
     // 好友切磋也是被动事件：防守方收到消息，带快照等级与胜负，可回看防守视角录像。
-    const friendDefWin = v.result.winner !== 0;
-    message(snap.accountId, 'friend_spar',
-      '【' + (myName || '好友') + '】找你切磋了一场（你 Lv.' + Math.max(1, Number(snap.level) || 1) + ' 的防守快照），你'
-        + (friendDefWin ? '获胜了' : '落败了') + '。',
-      {
-        combatId: id, fromId: accountId, fromName: myName,
-        payload: {
-          level: Math.max(1, Number(snap.level) || 1),
-          defenderWin: friendDefWin,
-          win: friendDefWin,
-        },
-      });
+    // 单向好友 owner 的切磋不给对方留消息（对方的好友页同样看不到 owner）。
+    if (!oneWay.isFriendOwner(accountId)) {
+      const friendDefWin = v.result.winner !== 0;
+      message(snap.accountId, 'friend_spar',
+        '【' + (myName || '好友') + '】找你切磋了一场（你 Lv.' + Math.max(1, Number(snap.level) || 1) + ' 的防守快照），你'
+          + (friendDefWin ? '获胜了' : '落败了') + '。',
+        {
+          combatId: id, fromId: accountId, fromName: myName,
+          payload: {
+            level: Math.max(1, Number(snap.level) || 1),
+            defenderWin: friendDefWin,
+            win: friendDefWin,
+          },
+        });
+    }
   });
   return response;
 }
@@ -1061,7 +1057,8 @@ function arenaJoin({ accountId, kind, rev }) {
   const base = store.peek(accountId);
   if (!base) { const e = new Error('还没有存档'); e.code = 'CONFLICT'; throw e; }
   const level = Math.max(1, Number(base.level) || 1);
-  const picked = opponents.drawTeammates(accountId, base, level, 3, [accountId]).map((g) => Object.assign(
+  const bounds = { minLevel: Math.max(1, level - 2), maxLevel: Math.min(90, level + 1) };
+  const picked = opponents.drawTeammates(accountId, base, level, 3, [accountId], bounds).map((g) => Object.assign(
     g.fighter, { source: g.kind === 'snapshot' ? 'player' : 'bot', accountId: Number(g.accountId) || 0 }
   ));
   let out;
@@ -1069,6 +1066,7 @@ function arenaJoin({ accountId, kind, rev }) {
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
       const need = k === 0 ? 10 : 15;
       if (s.level < need) { const e = new Error('等级不足：' + need + ' 级才能参加'); e.code = 'CONFLICT'; throw e; }
+      if (Number(s.level) !== level) { const e = new Error('等级已变化，请重新报名竞技场'); e.code = 'CONFLICT'; throw e; }
       if (s.classicArenaRun) { const e = new Error('已经报过名了，先把这一轮打完'); e.code = 'CONFLICT'; throw e; }
       const pay = payArenaEntry(S, s, k, tables.entryCost);
       if (!pay.ok) { const e = new Error('体力不足 30，也没有可用的入场券'); e.code = 'CONFLICT'; throw e; }

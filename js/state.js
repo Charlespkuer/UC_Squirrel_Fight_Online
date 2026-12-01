@@ -1465,40 +1465,8 @@
   }
 
 
-  function petBattleBonus(petList) {
-    ensurePetTables();
-    const out = { power: 0, agility: 0, speed: 0, hp: 0 };
-    for (const p of (Array.isArray(petList) ? petList : [])) {
-      if (!p) continue;
-      const grade = Math.max(1, Number(p.grade) || 1);
-      const lv = Math.max(1, Number(p.level) || 1);
-      const sid = Number(p.skillId) || 0;
-      if ([1, 2, 3, 9].includes(sid)) out.power += Math.ceil(grade * 1.5 + lv / 5);
-      // 都在触发时结算（装死回血 / 闪避回血 / 行动净化），不再预先加生命上限：
-      else if ([4, 5, 10].includes(sid)) {  }
-      else out.agility += Math.ceil(grade * 1.2 + lv / 6);
-      out.speed += Math.ceil(grade / 2);
-    }
-    return out;
-  }
-
-  function applyPetBonuses(target, petList) {
-    if (!target || target.__petBonusesApplied) return target;
-    const bonus = petBattleBonus(petList);
-    target.__petBonusesApplied = true;
-    target.petBonus = bonus;
-    for (const key of ['power', 'agility', 'speed']) target[key] = Math.max(1, Math.round((Number(target[key]) || 1) + bonus[key]));
-    if (bonus.hp) {
-      // ⚠ 目标可能没有 maxHp（随机 AI 的 `genAI` 以前只给 `hp`）。不能再用
-      // `(Number(target.maxHp) || 1) + bonus.hp` —— 那会把敌人的上限误设成
-      // 从完整血量一帧掉到 0。没有上限时把 `hp` 当作满血，再加幻兽的血量加成。
-      const current = Math.max(1, Math.round(Number(target.hp) || 1));
-      const max = Math.max(current, Math.round(Number(target.maxHp) || 0));
-      target.maxHp = Math.max(1, max + bonus.hp);
-      target.hp = Math.max(1, current + bonus.hp);
-    }
-    return target;
-  }
+  // 幻兽只提供特技（触发式效果），不给任何面板加成：力 / 敏 / 速 / 命都不动。
+  // 人机与玩家同一口径 —— 人机也不补这一层，别在 `genAI` 里加“补偿”。
 
   function randomPetLoadout(level, count) {
     ensurePetTables();
@@ -2895,8 +2863,7 @@
         attr: g && g.attr ? g.attr : undefined,
         type: g && g.type != null ? Number(g.type) : gearPart(id),
       };
-      // 橙装与宝石是实例级字段（同 id 的紫装不是橙装）；好友/师徒快照也要带过去，
-      // 否则挑战页立绘、查看装备、切磋时的装备品质会退回紫装。
+      // 历史快照可能以紫装 ID 加橙标记存储，重放时保留快照原值。
       if (g && g.orange === true) out.orange = true;
       const gemLv = g && g.gem && gemLevel(g.gem.id);
       if (gemLv) out.gem = { id: 100 + gemLv, units: normalizeGemUnits(g.gem.units, normalizeExt(out.ext), gemLv) };
@@ -3503,18 +3470,8 @@
     }
     return { power: Math.round(power), agility: Math.round(agility), speed: Math.round(speed), hp: Math.round(hp) };
   }
-  // 状态页 / 对外面板与战斗体同一份：`totalStats` + 出战幻兽。
-  // 传给别人看的快照和「查看」走 fighterFromState，两者都含幻兽；少这一层就会比好友页低一截。
-  function panelStats(opts) {
-    const st = totalStats(opts);
-    const bonus = petBattleBonus(petTeam());
-    return {
-      power: Math.max(1, Math.round((Number(st.power) || 0) + bonus.power)),
-      agility: Math.max(1, Math.round((Number(st.agility) || 0) + bonus.agility)),
-      speed: Math.max(1, Math.round((Number(st.speed) || 0) + bonus.speed)),
-      hp: Math.max(1, Math.round((Number(st.hp) || 0) + bonus.hp)),
-    };
-  }
+  // 状态页 / 面板显示只读 `totalStats`（基础属性 + 装备 + 被动技能 + 道具丸）。
+  // 幻兽只提供特技，力 / 敏 / 速 / 命一律不加，所以这里（以及战斗体）都不该再叠幻兽。
 
 
 
@@ -4925,7 +4882,7 @@
     const needSkills = !Array.isArray(f.skills);
     if (!needGears && !needWeapons && !needSkills) return f;
     try {
-      const roll = genAI(Math.max(1, Math.min(MAX_PLAYER_LEVEL, integer(f.level, 1, 1))), '', { levelJitter: 0, gearSelfLevel: true });
+      const roll = genAI(Math.max(1, Math.min(MAX_PLAYER_LEVEL, integer(f.level, 1, 1))), '', { levelJitter: 0 });
       if (needGears) f.gears = normalizeFoeGears(roll.gears);
       if (needWeapons) f.weapons = (roll.weapons || []).slice(0, 8);
       if (needSkills) f.skills = (roll.skills || []).slice(0, 16);
@@ -4981,16 +4938,6 @@
       gears: (full.gears || []).slice(),
       isAI: true, effects: {}, friend: true,
     };
-  }
-
-  function rollFriendCandidates(count) {
-    const n = Math.max(1, Math.min(8, Math.round(Number(count) || 3)));
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      const level = Math.max(1, Math.min(MAX_PLAYER_LEVEL, S.level + Math.floor(Math.random() * 7) - 2));
-      out.push(genAI(level, '', { levelJitter: 1, gearSelfLevel: true }));
-    }
-    return out;
   }
 
 
@@ -5345,9 +5292,7 @@
       hp: base.maxHp, baseStats: { power: base.power, agility: base.agility, speed: base.speed, hp: base.maxHp },
       weapons, skills, isAI: true, effects: {},
     };
-    const playerLevel = S && Number.isFinite(S.level) ? S.level : 1;
-    const gearLevel = opts.gearSelfLevel ? finalLevel : Math.max(playerLevel, 1);
-    if (opts.gear !== false) foe.gears = randomAIGears(finalLevel, gearLevel);
+    if (opts.gear !== false) foe.gears = randomAIGears(finalLevel);
     for (const gear of foe.gears || []) {
       const info = gearInst(gear.id, gear.ext, gear.attr);
       if (!info) continue;
@@ -5379,12 +5324,11 @@
     }
 
     if (foe.maxHp == null) foe.maxHp = Math.max(1, Math.round(foe.hp));
-    // 幻兽必须在生成对手时就抽定并落到面板上。
+    // 幻兽只带特技、不加面板；人机与玩家同一口径，不补任何“幻兽补偿”。
+    // 幻兽必须在生成对手时就抽定：特技要进战斗（HUD 不再显示名字 / 等级）。
     if (opts.pets !== false && foe.isAI && !Array.isArray(foe.pets)) {
-      try {
-        foe.pets = randomPetLoadout(finalLevel);
-        applyPetBonuses(foe, foe.pets);
-      } catch (e) { if (window.__errs) window.__errs.push('genAI pets: ' + (e && e.message)); }
+      try { foe.pets = randomPetLoadout(finalLevel); }
+      catch (e) { if (window.__errs) window.__errs.push('genAI pets: ' + (e && e.message)); }
     }
 
     if (opts.bounds !== false) applyFoeTotalBounds(foe);
@@ -5402,8 +5346,7 @@
     const lv = Math.floor(Number(level) || 0);
     if (lv < BERSERK_LEVEL) return 0;
 
-    const span = Math.max(1, MAX_PLAYER_LEVEL - BERSERK_LEVEL);
-    const t = Math.min(1, Math.max(0, (lv - BERSERK_LEVEL) / span));
+    const t = (lv - BERSERK_LEVEL) / (70 - BERSERK_LEVEL);
     const pct = Math.round(BERSERK_CHANCE_AT_50 * 100 + (BERSERK_CHANCE_AT_70 * 100 - BERSERK_CHANCE_AT_50 * 100) * t);
     return Math.min(BERSERK_CHANCE_MAX, pct / 100);
   }
@@ -5425,17 +5368,13 @@
     return 0;
   }
 
-  // 橙装不是靠「高 id」：和玩家融合出来的橙装一样，是实例级 `orange: true`
-  // 只对紫装档（info.quality >= 3）掷橙装 —— 白/绿/蓝装不能直接变成橙装。
-  const AI_ORANGE_FROM_LEVEL = 30;
-  // 橙装是 50 级档（真实 q4 行 useLevel=50）；AI 的实例橙只是同一档的模拟，
-  // 低于 50 级的 AI 一旦带 orange 标记，对手装备页就会出现「48 级穿 50 级橙装」。
+  const AI_ORANGE_CURVE_BASE_LEVEL = 30;
   const AI_ORANGE_MIN_WEAR_LEVEL = 50;
   const AI_GEM_FROM_LEVEL = 45;
   function aiOrangeChance(level) {
     const lv = Math.max(0, Number(level) || 0);
-    if (lv < AI_ORANGE_FROM_LEVEL) return 0;
-    const t = Math.max(0, Math.min(1, (lv - AI_ORANGE_FROM_LEVEL) / (MAX_PLAYER_LEVEL - AI_ORANGE_FROM_LEVEL)));
+    if (lv < AI_ORANGE_MIN_WEAR_LEVEL) return 0;
+    const t = Math.min(1, (lv - AI_ORANGE_CURVE_BASE_LEVEL) / (MAX_PLAYER_LEVEL - AI_ORANGE_CURVE_BASE_LEVEL));
     return Math.min(0.35, 0.01 + 0.24 * t);
   }
   function aiGemChance(level) {
@@ -5453,87 +5392,65 @@
   }
 
 
-  function randomAIGears(foeLevel, refLevel) {
-    const level = Math.max(1, Math.min(foeLevel, Math.floor(refLevel || foeLevel || 1)));
+  let aiGearBySet;
+  function randomAIGears(level) {
+    if (!aiGearBySet) {
+      aiGearBySet = new Map();
+      gearMap.each((id) => {
+        const info = gearInst(id);
+        if (!aiGearBySet.has(info.setId)) aiGearBySet.set(info.setId, []);
+        aiGearBySet.get(info.setId).push(info);
+      });
+    }
     const minSetLevel = aiGearMinLevel(level);
-    const sets = [];
+    const normalSets = new Map();
+    let berserkPieces = [];
     gearSetMap.each((id, set) => {
       const lv = Number(set && set.level);
-
-      // 48/49（深海·机器猫 q3）只从融合变异产出，不进随机对手池；
-      // 否则同等级 NPC 会多抽到这两套，征战 / 关卡的胜率标定跟着漂。
-      if (set && Number.isFinite(lv) && lv <= level && lv >= minSetLevel &&
-          Number(set.quality) < 4 && ![48, 49].includes(Number(id))) {
-        sets.push({ id: Number(id), level: lv, quality: parseInt(set.quality) || 0 });
+      const setId = Number(id);
+      // 深海和机器猫只从融合变异产出。
+      if (!Number.isFinite(lv) || lv > level || lv < minSetLevel || Number(set.quality) >= 4 || [48, 49].includes(setId)) return;
+      const pieces = (aiGearBySet.get(setId) || []).filter((info) => info.useLevel <= level);
+      if (!pieces.length) return;
+      if (setId === BERSERK_SET_ID) {
+        if (level < BERSERK_LEVEL) return;
+        berserkPieces = pieces;
+      } else {
+        if (!normalSets.has(lv)) normalSets.set(lv, []);
+        normalSets.get(lv).push(pieces);
       }
     });
-    if (!sets.length) return [];
-// 正常玩家闯关到10级后基本穿满当前套装，对手的穿戴率不能差太多；
-    const alwaysFull = Math.max(1, Math.floor(Number(foeLevel) || 0)) >= AI_FULL_GEAR_LEVEL;
-    const wearChance = alwaysFull ? 1 : Math.min(0.95, 0.5 + level / 40);
-
-    const classicUniform = slotMode() === 'classic' && level >= BERSERK_LEVEL;
-    let tiers = null, berserkPool = null, normalPool = null, pieceChance = 0;
-    if (!classicUniform) {
-// 套装按等级从高到低分档；低等级套装的主属性和品质档位远低于高档，不能等概率随机
-      tiers = [];
-      for (const set of sets.slice().sort((a, b) => b.level - a.level)) {
-        const top = tiers[tiers.length - 1];
-        if (top && top.level === set.level) top.sets.push(set);
-        else tiers.push({ level: set.level, sets: [set] });
-      }
-      // 狂战套按部位掷（需求166：70 级每件 50%、50 级下限 10%）：
-      // （狂战是最高档唯一的成员，不剔掉的话没命中的部位仍有 75% 落进它，等于白压）。
-      berserkPool = tiers.filter((tier) => tier.sets.some((set) => set.id === BERSERK_SET_ID));
-      normalPool = tiers.map((tier) => ({ level: tier.level, sets: tier.sets.filter((set) => set.id !== BERSERK_SET_ID) }))
-        .filter((tier) => tier.sets.length);
-      if (!berserkPool.length && !normalPool.length) return [];
-      pieceChance = berserkChance(level);
-    }
+    const tiers = [...normalSets.keys()].sort((a, b) => b - a)
+      .map((lv) => normalSets.get(lv));
+    if (!tiers.length && !berserkPieces.length) return [];
+    const wearChance = level >= AI_FULL_GEAR_LEVEL ? 1 : Math.min(0.95, 0.5 + level / 40);
+    const pieceChance = berserkChance(level);
+    const orangeChance = aiOrangeChance(level);
     const out = [];
     const usedType = new Set();
     for (let slot = 0; slot < 4; slot++) {
       if (Math.random() > wearChance) continue;
-      let tier = null;
-      if (classicUniform) {
-
-        const picked = sets[Math.floor(Math.random() * sets.length)];
-        tier = { level: picked.level, sets: [picked] };
-      } else {
-        const useBerserk = berserkPool.length > 0 && Math.random() < pieceChance;
-        const pool = useBerserk ? berserkPool : normalPool;
-        if (!pool.length) break;
+      let pieces = berserkPieces;
+      if (!berserkPieces.length || (tiers.length && Math.random() >= pieceChance)) {
         const roll = Math.random();
-        tier = roll < 0.75 ? pool[0]
-          : roll < 0.95 ? pool[Math.min(1, pool.length - 1)]
-          : pool[Math.floor(Math.random() * pool.length)];
+        const tier = roll < 0.75 ? tiers[0]
+          : roll < 0.95 ? tiers[Math.min(1, tiers.length - 1)]
+          : tiers[Math.floor(Math.random() * tiers.length)];
+        pieces = tier[Math.floor(Math.random() * tier.length)];
       }
-      const set = tier.sets[Math.floor(Math.random() * tier.sets.length)];
-      const gearsOfSet = [];
-      gearMap.each((k, v) => { if (parseInt(v.setId) === set.id) gearsOfSet.push(parseInt(v.id)); });
-      if (!gearsOfSet.length) break;
-
-      const candidates = gearsOfSet.filter((id) => {
-        const it = gearInst(id);
-        return it && !usedType.has(it.type);
-      });
-      if (!candidates.length) break;
-      const gid = candidates[Math.floor(Math.random() * candidates.length)];
-      const info = gearInst(gid);
-      if (!info) continue;
+      const candidates = pieces.filter((info) => !usedType.has(info.type));
+      if (!candidates.length) continue;
+      let info = candidates[Math.floor(Math.random() * candidates.length)];
       usedType.add(info.type);
-      const extSlots = fusionSlots(info.quality);
-      const ext = extSlots ? randomExt(extSlots, info.quality >= 3 ? 3 : 2) : [];
-      const piece = { id: gid, used: true, ext, attr: rollGearAttr(gid) };
-
-      const ref = Math.max(1, Math.floor(Number(refLevel) || level));
-      const wearerLevel = Math.max(1, Math.floor(Number(foeLevel) || level));
-      if (info.quality === 3 && wearerLevel >= AI_ORANGE_MIN_WEAR_LEVEL && Math.random() < aiOrangeChance(ref)) {
-        piece.orange = true;
-        if (Math.random() < aiGemChance(ref)) {
-          const lv = aiGemLevel(ref);
-          if (lv) piece.gem = { id: 100 + lv, units: rollGemAffixUnits(lv, normalizeExt(piece.ext).length) };
-        }
+      if (info.quality === 3 && orangeChance > 0 && Math.random() < orangeChance) {
+        const orange = gearInst(orangeGearLookup().get(info.name + '|' + info.type));
+        if (orange && orange.useLevel <= level) info = orange;
+      }
+      const ext = randomExtForQuality(info.quality);
+      const piece = { id: info.id, used: true, ext, attr: rollGearAttr(info.id) };
+      if (info.quality === 4 && Math.random() < aiGemChance(level)) {
+        const lv = aiGemLevel(level);
+        if (lv) piece.gem = { id: 100 + lv, units: rollGemAffixUnits(lv, ext.length) };
       }
       out.push(piece);
     }
@@ -5617,12 +5534,12 @@
   function stagePrenticeFighter() {
     const row = stagePrentice();
     if (!row) return null;
-    const full = (typeof ensureFriendLoadout === 'function' ? ensureFriendLoadout(row) : row) || row;
+    const full = ensureFriendLoadout(row) || row;
     const level = Math.max(1, Math.min(MAX_PLAYER_LEVEL, integer(full.level, 1, 1)));
     let power = Number(full.power) || 0, agility = Number(full.agility) || 0;
     let speed = Number(full.speed) || 0, hp = Number(full.hp) || 0;
     if (!power || !agility || !speed || !hp) {
-      const roll = genAI(level, '', { levelJitter: 0, gearSelfLevel: true });
+      const roll = genAI(level, '', { levelJitter: 0 });
       power = power || roll.power; agility = agility || roll.agility;
       speed = speed || roll.speed; hp = hp || roll.hp;
     }
@@ -6621,7 +6538,7 @@
     FUSION_EXT_INHERIT_RATE, FUSION_EXT_SLOTS,
     toggleGearStar, isGearStarred, gearsInDisplayOrder,
     gemLevel, gemPercent, gemMergeRate, rollGemDrop, mergeGems, socketGem, unsocketGem, canSocketGem, gemAffixTotal, gemUnitsForGear, rollGemAffixUnits, normalizeGemUnits, attachmentValue, GEM_AFFIX_TOTALS, GEM_AFFIX_CAP,
-    totalStats, panelStats, equipmentEffects, shopLimit, purchaseStatus, buyProp, useProp, openChestProp, gainRandomWS, wsChoices, wsInfo,
+    totalStats, equipmentEffects, shopLimit, purchaseStatus, buyProp, useProp, openChestProp, gainRandomWS, wsChoices, wsInfo,
     rankBuy, rankGoodsOf, rankConvertPillPrice, rankConvertPillWeeklyLimit, rankLimitInfo, refreshRankShopDay, rankWeekKey, rankMonthKey, RANK_ACCOUNT_LIMIT_GOODS, RANK_MONTHLY_LIMIT_GOODS,
     chestState, beginChest, confirmChest,
     CHEST_FIXED_POINTS, chestOtherOdds, settlePendingChest,
@@ -6645,7 +6562,7 @@
     building, buildingUnlocked, buildingTier, buildingUpInfo, upgradeBuilding,
     settleBuildings, buildingBuffClaimed, claimBuildingBuff, activeBuildingBuff,
     buildingDoubleRate, miracleRecord, normalizeFoeGears,
-    petLeadership, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, grantPet, setPetTeam, feedPet, evolvePet, petBattleBonus, applyPetBonuses, randomPetLoadout, PETS, PET_SKILLS,
+    petLeadership, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, grantPet, setPetTeam, feedPet, evolvePet, randomPetLoadout, PETS, PET_SKILLS,
     gearPart, gearPartQuality, gearIdsOf, gearSetOf, autoEnergyPotion,
     gearSetFamily, fusionFamilyInfo,
     apprenticeDailyExp, apprenticeDailyGold, apprenticeDailyTotal, apprenticeDailyStatus,
@@ -6665,7 +6582,7 @@
     UIMODES, UIMODE_KEYS,
     sellProp, propSellPrice, sellableProps, PROP_SELL_OVERRIDES, MIN_SELL_PRICE,
     BAG_CURRENCY_PROP, isBagCurrencyProp, bagCountOf,
-    friendLimit, friendList, friendOf, addFriend, removeFriend, friendFoe, rollFriendCandidates, FRIEND_LIMIT, ensureFriendLoadout,
+    friendLimit, friendList, friendOf, addFriend, removeFriend, friendFoe, FRIEND_LIMIT, ensureFriendLoadout,
     friendMessages, leaveFriendMessage, FRIEND_MESSAGE_MAX,
     weaponList, skillList, setWeapon, setSkill, forgetWeapon, forgetSkill, setWS, forgetWS,
     composeConvertPill, composeSeed, challengeExp, challengeFightsPerLevel, usePropMany, energyHardCap, ENERGY_HARD_CAP, PROP_HARD_CAP,

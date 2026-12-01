@@ -1,10 +1,8 @@
 'use strict';
 
 const campaign = require('../game/campaign');
-const snapshots = require('../game/snapshot');
 const store = require('../game/store');
 const { fail, rateLimit } = require('../http');
-const { config } = require('../config');
 
 function bossView(boss, level, tickets) {
   return {
@@ -61,38 +59,6 @@ module.exports = {
     const cur = campaign.current({ accountId: ctx.account.id });
     if (!cur.room || cur.room.status !== 'waiting') return { ok: true, left: false };
     return campaign.leave({ accountId: ctx.account.id, code: cur.room.code });
-  },
-
-  create(ctx) {
-    rateLimit('croom:' + ctx.account.id, 20, 60 * 1000);
-    campaign.reap();
-    if (!ctx.body.bossId) throw fail('BAD_REQUEST', '缺少 bossId');
-    return campaign.create({ accountId: ctx.account.id, bossId: ctx.body.bossId });
-  },
-
-  list(ctx) {
-    campaign.reap();
-    return campaign.list({ accountId: ctx.account.id });
-  },
-
-  join(ctx) {
-    rateLimit('cjoin:' + ctx.account.id, 30, 60 * 1000);
-    return campaign.join({ accountId: ctx.account.id, code: ctx.params.code });
-  },
-
-  status(ctx) {
-    campaign.reap();
-    return campaign.status({ accountId: ctx.account.id, code: ctx.params.code });
-  },
-
-  leave(ctx) {
-    return campaign.leave({ accountId: ctx.account.id, code: ctx.params.code });
-  },
-
-
-  roll(ctx) {
-    const room = campaign.status({ accountId: ctx.account.id, code: ctx.params.code });
-    return { ok: true, room: room.room, rolled: true };
   },
 
   ack(ctx) {

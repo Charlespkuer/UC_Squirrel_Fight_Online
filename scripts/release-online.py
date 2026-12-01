@@ -1,7 +1,6 @@
 """Windows entry point for an Online release. Run via release-online.cmd."""
 
 import argparse
-import ast
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -31,73 +30,10 @@ REMOTE_SCRIPT = ROOT / "server/deploy/release-online.sh"
 PUBLIC = ("server/", "js/", "shared/", "css/", "audio/", "images/")
 AUXILIARY = {"scripts/index-online.html", VERSION, "tools/rebuild-demon-progression.cjs",
              "tools/seed-demon-account.cjs"}
-NORMALIZER = ROOT / 'scripts/release-note-normalize.py'
 
 
-def load_normalizer(source):
-    tree = ast.parse(source)
-    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
-        raise ValueError('只允许一个规范化函数')
-    fn = tree.body[0]
-    if (fn.name != 'normalize_note' or len(fn.args.args) != 1 or fn.args.args[0].arg != 'text'
-            or fn.decorator_list or fn.args.defaults or fn.args.kwonlyargs or fn.args.vararg or fn.args.kwarg
-            or len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return)):
-        raise ValueError('规范化函数结构不合法')
-    def validate(node):
-        if isinstance(node, ast.Name) and node.id == 'text':
-            return
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and not node.keywords:
-            name = node.func.attr
-            if name == 'strip' and not node.args:
-                return validate(node.func.value)
-            if name == 'replace' and len(node.args) == 2 and all(
-                    isinstance(arg, ast.Constant) and isinstance(arg.value, str) and len(arg.value) <= 8
-                    and all(c in '\r\n' for c in arg.value)
-                    for arg in node.args):
-                return validate(node.func.value)
-        raise ValueError('规范化函数只能使用 text、strip() 和 replace(字符串, 字符串)')
-    validate(fn.body[0].value)
-    scope = {'__builtins__': {}}
-    exec(compile(tree, str(NORMALIZER), 'exec'), scope)
-    return scope['normalize_note']
-
-
-def repair_normalizer(actual, expected):
-    # The model receives line-ending symbols and the small helper only, never the release notes.
-    original = NORMALIZER.read_text(encoding='utf-8')
-    shape = lambda s: ''.join('C' if c == '\r' else 'N' if c == '\n' else 'S' if c.isspace() else 'X' for c in s)
-    prompt = ('Fix this Python normalization function so equivalent line endings and outer whitespace compare equal. '
-              'Return only JSON with a source field containing the complete function. '
-              'Allowed operations: text.replace(string,string) and strip(). '
-              'Preserve all meaningful text, punctuation, spaces and line breaks.\n'
-              'Function:\n' + original + '\nActual shape: ' + shape(actual)[:1200] +
-              '\nExpected shape: ' + shape(expected)[:1200])
-    payload = {'model': 'qwen36-35b-a3b-abl-q3k:latest', 'stream': False, 'think': False,
-               'format': 'json', 'options': {'num_predict': 400},
-               'messages': [{'role': 'user', 'content': prompt}]}
-    request = Request('http://127.0.0.1:11440/api/chat', json.dumps(payload).encode('utf-8'),
-                      headers={'Content-Type': 'application/json'})
-    with urlopen(request, timeout=60) as response:
-        result = json.loads(response.read(16384).decode('utf-8'))
-    candidate = json.loads(result['message']['content'])['source']
-    if not isinstance(candidate, str) or len(candidate) > 1000:
-        raise ValueError('模型返回的代码无效')
-    normalize = load_normalizer(candidate)
-    for a, b, same in [('甲\r\n乙\n', '甲\n乙', True), (' 甲 ', '甲', True),
-                       ('甲\n乙', '甲乙', False), ('甲乙', '甲丙', False),
-                       ('甲 乙', '甲乙', False), ('甲。', '甲！', False)]:
-        if (normalize(a) == normalize(b)) != same:
-            raise ValueError('模型补丁未通过公告内容保护测试')
-    if normalize(actual) != normalize(expected):
-        raise ValueError('模型补丁未修复当前错误')
-    if NORMALIZER.read_text(encoding='utf-8') != original:
-        raise RuntimeError('规范化文件在修复期间发生变化')
-    backup = WORK / 'release-note-normalize.before.py'
-    WORK.mkdir(parents=True, exist_ok=True)
-    backup.write_text(original, encoding='utf-8')
-    NORMALIZER.write_text(candidate.rstrip() + '\n', encoding='utf-8', newline='\n')
-    print('Qwen 已修复公告换行比较，原文件备份在 ' + str(backup), flush=True)
-    return normalize
+def normalize_note(text):
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def run(*cmd, capture=False, env=None, stdin=None, check=True):
@@ -439,18 +375,8 @@ def github(state, files, publish=False):
             raise RuntimeError("上传后无法读取 GitHub Release：" + release.stderr.strip())
         info = json.loads(release.stdout)
         existing = {asset["name"]: asset for asset in info["assets"]}
-    actual, expected = info['body'], state['note']
-    normalize = load_normalizer(NORMALIZER.read_text(encoding='utf-8'))
-    if normalize(actual) != normalize(expected):
-        # Only attempt repair for the same text after normalizing line endings.
-        canonical = lambda text: text.replace('\r\n', '\n').replace('\r', '\n').strip()
-        if canonical(actual) == canonical(expected):
-            try:
-                normalize = repair_normalizer(actual, expected)
-            except (OSError, ValueError, KeyError, TypeError, SyntaxError) as exc:
-                print('Qwen 未能安全修复公告比较：' + str(exc), flush=True)
-        if normalize(actual) != normalize(expected):
-            raise RuntimeError(f"GitHub Release {tag} 的说明与游戏内公告不一致")
+    if normalize_note(info["body"]) != normalize_note(state["note"]):
+        raise RuntimeError(f"GitHub Release {tag} 的说明与游戏内公告不一致")
     for name, record in files.items():
         asset = existing.get(name)
         if not asset or asset["size"] != record["size"] or asset.get("state", "").lower() != "uploaded":
@@ -603,7 +529,7 @@ def execute(args):
                 f"https://github.com/{REPO}", f"git@github.com:{REPO}", f"ssh://git@github.com/{REPO}"):
             raise RuntimeError("origin 不是预期的发布仓库")
     pending = STATE.exists()
-    resume_tool_changes = {"scripts/release-online.py", "scripts/release-note-normalize.py"}
+    resume_tool_changes = {"scripts/release-online.py"}
     if pending and changes() - (VERSIONS if not state.get("commit") else resume_tool_changes):
         raise RuntimeError("发布开始后工作树发生变化，请先处理这些改动，再继续原版本")
     if not pending and changes():

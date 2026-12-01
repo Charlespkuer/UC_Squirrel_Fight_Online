@@ -371,30 +371,20 @@ function applyPrize(S, save, prize, seed, index) {
     };
   }
   if (prize.kind === 'gear') {
-    let state = null;
-    try { state = S.state(); } catch (_) {}
-    const cap = Number(S.gearCapacity ? S.gearCapacity() : 0);
-    if (state && Array.isArray(state.gears) && cap > 0 && state.gears.length < cap) {
+    if (save.gears.length < S.gearCapacity()) {
       const part = Math.abs((Number(seed) + Number(index)) % 4);
       const quality = Math.max(0, Math.min(5, Number(prize.quality) || 3));
       // 本首领奖励表限定套装范围（仙鹤/熊猫/犀牛…）；没有 setIds 的旧数据仍从全品质池抽。
       const allow = new Set((Array.isArray(prize.setIds) ? prize.setIds : []).map(Number));
-      let ids = S.gearIdsOf ? S.gearIdsOf(part, quality) : [];
-      // 旧版 State 漏导出 gearSetOf 时退回 gearMap 直读；否则 setIds 过滤整段失效，
-      // 前三个首领都会从全部紫装里抽（含狂战）。
-      const setOf = (id) => {
-        if (typeof S.gearSetOf === 'function') return Number(S.gearSetOf(id));
-        const def = globalThis.gearMap && globalThis.gearMap.getValue(id);
-        return def ? Number(def.setId) : -1;
-      };
-      if (allow.size) ids = ids.filter((id) => allow.has(setOf(id)));
+      let ids = S.gearIdsOf(part, quality);
+      if (allow.size) ids = ids.filter((id) => allow.has(S.gearSetOf(id)));
       const planned = Number(prize.gearId) || 0;
-      if (planned && (!allow.size || allow.has(setOf(planned)))) ids = [planned];
-      if (Array.isArray(ids) && ids.length) {
+      if (planned && (!allow.size || allow.has(S.gearSetOf(planned)))) ids = [planned];
+      if (ids.length) {
         const id = ids[Math.abs((Number(seed) + Number(index)) % ids.length)];
         // 图片口径：不同首领的紫装词条上限不同（狡兔 1-2 星，其余 1-3 星）。
         const affixMax = Math.max(1, Math.min(3, Number(prize.affixMax) || 3));
-        const ext = S.randomExtForQuality ? S.randomExtForQuality(quality, affixMax) : [];
+        const ext = S.randomExtForQuality(quality, affixMax);
         const gear = S.addGear(id, ext);
         if (gear) return {
           gold: 0, value: Number(prize.value) || 0,
@@ -741,7 +731,7 @@ const PUMP_SETTLE_MAX = 2;
 const roomFailures = new Map();
 
 function pump(opts) {
-  reap(false);
+  reap();
   // 一次带出每个等待房的真实人数，避免每房一次 membersOf（50 房 = 50 次 JOIN）。
   const rows = db.all(
     `SELECT r.*, (SELECT COUNT(*) FROM campaign_members m
@@ -798,9 +788,9 @@ function stopScheduler() {
 
 let lastReapAt = 0;
 // 只做轻量清理：没有真人的等待房直接取消；到点的超时交给 pump。
-function reap(force) {
+function reap() {
   const ts = now();
-  if (force === false && ts - lastReapAt < 5000) return;
+  if (ts - lastReapAt < 5000) return;
   lastReapAt = ts;
   const rows = db.all(
     `SELECT r.id FROM campaign_rooms r
@@ -810,20 +800,6 @@ function reap(force) {
   for (const r of rows) {
     db.run("UPDATE campaign_rooms SET status = 'cancelled', closed_at = ? WHERE id = ? AND status = 'waiting'", ts, String(r.id));
   }
-}
-
-function status({ accountId, code }) {
-  const find = () => db.get('SELECT * FROM campaign_rooms WHERE code = ? ORDER BY created_at DESC LIMIT 1', String(code).toUpperCase());
-  const room = find();
-  pump({ callerRoomId: room && room.id });
-  if (!room) { const e = new Error('房间不存在'); e.code = 'NOT_FOUND'; throw e; }
-  return { ok: true, room: roomView(String(room.status) === 'waiting' ? (find() || room) : room, accountId) };
-}
-
-function list({ accountId }) {
-  reap();
-  const rows = db.all("SELECT * FROM campaign_rooms WHERE status = 'waiting' AND mode = 'real' ORDER BY created_at DESC LIMIT 20");
-  return { ok: true, rooms: rows.map((r) => roomView(r, accountId)) };
 }
 
 function current({ accountId }) {
@@ -864,47 +840,6 @@ function ack({ accountId, code }) {
   return { ok: true };
 }
 
-// 兼容旧测试/管理入口：手动建房、按 code 加入、强制结算。
-function create({ accountId, bossId }) {
-  pump();
-  const { boss } = ensureEligible(accountId, bossId);
-  db.tx(() => {
-    if (activeRoom(accountId)) { const e = new Error('已经报名其他征战队列'); e.code = 'CONFLICT'; throw e; }
-    createRoom({ accountId, boss, mode: 'real', resolveAt: now() + config.campaignMatchWaitMs, seats: [] });
-  });
-  const room = db.get("SELECT * FROM campaign_rooms WHERE host_id = ? AND status = 'waiting' ORDER BY created_at DESC LIMIT 1", Number(accountId));
-  return { ok: true, joined: true, room: roomView(room, accountId) };
-}
-
-function join({ accountId, code }) {
-  const room = db.get("SELECT * FROM campaign_rooms WHERE code = ? AND status = 'waiting'", String(code).toUpperCase());
-  if (!room) { const e = new Error('房间不存在或已经开始'); e.code = 'NOT_FOUND'; throw e; }
-  if (memberRow(room.id, accountId)) return { ok: true, already: true, room: roomView(room, accountId) };
-  ensureEligible(accountId, room.boss_id);
-  db.tx(() => {
-    // 已经在别的等待房里就不能再进这一间：否则两间都能结算，等于一次报名扣两次票 / 领两份奖。
-    const active = activeRoom(accountId);
-    if (active && String(active.id) !== String(room.id)) {
-      const e = new Error('已经报名其他征战房间，请先离开再进新房间'); e.code = 'CONFLICT'; throw e;
-    }
-    if (countReal(room.id) >= partySize()) { const e = new Error('房间已满'); e.code = 'CONFLICT'; throw e; }
-    db.run(
-      'INSERT INTO campaign_members (room_id, account_id, seat, snapshot_id, joined_at, missed) VALUES (?,?,?,?,?,0)',
-      String(room.id), Number(accountId), freeSeat(room.id), '', now()
-    );
-  });
-  pump({ callerRoomId: room.id });
-  return { ok: true, joined: true, room: roomView(roomOf(room.id), accountId) };
-}
-
-function runRoom(roomId) {
-  const result = resolveRoom(roomId);
-  const room = roomOf(roomId);
-  const members = room ? membersOf(room.id) : [];
-  const settled = members.map((m) => ({ member: m, reward: json.tryDecode(m.reward) || {} }));
-  return { ok: true, result, room: room ? roomView(room, room.host_id) : null, settled };
-}
-
 function dailyStatus(accountId) {
   const used = settlement.todayCount(accountId, 'campaign');
   const limit = config.campaignDailyLimit;
@@ -912,6 +847,6 @@ function dailyStatus(accountId) {
 }
 
 module.exports = {
-  create, join, leave, list, status, enqueue, randomMatch, current, runRoom, ack, reap, pump,
+  leave, enqueue, randomMatch, current, ack, pump,
   roomView, roomOf, dailyStatus, resolveRoom, failRoom, applyPrize, startScheduler, stopScheduler,
 };

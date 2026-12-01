@@ -396,7 +396,7 @@ test('需求9.9：涌泉烙印（C52）真的生效 —— 师父驾到等治疗
   const board = () => {
     const nx = T.nextBattle('endless');
     assert.ok(nx.ok, '应当能开战：' + nx.msg);
-    const me = S.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+    const me = S.genAI(70, '', { levelJitter: 0 });
     me.maxHp = me.hp;
     nx.adjustMe(me);
     return { nx, me };
@@ -460,7 +460,7 @@ test('需求9.9：涌泉烙印（C52）真的生效 —— 师父驾到等治疗
   const panel = () => {
     const nx2 = T.nextBattle('endless');
     assert.ok(nx2.ok, '应当能开战：' + nx2.msg);
-    const me2 = S.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+    const me2 = S.genAI(70, '', { levelJitter: 0 });
     me2.maxHp = me2.hp;
     const before = me2.power;
     nx2.adjustMe(me2);
@@ -644,7 +644,7 @@ test('需求9.0：无尽塔首页在「战后待选牌」状态下必须能渲�
   /* 打到本层第 3 场：战利品结算会给 run.choices（也就是界面要渲染选牌的那一刻） */
   const nx = T.nextBattle('endless');
   assert.ok(nx.ok, '应当能开战：' + nx.msg);
-  const me = c.State.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+  const me = c.State.genAI(70, '', { levelJitter: 0 });
   me.maxHp = me.hp; nx.adjustMe(me);
   T.reportBattle('endless', nx.token, true, Math.round(me.hp * 0.8), Math.round(me.maxHp));
   const after = T._debugRun('endless');
@@ -668,7 +668,7 @@ test('需求9.1：玉石俱焚确实生效 —— 战斗内双方血量上限真
   /* 走真实路径：nextBattle → adjustMe（Main.startBattle 就是这么做的）→ Sim.simulate */
   const nx = T.nextBattle('endless');
   assert.ok(nx.ok, '应当能开战：' + nx.msg);
-  const me = S.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+  const me = S.genAI(70, '', { levelJitter: 0 });
   me.maxHp = me.hp;
   nx.adjustMe(me);
   assert.equal(Number(me.mods.roundMaxHpMul), 0.9, '本场修正里必须带上 roundMaxHpMul');
@@ -3366,7 +3366,7 @@ test('需求74：所有退出本局的方式收益完全一致（本层应得 + 
   newRun();
   const nb = T.nextBattle('endless');
   assert.ok(nb.ok, '应当能开一场：' + nb.msg);
-  const me = c.State.genAI(35, '', { levelJitter: 0, gearSelfLevel: true });
+  const me = c.State.genAI(35, '', { levelJitter: 0 });
   me.maxHp = me.hp; nb.adjustMe(me);
   const run3 = T._debugRun('endless');
   run3.coins = COINS; run3.retryToken = 0;            // 无铸币 → 直接失败结算
@@ -3381,7 +3381,7 @@ test('需求74：所有退出本局的方式收益完全一致（本层应得 + 
   /* ④ declineRetry（有铸币时选择放弃重打 → 同一个 doFail）也要折现铸币 */
   newRun();
   const nb4 = T.nextBattle('endless');
-  const me4 = c.State.genAI(35, '', { levelJitter: 0, gearSelfLevel: true });
+  const me4 = c.State.genAI(35, '', { levelJitter: 0 });
   me4.maxHp = me4.hp; nb4.adjustMe(me4);
   const run4 = T._debugRun('endless');
   run4.coins = COINS; run4.retryToken = 3;
@@ -3435,7 +3435,7 @@ test('需求79：全技能树 boss 不再刷同一招 + castable 必须是 skill
   };
   const mkPlayer = (layer) => {
     const d = (TD.endlessDepthMul(layer) || 1) * 0.9;
-    const m = S.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+    const m = S.genAI(70, '', { levelJitter: 0 });
     for (const k of ['power', 'agility', 'speed']) m[k] = Math.round(m[k] * d);
     m.maxHp = Math.round(m.hp * d); m.hp = m.maxHp;
     return m;
@@ -5681,7 +5681,7 @@ test('需求134：新增传奇·限次 2「假如我直接赢」—— 开战即
   assert.ok(T.addBuff(run0, 'E17').ok, '应当拿得到');
   const nx = T.nextBattle('endless');
   assert.ok(nx && nx.ok !== false, '应当能开战：' + ((nx && nx.msg) || ''));
-  const me = S.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+  const me = S.genAI(70, '', { levelJitter: 0 });
   me.maxHp = me.hp;
   nx.adjustMe(me);
   assert.equal(me.mods.openKill, 1, '本场修正里必须带上 openKill');
@@ -5701,7 +5701,7 @@ test('需求134：新增传奇·限次 2「假如我直接赢」—— 开战即
     if (r.phase) break;
     const n = i === 0 ? nx : T.nextBattle('endless');
     if (!n || n.ok === false) break;
-    const m2 = S.genAI(70, '', { levelJitter: 0, gearSelfLevel: true });
+    const m2 = S.genAI(70, '', { levelJitter: 0 });
     m2.maxHp = m2.hp;
     n.adjustMe(m2);
     if (m2.mods.openKill) openKillBattles++;

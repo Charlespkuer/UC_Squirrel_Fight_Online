@@ -1683,6 +1683,10 @@
       window.Online.battle.random({ snapshotId: target, target: { tab: 'random' } });
       return;
     }
+    if (window.__SSDZ_ONLINE__) {
+      if (window.UI && UI.toast) UI.toast('联机会话未就绪，请连接服务器后再挑战。');
+      return;
+    }
     const s = S();
     if (!s || !window.Main || !Main.startBattle) return;
     const friend = kind === 'friend';
@@ -1845,14 +1849,22 @@
       page.onlineLoading = null; onlineHint(page.view, '读取失败，请返回后重试。'); Online.toast(Online.errText(error));
     });
   }
+  function showRosterUnavailable(view) {
+    current.roster = [];
+    current.refreshRow = false;
+    fillRows(view, [], 0, 0);
+    onlineHint(view, '联机会话未就绪，请连接服务器后重试。');
+  }
   function showRandom() {
     const view = current.view;
     const s = S();
-    if (randomCache && window.Online && Online.ready && randomCache.roster.some(r => r.expiresAt && r.expiresAt <= Online.serverNow())) randomCache = null;
+    const online = window.Online && Online.ready && window.OnlineUI;
+    if (randomCache && online && randomCache.roster.some(r => r.expiresAt && r.expiresAt <= Online.serverNow())) randomCache = null;
     clearRefreshTimer();
+    if (window.__SSDZ_ONLINE__ && !online) return showRosterUnavailable(view);
     // 名单缓存和 `current.roster` 分开：`current.roster` 是各 tab 共用的，好友页会把它
     if (!randomCacheMatches(randomCache, s) || !randomCache.roster || !randomCache.roster.length) {
-      if (window.Online && Online.ready && window.OnlineUI) {
+      if (online) {
         loadOnlineRoster('random', data => { randomCache = { state: S(), account: onlineAccountId(), roster: data.opponents }; }); return;
       }
       randomCache = { state: s, account: '', roster: rollRoster() };
@@ -1927,11 +1939,15 @@
     const base = Math.max(3, Math.min(Number(s.level) || 1, cap));
     return Array.from({ length: 3 }, () => State.genAI(
       Math.min(cap, Math.max(2, base + 2 + Math.floor(Math.random() * 11))), '',
-      { levelJitter: 0, gearSelfLevel: true }));
+      { levelJitter: 0 }));
   }
 
   function openAddFriendPage() {
     if (window.Online && Online.ready && window.OnlineUI) { OnlineUI.addFriendPage(null, () => { clearFriendRoster(); if (current) showTab('friends'); }); return; }
+    if (window.__SSDZ_ONLINE__) {
+      if (window.UI && UI.toast) UI.toast('联机会话未就绪，请连接服务器后再添加好友。');
+      return;
+    }
     const C = window.UI && UI.classic;
     if (!C || !C.modal) { if (window.UI && UI.toast) UI.toast('添加好友界面不可用'); return; }
     let cands = rollAddFriendCandidates(), selected = 0, added = new Set();
@@ -2027,6 +2043,7 @@
       });
       return;
     }
+    if (window.__SSDZ_ONLINE__) return showRosterUnavailable(current.view);
     paintFriendRoster(friendRoster());
   }
 
