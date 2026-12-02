@@ -3825,7 +3825,7 @@ async function checkGradientFallback(fixture) {
           gradientTransform: 'matrix(0.0393524,0,0,0.0384674,23.4,23.95)',
           sp: [{ offset: 0, 'stop-color': 'rgb(212,203,148)' }, { offset: 1, 'stop-color': 'rgb(203,171,124)' }] },
       ] },
-    { id: parent, tp: 39, Sf: [{ tp: 26, d: 1, id: shape }, { tp: 1 }] },
+    { id: parent, tp: 39, Sf: [{ tp: 26, d: 1, id: shape }, { tp: 26, d: 2, id: shape }, { tp: 1 }] },
   ];
   const fetch = env.fetch;
   env.fetch = async url => String(url).endsWith('runtime-grad-test.json')
@@ -3838,6 +3838,7 @@ async function checkGradientFallback(fixture) {
     assert.equal(view.root.firstChild.tagName, 'defs', '渐变/滤镜的 <defs> 要排在内容之前');
     const grad = view.root.querySelectorAll('radialGradient')[0];
     assert.ok(grad && grad.parentNode === view.root.firstChild, '径向渐变要放进 <defs>');
+    assert.equal(view.root.querySelectorAll('radialGradient').length, 1, '离线构建时重复画稿要复用渐变，不能删掉已有定义');
     assert.equal(grad.getAttribute('gradientTransform'), null, '轴对齐 gradientTransform 要烘成 cx/cy/r');
     assert.equal(Number(grad.getAttribute('r')).toFixed(2), '31.87', '烘焙后的半径要落在用户坐标系里');
     const fills = view.root.querySelectorAll('path').map(p => p.getAttribute('fill'));

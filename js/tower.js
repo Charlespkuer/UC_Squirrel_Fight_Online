@@ -2257,9 +2257,10 @@
       const ownedHero = heroOwned(run);
       if (ownedHero.length > 1) {
         for (const it of ownedHero) {
-          if (it.kind !== 'skill' || Number(it.level) < 10) continue;
+          if (Number(it.level) < 10) continue;
           skills.push({
-            ref: 's:' + it.id, id: Number(it.id), kind: 'skill', name: heroSkillNameOf(it.id),
+            ref: it.ref, id: Number(it.id), kind: it.kind,
+            name: (it.kind === 'weapon' ? State.weaponInst(it.id) : State.skillInst(it.id)).name,
             level: Number(it.level), stacks: 1, uses: null, inscription: null,
             meta: '武技 · ' + heroSkillLevelText(it.level),
           });
@@ -2285,11 +2286,11 @@
 
   function consumeBladeOffering(run, cand) {
     if (!cand) return null;
-    if (cand.kind === 'skill') {
+    if (cand.kind === 'skill' || cand.kind === 'weapon') {
       if (!window.TowerHero || typeof TowerHero.forgetSkill !== 'function') return null;
-      const out = TowerHero.forgetSkill(run.hero, cand.id);
+      const out = TowerHero.forgetSkill(run.hero, cand.id, cand.kind);
       if (!out || !out.ok) return null;
-      return { kind: 'skill', id: out.id, name: out.name, level: out.level, removed: true };
+      return { kind: cand.kind, id: out.id, name: out.name, level: out.level, removed: true };
     }
     if (cand.kind === 'permanent' && cand.inscription) {
       const row = (run.permanent || []).find((b) => b && Number(b.uid) === Number(cand.uid));
@@ -2363,9 +2364,9 @@
     row.stacks = Math.min(D().BLADE.maxStacks, Math.max(1, Math.floor(Number(row.stacks) || 1) + 1));
     delete run.bladeSacrificePending;
     // 武技被摘掉可能改变生命上限，成长记录 + 血上限一起刷新。
-    if (used.kind === 'skill' && isHeroRun(run)) noteHero(run, '献祭武技《' + cand.name + '》：本局不再领悟');
+    if ((used.kind === 'skill' || used.kind === 'weapon') && isHeroRun(run)) noteHero(run, '献祭武技《' + cand.name + '》：本局不再领悟');
     logBuff(run, row.id, 'stack', { stacks: row.stacks,
-      detail: (used.kind === 'skill' ? '献祭武技《' : '献祭《') + cand.name + '》' +
+      detail: (used.kind === 'skill' || used.kind === 'weapon' ? '献祭武技《' : '献祭《') + cand.name + '》' +
         (used.kind === 'inscription' ? '（铭文）' : '') + ' · 成长 ×' + row.stacks });
     save();
     return { ok: true, name: cand.name, used: used, stacks: row.stacks,
@@ -5234,6 +5235,10 @@
   function addBuff(run, id, replaceId, opts) {
     const buff = D().BUFF_BY_ID[id];
     if (!buff) return { ok: false, msg: '没有这个增益' };
+    if (run.pendingPick && buff.mods && (buff.mods.pickWeaponPct || buff.mods.pickSkillPct ||
+        buff.mods.pickPermanentFree || buff.mods.pickPermanentMul || buff.mods.pickBrandBreak || buff.mods.pickLimitedUses)) {
+      return { ok: false, msg: '请先完成上一次的选择。' };
+    }
     if (D().hasTag(buff, 'hero') && !isHeroRun(run)) return { ok: false, msg: '仅勇者模式可获得。' };
     if (buff.kind === 'instant') {
 
@@ -6122,6 +6127,7 @@
   function buyShopSlot(index, replaceId, opts) {
     const run = endless().run;
     if (!run || !run.shop) return { ok: false };
+    if (run.pendingPick) return { ok: false, msg: '请先完成上一次购买的选择。' };
     const guard = trialShopGuard(run);
     if (guard) return guard;
     const slot = run.shop.slots[index];
@@ -6153,7 +6159,7 @@
     if (buff && buff.rarity === 3) run.legendPity = 0;
     save();
     return { ok: true, buff, price, instant: !!res.instant, score: pts,
-      msg: res.msg, heroResult: res, shopSpend: spend || undefined };
+      msg: res.msg, heroResult: res, pendingPick: res.pendingPick || null, shopSpend: spend || undefined };
   }
 
   function buyShopHeal() { return buyRetryToken(); }
@@ -6488,6 +6494,7 @@
 
   function buyMintSlot(index, replaceId, opts) {
     const run = endless().run;
+    if (run && run.pendingPick) return { ok: false, msg: '请先完成上一次购买的选择。' };
     if (!run || !run.shop || !run.shop.mint) return { ok: false, msg: '现在不在铸币商店里。' };
     const slot = run.shop.slots[index];
     if (!slot || slot.sold) return { ok: false, msg: '这件已经卖掉了。' };

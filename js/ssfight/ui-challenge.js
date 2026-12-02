@@ -2212,6 +2212,7 @@
     stopAt(view, ARENA.join);
     wireClickable(clipOf(view, 'back'), { hover: 2, onFire: () => leaveArenaMatch() });
     const run = (window.ClassicExtras && ClassicExtras.arenaRun) ? ClassicExtras.arenaRun() : null;
+    if (!run) { arenaGo('rules'); return; }
     paintArenaSeats(view, run);
     // 赛事页只亮 3 秒就自动开打：半决赛/决赛都不再弹「进入/开始」确认，和天梯一致。
     if (run && !run.busy && !run.settled) scheduleArenaAutoFight(run);
@@ -2258,7 +2259,8 @@
       if (!CE || !CE.arenaRun || !CE.fightArena) return;
       const live = CE.arenaRun();
 
-      if (!live || live !== run || live.busy || live.settled || live.phase !== phase) return;
+      if (!live || live.busy || live.settled) return;
+      if (live !== run || live.phase !== phase) { scheduleArenaAutoFight(live); return; }
       // 先把「匹配中」清掉再等弹窗：否则宝箱 / 升级弹窗一直开着时，整页会永远停在匹配动画。
       // ⚠ 这里不再重画赛事页：临开打前整页重建会顿一下，而这一页马上就会被战斗页盖住。
       if (live.matching) {

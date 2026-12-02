@@ -235,9 +235,8 @@
   function hasDef(rootDefs, id) {
     const hit = defIds(rootDefs).get(id);
     if (!hit) return false;
-    if (!hit.isConnected) {
+    if (hit.parentNode !== rootDefs) {
       defIds(rootDefs).delete(id);
-      if (hit.parentNode) hit.parentNode.removeChild(hit);
       return false;
     }
     return true;

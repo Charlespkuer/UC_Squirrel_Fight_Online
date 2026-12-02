@@ -313,8 +313,8 @@
       window.Online.battle.arenaJoin(kind).then((resp) => {
         if (!resp) return;
         arenaRun = null;
-        if (window.SfChallenge && SfChallenge.goArenaPage) SfChallenge.goArenaPage('match');
-        else arena();
+        const page = window.SfChallenge && SfChallenge.current && SfChallenge.current();
+        if (page && page.tab === 'arena' && page.arenaPage === 'rules' && SfChallenge.goArenaPage) SfChallenge.goArenaPage('match');
       });
       return;
     }
@@ -375,6 +375,8 @@
       window.Online.battle.arenaFight({ target: { tab: 'arena', arenaPage: 'rules' } }).then((resp) => {
         if (!resp) return;
         arenaRun = null;
+        const page = window.SfChallenge && SfChallenge.current && SfChallenge.current();
+        if (!page || page.tab !== 'arena' || page.arenaPage !== 'rules') return;
         if (resp.arena && resp.arena.rewards && resp.arena.rewards.phase === 'semi') {
           if (window.SfChallenge && SfChallenge.goArenaPage) SfChallenge.goArenaPage('match');
         } else if (window.SfChallenge && SfChallenge.goArenaPage) {

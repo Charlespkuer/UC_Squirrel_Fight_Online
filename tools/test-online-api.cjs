@@ -518,6 +518,13 @@ async function main() {
       }, victim.token);
       const afterRev = await call('GET', '/api/state', undefined, victim.token);
       const pendingAfterRev = await call('GET', '/api/battle/chest', undefined, victim.token);
+      const inboxAfterRev = await call('GET', '/api/messages', undefined, victim.token);
+      const afterMessage = inboxAfterRev.messages.find((m) => m.combatId === rank.combatId);
+      let repeatedRevenge;
+      try {
+        await call('POST', '/api/battle', { kind: 'rank', snapshotId: st2.snapshot.id,
+          rev: afterRev.rev, idemKey: 'revenge-test-again', revengeOf: rank.combatId }, victim.token);
+      } catch (e) { repeatedRevenge = e; }
       const revp = rev.settlement && rev.settlement.revenge;
       ok('复仇：被抢方当天战报可复仇，原版费用/金杯，不占每日、不发宝箱/飘物', !!revp
         && msg && msg.payload && msg.payload.revenge && msg.payload.revenge.eligible
@@ -527,7 +534,8 @@ async function main() {
         && afterRev.save.goldCup === beforeRev.save.goldCup + 8
         && rev.daily && rev.daily.played === beforeRev.daily.played
         && !rev.chest && !rev.pickups
-        && pendingAfterRev.pendingCount === pendingBeforeRev.pendingCount,
+        && pendingAfterRev.pendingCount === pendingBeforeRev.pendingCount
+        && !afterMessage && repeatedRevenge,
         { eligible: !!(msg && msg.payload && msg.payload.revenge), revp, win: rev.settlement && rev.settlement.win,
           gold: [beforeRev.save.goldPoint, afterRev.save.goldPoint],
           cup: [beforeRev.save.goldCup, afterRev.save.goldCup],

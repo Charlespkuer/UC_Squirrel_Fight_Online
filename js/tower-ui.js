@@ -3306,7 +3306,8 @@
   }
 
 
-  function openPickBuff(pending) {
+  function openPickBuff(pending, returnTo) {
+    const resume = returnTo || openEndless;
     const cands = Tower.pickCandidates(pending.kind);
     const isPerm = pending.kind === 'permBuff';
     const isBrand = pending.kind === 'brandBuff';
@@ -3336,7 +3337,7 @@
       // 老存档 / 目标刚被卖掉或碎掉）。不收走的话，每次回到这一屏都会重新弹这个空弹窗，
       Tower.deferPendingPick();
       notice('你还没有任何' + label + '可选，这次强化先替你留着（之后拿到' + label + '会自动弹出）。',
-        [{ label: '知道了', cls: 'gold', run: () => openEndless() }]);
+        [{ label: '知道了', cls: 'gold', run: resume }]);
       return;
     }
 
@@ -3358,8 +3359,8 @@
 
           const byUid = (isPerm || isBrand || isLimited) && c.uid;
           const r = Tower.applyPickBuff(pending.kind, byUid ? c.uid : c.id);
-          if (!r.ok) notice(r.msg || '强化失败。');
-          openEndless();
+          if (!r.ok) { notice(r.msg || '强化失败。', [{ label: '返回选择', cls: 'gold', run: () => openPickBuff(pending, returnTo) }]); return; }
+          resume();
         },
       };
     });
@@ -3766,6 +3767,8 @@
     if (!shop) { notice('商店还没开张：每通过 5 层开放一次。'); return; }
 
     if (shop.mint) { openMintShop(); return; }
+    const pending = (Tower.endlessInfo().run || {}).pendingPick;
+    if (pending) { openPickBuff(pending, () => openShop(revisit)); return; }
     // 门庭若市（C59）：进门就给试炼币 —— 由 Tower 领取并清零，保证只飘一次字
     // （shopState() 是快照，往它上面写标记不会生效）。
     const enterCoins = Tower.claimShopEnterCoins ? Tower.claimShopEnterCoins() : 0;
@@ -3885,9 +3888,8 @@
 
 
   function afterMintAction(text, r) {
-    openEndless();
+    openMintShop();
     runToast(text);
-    if (r && r.pendingPick) openPickBuff(r.pendingPick);
   }
 
   function offerMintReplace(index, buff) {
@@ -3923,6 +3925,8 @@
   function openMintShop(flash) {
     const shop = Tower.shopState();
     if (!shop || !shop.mint) { openEndless(); return; }
+    const pending = (Tower.endlessInfo().run || {}).pendingPick;
+    if (pending) { openPickBuff(pending, openMintShop); return; }
 
     const enterCoins = Tower.claimShopEnterCoins ? Tower.claimShopEnterCoins() : 0;
     if (enterCoins > 0) runToast('门庭若市：进店获得 ' + enterCoins + ' 试炼币');

@@ -485,6 +485,24 @@ hr('3. 货架：5 件 / 固定价 / 运营类优先');
     assert.equal(run.legendPity, 0, '买走传奇后计数必须归零，不能带到下一页');
   });
 
+  check('商店待选择增益必须先结算，连续购买不会覆盖', () => {
+    const c = setup(7), T = c.Tower, run = T._debugRun('endless');
+    run.coins = 10000; run.permSlots = 20; run.permanent = [];
+    assert.ok(T.addBuff(run, 'C02').ok);
+    run.shop = { layer: run.layer, slots: [{ id: 'C37', sold: false, price: 1 }, { id: 'C60', sold: false, price: 1 }] };
+    const first = T.buyShopSlot(0);
+    assert.ok(first.ok && first.pendingPick && first.pendingPick.buffId === 'C37');
+    assert.equal(T.buyShopSlot(1).ok, false);
+    assert.equal(run.shop.slots[1].sold, false);
+    assert.equal(run.pendingPick.buffId, 'C37');
+    const target = T.pickCandidates('permBuff')[0];
+    assert.ok(T.applyPickBuff('permBuff', target.uid).ok);
+    const second = T.buyShopSlot(1);
+    assert.ok(second.ok && second.pendingPick && second.pendingPick.buffId === 'C60');
+    assert.ok(T.applyPickBuff('permBuff', T.pickCandidates('permBuff')[0].uid).ok);
+    assert.equal(run.pendingPick, null);
+  });
+
   check('抉择扩充改为史诗品质，最多叠 2 层', () => {
     const c = setup(7);
     const TD = c.TowerData;

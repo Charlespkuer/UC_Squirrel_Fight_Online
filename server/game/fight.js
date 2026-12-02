@@ -262,6 +262,7 @@ function revengeInfoFor(accountId, revengeOf) {
   if (localDate(Number(row.created_at) || 0) !== localDate()) return null;
   const key = String(mine);
   const rec = saved && saved.__revenge && saved.__revenge[key];
+  if ((rec && rec.lastWin) || (saved && saved.__revenged && Number(saved.__revenged[key]) > 0)) return null;
   let count = rec ? Math.max(0, Number(rec.count) || 0) : 0;
   if (!count && saved && saved.__revenged && Number(saved.__revenged[key]) > 0) count = 1;
   return {
@@ -297,6 +298,8 @@ function markRevenge(combatId, accountId, win) {
     [key]: { count, lastAt: Date.now(), lastWin: !!win },
   });
   db.run('UPDATE combats SET settlement = ? WHERE id = ?', JSON.stringify(saved), id);
+  if (win) db.run("DELETE FROM messages WHERE account_id = ? AND combat_id = ? AND kind LIKE 'rank_%'",
+    Number(accountId), id);
 }
 
 function rankDefenderExp(defWin, defenderLevel, attackerLevel) {
@@ -415,6 +418,9 @@ function runRank({ accountId, snapshotId, rev, idemKey, revengeOf }) {
   let defenderOut;
   let myName = '';
   db.tx(() => {
+    if (revenge && !revengeInfoFor(accountId, revengeOf)) {
+      const e = new Error('这条天梯战报已复仇成功或已失效'); e.code = 'FORBIDDEN'; throw e;
+    }
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
       refreshMasterFor(accountId, s);
       const me = fighterFromState({ useProps: false, cheerAccountId: accountId });

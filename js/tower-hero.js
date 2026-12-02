@@ -135,6 +135,7 @@
   const count = (hero) => hero.weapons.length + hero.skills.length;
   // 献给渴血之剑的武技：本局永久拉黑，任何「领悟 / 换招」都不能再把它们放回池子。
   const bannedSkillIds = (hero) => (Array.isArray(hero && hero.bannedSkills) ? hero.bannedSkills : []);
+  const bannedWeaponIds = (hero) => (Array.isArray(hero && hero.bannedWeapons) ? hero.bannedWeapons : []);
   function isBannedSkill(hero, id) {
     const n = Number(id);
     return n > 0 && bannedSkillIds(hero).indexOf(n) >= 0;
@@ -147,7 +148,7 @@
   }
   // 「还能领悟什么」的唯一出口：未掌握、且不是本局献祭掉的武技。
   function learnPool(hero) {
-    return catalog().filter((it) => !owns(hero, it) && !(it.kind === 'skill' && isBannedSkill(hero, it.id)));
+    return catalog().filter((it) => !owns(hero, it) && !(it.kind === 'skill' ? isBannedSkill(hero, it.id) : bannedWeaponIds(hero).includes(it.id)));
   }
   // UI 上仍用 count() 显示「已掌握」，另外单独提示其中几项不占上限。
   const uncappedRefs = (hero) => Array.isArray(hero && hero.uncapped) ? hero.uncapped : [];
@@ -223,6 +224,9 @@
       bannedSkills: (Array.isArray(raw.bannedSkills) ? raw.bannedSkills : [])
         .map((v) => Math.floor(Number(v) || 0))
         .filter((id, i, arr) => id > 0 && !!infoOf('skill', id) && arr.indexOf(id) === i),
+      bannedWeapons: (Array.isArray(raw.bannedWeapons) ? raw.bannedWeapons : [])
+        .map((v) => Math.floor(Number(v) || 0))
+        .filter((id, i, arr) => id > 0 && !!infoOf('weapon', id) && arr.indexOf(id) === i),
       wins: integer(raw.wins, 0, 0, Number.MAX_SAFE_INTEGER),
       eliteWins: integer(raw.eliteWins, 0, 0, Number.MAX_SAFE_INTEGER),
       patrolWins: integer(raw.patrolWins, 0, 0, Number.MAX_SAFE_INTEGER),
@@ -385,7 +389,7 @@
     const pool = learnPool(hero);
 
     const want = opts.learnRef ? parseRef(opts.learnRef) : null;
-    if (want && want.kind === 'skill' && isBannedSkill(hero, want.id)) {
+    if (want && (want.kind === 'skill' ? isBannedSkill(hero, want.id) : bannedWeaponIds(hero).includes(want.id))) {
       return error('【' + want.name + '】已献给渴血之剑，本局不会再领悟。');
     }
     const item = want || pick(pool, opts.rng);
@@ -410,7 +414,7 @@
     const pool = learnPool(hero);
     const want = opts.learnRef ? parseRef(opts.learnRef) : null;
     if (opts.learnRef && !want) return error('要学习的武技不在可学习池里。');
-    if (want && want.kind === 'skill' && isBannedSkill(hero, want.id)) {
+    if (want && (want.kind === 'skill' ? isBannedSkill(hero, want.id) : bannedWeaponIds(hero).includes(want.id))) {
       return error('【' + want.name + '】已献给渴血之剑，本局不会再领悟。');
     }
     const next = want || pick(pool, opts.rng);
@@ -436,22 +440,25 @@
 
   /* 献祭武技：摘掉这一招并在本局永久拉黑。必须留一件武器/武技 —— normalize 会把
      0 件武技的勇者判成无效档，整局就读不回来了。 */
-  function forgetSkill(hero, id) {
+  function forgetSkill(hero, id, kind) {
     if (!repair(hero)) return error('勇者数据无效。');
+    kind = kind === 'weapon' ? 'weapon' : 'skill';
     const n = Math.floor(Number(id) || 0);
-    const info = infoOf('skill', n);
+    const info = infoOf(kind, n);
     if (!info) return error('没有这个武技。');
-    const at = hero.skills.findIndex((raw) => Number(String(raw).split(':')[0]) === n);
+    const list = listOf(hero, kind);
+    const at = list.findIndex((raw) => Number(String(raw).split(':')[0]) === n);
     if (at < 0) return error('勇者没有掌握【' + info.name + '】。');
-    const level = Number(String(hero.skills[at]).split(':')[1]) || 1;
+    const level = Number(String(list[at]).split(':')[1]) || 1;
     if (level < 10) return error('只有 10 级以上的武技才能献给渴血之剑。');
     if (count(hero) <= 1) return error('至少要留下一件武器或武技。');
-    hero.skills.splice(at, 1);
-    delete hero.upgradeFails[failKey('skill', n)];
-    clearUncapped(hero, refOf('skill', n));
-    banSkill(hero, n);
+    list.splice(at, 1);
+    delete hero.upgradeFails[failKey(kind, n)];
+    clearUncapped(hero, refOf(kind, n));
+    if (kind === 'skill') banSkill(hero, n);
+    else hero.bannedWeapons = bannedWeaponIds(hero).concat([n]);
     const label = '献祭武技【' + info.name + '】（' + levelLabel(level) + '），本局不再领悟。';
-    return { ok: true, id: n, name: info.name, level, ref: refOf('skill', n), label, msg: label };
+    return { ok: true, id: n, name: info.name, level, ref: refOf(kind, n), label, msg: label };
   }
 
   function maxOut(hero, ref) {

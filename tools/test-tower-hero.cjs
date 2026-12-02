@@ -374,6 +374,15 @@ test('渴血之剑可以献祭 10 级以上武技：本局移除并永久拉黑'
   assert.equal(H.learn(run.hero, { learnRef: 's:7' }).ok, false, '不能再点名领悟');
   assert.equal(H.replace(run.hero, 's:9', { learnRef: 's:7' }).ok, false, '换招也不能把它换回来');
   assert.ok(H.normalize(plain(run.hero)).bannedSkills.includes(7), '存读档后拉黑名单还在');
+  run.hero.weapons = ['1:12'];
+  run.bladeSacrificePending = true;
+  const weapon = T.bladeSacrificeCandidates().skills.find((it) => it.kind === 'weapon' && it.id === 1);
+  assert.ok(weapon, '10 级以上武器应出现在献祭候选');
+  assert.equal(T.sacrificeBlade(weapon.ref).ok, true);
+  assert.ok(!run.hero.weapons.some((s) => s.startsWith('1:')));
+  assert.ok(H.normalize(plain(run.hero)).bannedWeapons.includes(1));
+  assert.equal(H.learn(run.hero, { learnRef: 'w:1' }).ok, false);
+  assert.equal(H.replace(run.hero, 's:9', { learnRef: 'w:1' }).ok, false);
   /* 只剩武技可献祭时，剑也会讨食（以前直接自动挨饿）；玩家可以选「让它挨饿」走老路。 */
   run.limited = run.limited.filter((it) => it.id === 'HB01');
   run.hero.weapons = ['1:5'];
