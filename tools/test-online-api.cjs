@@ -764,6 +764,25 @@ async function main() {
       && !reverseRow && !requestRow
       && spar.ok === true && !leaked,
       { addOne, row, otherFriends: otherList.friends.length, otherReq: otherReq.count, badge: otherBadge, spar: spar.ok, leaked });
+
+    /* 11c. 可见配对：两个隐身账号只对彼此可见，第三人仍然看不到。 */
+    const bId = Number(B.profile.account.accountId);
+    db.tx(() => {
+      db.run('INSERT OR IGNORE INTO friendships (account_id, friend_id, created_at) VALUES (?,?,?)', tId, oId, Date.now());
+      db.run('INSERT OR IGNORE INTO friendships (account_id, friend_id, created_at) VALUES (?,?,?)', bId, oId, Date.now());
+    });
+    const beforePairT = await call('GET', '/api/friends', undefined, otherAcc.token);
+    oneWay.setVisiblePair(oId, tId);
+    const afterPairT = await call('GET', '/api/friends', undefined, otherAcc.token);
+    const afterPairB = await call('GET', '/api/friends', undefined, B.token);
+    ok('单向隐身配对：互相看到对方，第三人仍然看不到隐身账号',
+      !beforePairT.friends.some((f) => Number(f.accountId) === oId)
+      && afterPairT.friends.some((f) => Number(f.accountId) === oId)
+      && !afterPairB.friends.some((f) => Number(f.accountId) === oId));
+    oneWay.clearVisiblePair(oId, tId);
+    db.tx(() => {
+      db.run('DELETE FROM friendships WHERE account_id IN (?,?) AND friend_id = ?', tId, bId, oId);
+    });
   }
   /* 超级松鼠等级是账号实时状态，不能跟着战斗快照冻结。 */
   const vipBefore = JSON.parse(JSON.stringify(stB.save.vip || {}));

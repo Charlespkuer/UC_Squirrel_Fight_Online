@@ -11,13 +11,15 @@ const db = require('./db');
 const oneWay = require('./game/one-way');
 
 function parseArgs(argv) {
-  const out = { list: false, set: '', clear: '', cleanReverse: false, dataDir: '', json: false, help: false };
+  const out = { list: false, set: '', clear: '', pair: null, unpair: null, cleanReverse: false, dataDir: '', json: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const need = () => { if (i + 1 >= argv.length) throw new Error(a + ' 缺少值'); return argv[++i]; };
     if (a === '--list') out.list = true;
     else if (a === '--set') out.set = need();
     else if (a === '--clear') out.clear = need();
+    else if (a === '--pair') out.pair = [need(), need()];
+    else if (a === '--unpair') out.unpair = [need(), need()];
     else if (a === '--clean-reverse') out.cleanReverse = true;
     else if (a === '--data-dir') out.dataDir = need();
     else if (a === '--json') out.json = true;
@@ -34,9 +36,12 @@ function usage() {
     '  node server/admin-oneway.js --list',
     '  node server/admin-oneway.js --set 百度东魔 --clean-reverse',
     '  node server/admin-oneway.js --clear 百度东魔',
+    '  node server/admin-oneway.js --pair 小西施 百度东魔',
+    '  node server/admin-oneway.js --unpair 小西施 百度东魔',
     '',
     '  --set 同时把账号标记为「好友隐身」（旧的对方 → owner 关系行不再露出来）。',
     '  --clean-reverse 顺便删掉已有的「对方 → owner」关系行与相关好友申请（不可恢复）。',
+    '  --pair 让两个账号互相绕过隐身过滤（只对彼此可见），仍对其他人保持隐身。',
     '  --data-dir <dir>  指定 DATA_DIR（默认环境变量 / 仓库 save/online）',
   ].join('\n');
 }
@@ -117,6 +122,25 @@ function main() {
       console.log(opts.json ? JSON.stringify(out, null, 2) : '已取消单向好友 owner：#' + id + ' ' + acc.name + '#' + acc.tag + '（删除 ' + removed + ' 行）');
       return;
     }
+    if (opts.pair) {
+      const [left, right] = opts.pair.map(oneAccount);
+      oneWay.setVisiblePair(Number(left.id), Number(right.id));
+      const out = {
+        ok: true, action: 'pair', pair: [Number(left.id), Number(right.id)],
+        names: [left.name + '#' + left.tag, right.name + '#' + right.tag],
+      };
+      console.log(opts.json ? JSON.stringify(out, null, 2)
+        : '已设为可见配对：' + out.names.join(' ↔ ') + '（只对彼此可见，对其他人仍隐身）');
+      return;
+    }
+    if (opts.unpair) {
+      const [left, right] = opts.unpair.map(oneAccount);
+      const removed = oneWay.clearVisiblePair(Number(left.id), Number(right.id));
+      const out = { ok: true, action: 'unpair', pair: [Number(left.id), Number(right.id)], removed };
+      console.log(opts.json ? JSON.stringify(out, null, 2)
+        : '已取消可见配对：' + left.name + '#' + left.tag + ' ↔ ' + right.name + '#' + right.tag + '（删除 ' + removed + ' 行）');
+      return;
+    }
     if (opts.list) {
       const rows = db.all(
         `SELECT o.account_id, o.created_at, a.name, a.tag, p.player_id, s.level
@@ -127,12 +151,21 @@ function main() {
           ORDER BY o.account_id`
       );
       const owners = rows.map(ownerRow);
-      if (opts.json) { console.log(JSON.stringify({ ok: true, owners }, null, 2)); return; }
+      const pairs = oneWay.visiblePairs().map((p) => {
+        const label = (id) => {
+          const acc = db.get('SELECT name, tag FROM accounts WHERE id = ?', Number(id));
+          return acc ? acc.name + '#' + acc.tag : '#' + Number(id);
+        };
+        return { a: Number(p.a), b: Number(p.b), label: label(p.a) + ' ↔ ' + label(p.b) };
+      });
+      if (opts.json) { console.log(JSON.stringify({ ok: true, owners, pairs }, null, 2)); return; }
       console.log('单向好友 owner：' + owners.length + ' 个');
       for (const o of owners) {
         console.log('  #' + o.accountId, (o.name + '#' + o.tag).padEnd(18), 'Lv' + String(o.level).padEnd(3),
           o.hiddenFromFriends ? '好友隐身' : '未隐身', '反向关系 ' + o.reverseFriends);
       }
+      console.log('可见配对：' + pairs.length + ' 对');
+      for (const p of pairs) console.log('  ' + p.label);
       return;
     }
     console.log(usage());

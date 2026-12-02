@@ -321,6 +321,8 @@ module.exports = {
 
   friends(ctx) {
     oneWay.ensure();
+    const hiddenFriends = oneWay.hiddenIds('hide_from_friends', Number(ctx.account.id));
+    const hiddenRequests = oneWay.hiddenIds('block_outgoing_friend_requests', Number(ctx.account.id));
     // ⚠ 一次多路径 json_extract：逐字段写 5 条会让同一份 payload 被整解析 10 遍（50 好友 ≈ 5 ms）。
     const rows = db.all(
       `SELECT f.friend_id, a.name, a.tag, a.last_seen, s.level AS save_level, s.name AS save_name,
@@ -331,12 +333,10 @@ module.exports = {
          JOIN accounts a ON a.id = f.friend_id
          LEFT JOIN saves s ON s.account_id = f.friend_id AND s.mode = ?
         WHERE f.account_id = ?
-          AND NOT EXISTS (SELECT 1 FROM one_way_hidden_accounts o
-                          WHERE o.account_id = f.friend_id AND o.hide_from_friends = 1)
         ORDER BY f.created_at DESC`,
       store.MODE, Number(ctx.account.id)
     );
-    const list = friendRows(rows);
+    const list = friendRows(rows).filter((item) => !hiddenFriends.has(Number(item.accountId)));
     const aiRows = db.all('SELECT id,fighter,created_at FROM ai_friends WHERE account_id=? ORDER BY created_at DESC,id DESC', Number(ctx.account.id));
     // 和 `/api/opponents` 同一个理由：列表里直接带战斗体，客户端不必每个好友再跑一次
     // ⚠ 再往上放（原版抓包 142 人）不能继续整包下发，要先把好友页改成分页/懒加载。
@@ -363,13 +363,8 @@ module.exports = {
       ok: true, friends: list, limit: config.friendLimit, aiCount: aiRows.length, aiLimit: 10,
       // 消息页「验证消息」红点（原版 `newMsgType.hasNewValidateMessage`）：没有单独的推送，
       // 客户端每次打开消息页/好友页时读这个数。
-      requestCount: Number(db.get(
-        `SELECT COUNT(*) AS c FROM friend_requests fr
-          WHERE fr.to_id = ?
-            AND NOT EXISTS (SELECT 1 FROM one_way_hidden_accounts o
-                            WHERE o.account_id = fr.from_id AND o.block_outgoing_friend_requests = 1)`,
-        Number(ctx.account.id)
-      ).c),
+      requestCount: db.all('SELECT from_id FROM friend_requests WHERE to_id = ?', Number(ctx.account.id))
+        .filter((r) => !hiddenRequests.has(Number(r.from_id))).length,
     };
   },
 
@@ -423,7 +418,7 @@ module.exports = {
       });
       return { ok: true, accepted: true, friend: publicFrom(target.id), message: '已成功添加好友。' };
     }
-    if (oneWay.blocksOutgoingFriendRequests(me) || oneWay.hidesFromFriends(Number(target.id))) {
+    if (oneWay.blocksOutgoingFriendRequests(me, Number(target.id)) || oneWay.hidesFromFriends(Number(target.id), me)) {
       return { ok: true, pending: true, suppressed: true, message: '已发送好友申请！在其验证通过后双方即自动成为好友。' };
     }
     // 已经是好友：原版服务端也会直接回成功；这里给 `already` 让客户端换文案。
@@ -452,6 +447,7 @@ module.exports = {
 
   friendRequests(ctx) {
     oneWay.ensure();
+    const hidden = oneWay.hiddenIds('block_outgoing_friend_requests', Number(ctx.account.id));
     const rows = db.all(
       `SELECT fr.*, a.name, a.tag, p.player_id, s.level AS save_level
          FROM friend_requests fr
@@ -459,11 +455,9 @@ module.exports = {
          LEFT JOIN player_ids p ON p.account_id = fr.from_id
          LEFT JOIN saves s ON s.account_id = fr.from_id AND s.mode = ?
         WHERE fr.to_id = ?
-          AND NOT EXISTS (SELECT 1 FROM one_way_hidden_accounts o
-                          WHERE o.account_id = fr.from_id AND o.block_outgoing_friend_requests = 1)
         ORDER BY fr.created_at DESC LIMIT 50`,
       store.MODE, Number(ctx.account.id)
-    );
+    ).filter((row) => !hidden.has(Number(row.from_id)));
     const requests = rows.map((row) => ({
       messageId: String(row.id),
       accountId: Number(row.from_id),
@@ -484,7 +478,7 @@ module.exports = {
     const id = String(ctx.params.id || '');
     const request = db.get('SELECT * FROM friend_requests WHERE id = ? AND to_id = ?', id, me);
     if (!request) throw fail('NOT_FOUND', '这条好友申请不存在或已经处理');
-    if (oneWay.blocksOutgoingFriendRequests(Number(request.from_id)) || oneWay.hidesFromFriends(Number(request.from_id))) {
+    if (oneWay.blocksOutgoingFriendRequests(Number(request.from_id), me) || oneWay.hidesFromFriends(Number(request.from_id), me)) {
       db.run('DELETE FROM friend_requests WHERE id = ?', id);
       throw fail('NOT_FOUND', '这条好友申请不存在或已经处理');
     }

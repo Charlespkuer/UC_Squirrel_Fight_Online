@@ -673,7 +673,7 @@ function runRecruit({ accountId, targetAccountId, rev, idemKey }) {
   if (!meSave) { const e = new Error('还没有存档'); e.code = 'CONFLICT'; throw e; }
   const targetAccount = db.get('SELECT id, name, tag, banned FROM accounts WHERE id = ?', targetId);
   if (!targetAccount || Number(targetAccount.banned)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
-  if (oneWay.hidesFromFriends(targetId)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
+  if (oneWay.hidesFromFriends(targetId, accountId)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
   const targetRow = apprentice.rowFor(targetId);
   if (targetRow && targetRow.master_kind === 'account' && Number(targetRow.master_id) === Number(accountId)) {
     const e = new Error('已经是你的徒弟了'); e.code = 'CONFLICT'; throw e;
@@ -870,8 +870,8 @@ function runFriend({ accountId, snapshotId, rev, idemKey }) {
       attackerRev: out.rev, packet: response,
     });
     // 好友切磋也是被动事件：防守方收到消息，带快照等级与胜负，可回看防守视角录像。
-    // 单向好友 owner 的切磋不给对方留消息（对方的好友页同样看不到 owner）。
-    if (!oneWay.isFriendOwner(accountId)) {
+    // 单向好友 owner 的切磋不给对方留消息（对方的好友页同样看不到 owner）；可见配对例外。
+    if (!oneWay.isFriendOwner(accountId) || oneWay.isVisiblePair(accountId, snap.accountId)) {
       const friendDefWin = v.result.winner !== 0;
       message(snap.accountId, 'friend_spar',
         '【' + (myName || '好友') + '】找你切磋了一场（你 Lv.' + Math.max(1, Number(snap.level) || 1) + ' 的防守快照），你'

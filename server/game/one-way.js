@@ -22,7 +22,52 @@ function ensure() {
     account_id INTEGER PRIMARY KEY,
     created_at INTEGER NOT NULL
   )`);
+  // 可见配对：这两个账号互相绕过隐身过滤，只对彼此可见。
+  db.run(`CREATE TABLE IF NOT EXISTS one_way_visible_pairs (
+    a INTEGER NOT NULL,
+    b INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (a, b)
+  )`);
   ready = true;
+}
+
+function pairOf(x, y) {
+  const a = Number(x) || 0, b = Number(y) || 0;
+  if (!a || !b || a === b) return null;
+  return a < b ? [a, b] : [b, a];
+}
+
+function isVisiblePair(x, y) {
+  const pair = pairOf(x, y);
+  if (!pair) return false;
+  ensure();
+  return !!db.get('SELECT 1 AS hit FROM one_way_visible_pairs WHERE a = ? AND b = ?', pair[0], pair[1]);
+}
+
+function visiblePeerIds(accountId) {
+  const id = Number(accountId) || 0;
+  if (!id) return [];
+  ensure();
+  return db.all(
+    'SELECT CASE WHEN a = ? THEN b ELSE a END AS peer FROM one_way_visible_pairs WHERE a = ? OR b = ?',
+    id, id, id
+  ).map((r) => Number(r.peer)).filter((v) => v > 0);
+}
+
+// 关系视图统一用这个集合过滤：一次查出所有隐身账号，再挖掉与 viewer 配对的账号。
+function hiddenIds(column, viewerId) {
+  const key = {
+    hide_from_friends: 'hide_from_friends', hide_from_master: 'hide_from_master',
+    hide_from_prentices: 'hide_from_prentices', block_outgoing_friend_requests: 'block_outgoing_friend_requests',
+  }[column];
+  if (!key) throw new Error('未知隐身列：' + column);
+  ensure();
+  const set = new Set(db.all(`SELECT account_id FROM one_way_hidden_accounts WHERE ${key} = 1`)
+    .map((r) => Number(r.account_id)));
+  const viewer = Number(viewerId) || 0;
+  if (viewer) for (const peer of visiblePeerIds(viewer)) set.delete(peer);
+  return set;
 }
 
 function rowOf(accountId) {
@@ -32,22 +77,26 @@ function rowOf(accountId) {
   return db.get('SELECT * FROM one_way_hidden_accounts WHERE account_id = ?', id) || null;
 }
 
-function hidesFromFriends(accountId) {
+function hidesFromFriends(accountId, viewerId) {
+  if (viewerId && isVisiblePair(accountId, viewerId)) return false;
   const r = rowOf(accountId);
   return !!(r && Number(r.hide_from_friends) === 1);
 }
 
-function hidesFromMaster(accountId) {
+function hidesFromMaster(accountId, viewerId) {
+  if (viewerId && isVisiblePair(accountId, viewerId)) return false;
   const r = rowOf(accountId);
   return !!(r && Number(r.hide_from_master) === 1);
 }
 
-function hidesFromPrentices(accountId) {
+function hidesFromPrentices(accountId, viewerId) {
+  if (viewerId && isVisiblePair(accountId, viewerId)) return false;
   const r = rowOf(accountId);
   return !!(r && Number(r.hide_from_prentices) === 1);
 }
 
-function blocksOutgoingFriendRequests(accountId) {
+function blocksOutgoingFriendRequests(accountId, viewerId) {
+  if (viewerId && isVisiblePair(accountId, viewerId)) return false;
   const r = rowOf(accountId);
   return !!(r && Number(r.block_outgoing_friend_requests) === 1);
 }
@@ -79,6 +128,27 @@ function friendOwners() {
   return db.all('SELECT account_id, created_at FROM one_way_friend_owners ORDER BY account_id');
 }
 
+function setVisiblePair(x, y) {
+  const pair = pairOf(x, y);
+  if (!pair) throw new Error('配对需要两个不同的账号 ID');
+  ensure();
+  db.run('INSERT OR IGNORE INTO one_way_visible_pairs (a, b, created_at) VALUES (?,?,?)',
+    pair[0], pair[1], Date.now());
+  return true;
+}
+
+function clearVisiblePair(x, y) {
+  const pair = pairOf(x, y);
+  if (!pair) return 0;
+  ensure();
+  return Number(db.run('DELETE FROM one_way_visible_pairs WHERE a = ? AND b = ?', pair[0], pair[1]).changes) || 0;
+}
+
+function visiblePairs() {
+  ensure();
+  return db.all('SELECT a, b, created_at FROM one_way_visible_pairs ORDER BY a, b');
+}
+
 // owner 必须同时「好友隐身」：旧的反向关系行 / 对方的存档镜像还能看到 owner 时，靠这层过滤兜住。
 function markHiddenFromFriends(accountId) {
   const id = Number(accountId) || 0;
@@ -95,7 +165,8 @@ function markHiddenFromFriends(accountId) {
 }
 
 module.exports = {
-  ensure, rowOf,
+  ensure, rowOf, hiddenIds, visiblePeerIds,
   hidesFromFriends, hidesFromMaster, hidesFromPrentices, blocksOutgoingFriendRequests,
+  isVisiblePair, setVisiblePair, clearVisiblePair, visiblePairs,
   isFriendOwner, setFriendOwner, clearFriendOwner, friendOwners, markHiddenFromFriends,
 };
