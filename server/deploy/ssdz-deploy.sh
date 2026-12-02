@@ -199,6 +199,41 @@ sudo -n systemctl enable ssdz-backup.timer >/dev/null 2>&1 || true
 sudo -n systemctl restart ssdz-backup.timer
 echo "  定时器已启动；已开机主机上会立即补跑一次，否则开机后 5 分钟"
 
+echo "== 5.2 每日磁盘清理（脚本 + 定时器） =="
+if [ -f "$APP/server/deploy/ssdz-disk-clean.sh" ]; then
+  sudo -n install -m 755 -o root -g root "$APP/server/deploy/ssdz-disk-clean.sh" /usr/local/sbin/ssdz-disk-clean.sh
+  sudo -n tee /etc/systemd/system/ssdz-disk-clean.service >/dev/null <<'UNIT'
+[Unit]
+Description=SSDZ daily disk cleanup (logs/caches/compressed backups)
+ConditionPathExists=/var/lib/ssdz
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ssdz-disk-clean.sh
+Nice=19
+IOSchedulingClass=idle
+UNIT
+  sudo -n tee /etc/systemd/system/ssdz-disk-clean.timer >/dev/null <<'UNIT'
+[Unit]
+Description=Run SSDZ disk cleanup daily
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+RandomizedDelaySec=900
+Unit=ssdz-disk-clean.service
+
+[Install]
+WantedBy=timers.target
+UNIT
+  sudo -n systemctl daemon-reload
+  sudo -n systemctl enable ssdz-disk-clean.timer >/dev/null 2>&1 || true
+  sudo -n systemctl restart ssdz-disk-clean.timer
+  echo "  脚本已安装到 /usr/local/sbin；每天 04:30 清理（SSDZ_CLEAN_DRY=1 可干跑）"
+else
+  echo "  SKIP：包里没有 server/deploy/ssdz-disk-clean.sh（旧脚本保持不动）"
+fi
+
 echo "== 6. 清理旧包（只留当前版本） =="
 VERSION=$(/opt/node22/bin/node -p "require('/opt/ssdz/scripts/version.json').version" 2>/dev/null || true)
 if [ -n "$VERSION" ] && [ -f "$DATA/downloads/squirrel_fight_online-$VERSION.exe" ]; then
