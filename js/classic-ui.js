@@ -152,10 +152,9 @@
     24, 25, 26, 28, 29, 30, 31, 32, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
     47, 48, 49, 50, 51, 77, 78, 79, 80, 82, 87, 89, 90, 101, 102, 103, 104, 105, 106, 107,
   ]);
-  // 带版本号的那批：静态 SVG 的渐变 id 已去掉冒号（WebView 83 的 <img> 解析不到
-  // `url(#f2015:2)`，整个渐变层按黑/透明落色），换 URL 让 1 年 immutable 的旧图失效。
+  // 修改静态 SVG 后把 id 加到这里，换 URL 让 1 年 immutable 的旧图失效。
   const PROP_SVG_REV = new Set([
-    1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 16, 17, 18, 19, 38, 41, 42, 43, 44, 50,
+    1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 16, 17, 18, 19, 38, 41, 42, 43, 44, 50, 82,
   ]);
   // 没有对应矢量时的透明占位：不要回退到 PNG，也不要用空 src（会重新请求当前页）。
   const ICON_BLANK = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E';
@@ -659,7 +658,9 @@
     wrap.innerHTML = '<section class="classic-modal ' + (opts.small ? 'small-modal' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><h2 class="modal-title cartoon">' + esc(title) + '</h2>' + (closable ? '<button class="modal-close" aria-label="关闭">×</button>' : '') + '<div class="modal-body">' + content + '</div><div class="modal-buttons">' + orderedIdx.map((i) => btn(buttons[i].label, String(i), buttons[i].cls || '')).join('') + '</div></section>';
     $('#ui').appendChild(wrap);
     const previousFocus = document.activeElement;
+    const disposeButtons = [];
     const close = () => {
+      disposeButtons.forEach((dispose) => dispose());
       wrap.remove();
       if (previousFocus && previousFocus.isConnected) previousFocus.focus({preventScroll:true});
       // 弹窗开着时 promptLevelUpChoices() 会直接返回；关掉后补一次，
@@ -674,7 +675,18 @@
     const closeBtn = $('.modal-close',wrap);
     if (closeBtn) closeBtn.onclick = close;
     const map = {};
-    buttons.forEach((b,i) => { map[i] = () => { if (b.close !== false) close(); if (b.run) b.run(); }; });
+    const vectorSymbols = { '返回': '3644', '取消': '4419', '确定': '4399', '确认': '4399' };
+    buttons.forEach((b, i) => {
+      map[i] = () => { if (b.close !== false) close(); if (b.run) b.run(); };
+      const symbol = b.svgSymbol || vectorSymbols[b.label];
+      if (!symbol) return;
+      const button = $('.modal-buttons button[data-action="' + i + '"]', wrap);
+      if (!button) return;
+      disposeButtons.push(mountVectorButton(button, symbol, b.label, null, b.cls, {
+        decorative: true,
+        bundle: symbol === '3644' ? 'tags-daoju.json' : 'tags-social-dialog.json',
+      }));
+    });
     bind(wrap,map);
     $('.modal-buttons button',wrap)?.focus({preventScroll:true});
     if (!opts.locked) promptLevelUpChoices();
@@ -1356,18 +1368,21 @@
     return { items: slice, page, pages };
   }
 
-  let wsIcons = null, wsIconsTried = false;
+  let wsIcons = null, wsIconsPromise = null;
+  function loadWsIcons() {
+    if (wsIconsPromise) return wsIconsPromise;
+    const pending = window.SfRender && SfRender.loadTable
+      ? SfRender.loadTable('weapon-skill-icons.json')
+      : fetch('images/ssfight/ui/weapon-skill-icons.json').then((r) => (r.ok ? r.json() : {}));
+    wsIconsPromise = Promise.resolve(pending).then((table) => {
+      wsIcons = table || {};
+      if (window.SfStatus && SfStatus.refresh) SfStatus.refresh();
+      return wsIcons;
+    }, () => { wsIcons = {}; return wsIcons; });
+    return wsIconsPromise;
+  }
   function wsIconOf(kind, id, locked) {
-    if (!wsIconsTried) {
-      wsIconsTried = true;
-      // 同步 XHR：这张表只有几 KB，而且 `catalogInfo` 是同步接口（调用方在渲染循环里）。
-      try {
-        const x = new XMLHttpRequest();
-        x.open('GET', 'images/ssfight/ui/weapon-skill-icons.json', false);
-        x.send();
-        if (x.status === 200 || x.status === 0) wsIcons = JSON.parse(x.responseText);
-      } catch (e) { wsIcons = null; }
-    }
+    if (!wsIcons) loadWsIcons();
     const row = wsIcons && wsIcons[kind] && wsIcons[kind][id];
     if (!row) return null;
     if (locked) return row.locked ? String(row.locked) : String(row.id);
@@ -1872,12 +1887,7 @@
     box.__fitKey = key;
     box.__fitSize = best;
   }
-  /* 页脚两颗入口（每日抽奖 / 金杯商店）是定宽胶囊：安卓回退字体比 Windows 宽 1.4~1.5 倍时，
-   * 四个字会顶到圆角甚至被裁掉半个字（上下也会顶到白圈）。按实际宽/高把字号从 26 收到 14，
-   * 放得下就保持原样（Windows 上不会触发）。 */
-  /* 页脚两颗入口（每日抽奖 / 金杯商店）是定宽胶囊。旧安卓 WebView（Chrome<100）在页面缩得很小、
-   * 字的实际像素低于约 14px 时，会把文字按 ~1.3 倍**画**出来（布局不变），四个字就顶满胶囊。
-   * 这里按「实际渲染像素」判断要不要先除一次 1.3，再按宽/高逐级收到放得下为止。 */
+  // TRAP: Chrome<100 的安卓 WebView 会在小字号下放大文字但不改布局；定宽胶囊须按实际像素预缩。
   const OLD_ANDROID_WEBVIEW = (() => {
     const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
     const m = /Android/.test(ua) && /Chrome\/(\d+)/.exec(ua);
@@ -2629,13 +2639,15 @@
     const baseFrame = Math.max(1, Number(o.frame) || 1);
     const fixedFrame = !!o.fixedFrame;
     const bundle = o.bundle || 'tags-social-dialog.json';
-    const host = document.createElement('div');
+    const host = document.createElement(o.decorative ? 'span' : 'div');
     host.className = 'sf-vector-button';
     host.style.visibility = 'hidden';
+    if (o.decorative) host.hidden = true;
     footer.appendChild(host);
+    let mountedView = null;
     const fallback = () => {
       if (host.parentNode) host.remove();
-      if (!footer.isConnected) return;
+      if (o.decorative || !footer.isConnected) return;
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'uc-button ' + (cls || '');
@@ -2644,9 +2656,10 @@
       footer.appendChild(b);
     };
     const mount = () => {
+      if (!host.isConnected) return;
       if (!window.SfRender || !SfRender.mountSymbol) { fallback(); return; }
       SfRender.mountSymbol(host, symbol, { frame: baseFrame, label: label }).then((view) => {
-        if (!footer.isConnected || !view || !view.g) {
+        if (!host.isConnected || !view || !view.g) {
           if (view) { try { view.destroy(); } catch (e) {} }
           fallback();
           return;
@@ -2661,20 +2674,37 @@
         view.g.setAttribute('viewBox', box.x + ' ' + box.y + ' ' + box.width + ' ' + box.height);
         view.g.setAttribute('preserveAspectRatio', 'xMidYMid meet');
         view.g.style.width = '100%'; view.g.style.height = '100%';
-        view.g.style.pointerEvents = 'auto'; view.g.style.cursor = 'pointer'; view.g.style.outline = 'none';
-        view.g.setAttribute('role', 'button');
-        view.g.setAttribute('tabindex', '0');
-        view.g.setAttribute('aria-label', label);
+        mountedView = view;
         host.style.width = '200px';
         host.style.height = Math.max(58, Math.round(200 * box.height / box.width * 100) / 100) + 'px';
-        host.style.visibility = '';
+        const target = o.decorative ? footer : view.g;
         const hover = (on) => {
           if (fixedFrame) return;
           try { view.gotoAndStop(on ? 2 : baseFrame); } catch (e) {}
         };
+        target.addEventListener('pointerenter', (event) => {
+          if (!target.disabled && event.pointerType !== 'touch') hover(true);
+        });
+        target.addEventListener('pointerleave', () => hover(false));
+        if (o.decorative) {
+          view.g.setAttribute('aria-hidden', 'true');
+          view.g.removeAttribute('role');
+          view.g.removeAttribute('tabindex');
+          if (window.SfUiMain && SfUiMain.toolkit) SfUiMain.toolkit.freezeDescendants(view);
+          footer.setAttribute('aria-label', label);
+          footer.classList.add('sf-modal-vector-action');
+          if (window.SfUiFeedback) SfUiFeedback.bind(footer, { shell: host });
+          host.hidden = false;
+          host.style.visibility = '';
+          return;
+        }
+        view.g.style.pointerEvents = 'auto'; view.g.style.cursor = 'pointer'; view.g.style.outline = 'none';
+        view.g.setAttribute('role', 'button');
+        view.g.setAttribute('tabindex', '0');
+        view.g.setAttribute('aria-label', label);
+        host.style.visibility = '';
         const pressed = (on) => host.classList.toggle('pressed', !!on);
-        view.g.addEventListener('pointerenter', () => hover(true));
-        view.g.addEventListener('pointerleave', () => { hover(false); pressed(false); });
+        view.g.addEventListener('pointerleave', () => pressed(false));
         view.g.addEventListener('pointerdown', (e) => {
           if (e.button != null && e.button !== 0) return;
           pressed(true);
@@ -2689,6 +2719,13 @@
     };
     if (window.SfRender && SfRender.loadExtra) SfRender.loadExtra(bundle).catch(() => {}).then(mount);
     else mount();
+    return () => {
+      if (mountedView) {
+        mountedView.destroy();
+        mountedView = null;
+      }
+      host.remove();
+    };
   }
   // 天使果实 / 恶魔果实：一次只显示 1 个随机武技（天使=学会，恶魔=遗忘）。
   // 确定在右）。点取消照样消耗果实，只是不改变武技，并把这个武技记进存档，

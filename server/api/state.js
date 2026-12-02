@@ -68,7 +68,7 @@ module.exports = {
   summary(ctx) {
     const row = store.getRow(ctx.account.id);
     if (!row) return { ok: true, save: null };
-    const summary = store.summaryOf(store.decode(row.payload));
+    const summary = store.summaryOfRow(row);
     settlement.syncIntegral(ctx.account.id, summary);
     const hidden = visibility.hiddenInfo(ctx.account.id);
     return {

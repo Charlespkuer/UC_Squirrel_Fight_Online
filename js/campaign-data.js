@@ -79,11 +79,7 @@
   const MIN_LEVEL = 20;
   const ENTRY_CUP_COST = 0;
 
-  // 每只首领的奖励表（按 2026-11 图片逐项落地）：一局仍从本表抽 3~5 份 `rollDatas`，
-  // 每份 4 个座位掷骰、点数最高者得。表内各项默认等概率；带 `weight` 的条目按权重抽
-  // （目前只有猿将狂战 weight 0.1），抽中后不重复。
-  // `setIds` 用 gearSetMap 的套装 id：仙鹤 17 / 熊猫 18 / 浣熊 19 / 犀牛 28 /
-  // 幕府 29 / 勇者 30 / 诅咒 31 / 机器猫 49 / 深海 48 / 狂战 51。
+  // 每局从奖励表抽 3~5 份，默认等概率、weight 加权且抽中不重复；setIds 对应 gearSetMap。
   const PURPLE = (sets, affixMax, label, weight) => {
     const item = { kind: 'gear', quality: 3, setIds: sets, affixMax, name: label, value: 300 };
     if (weight != null) item.weight = Number(weight);

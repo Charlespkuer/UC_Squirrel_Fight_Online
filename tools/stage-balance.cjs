@@ -1,15 +1,5 @@
-/* ============================================================
- * 关卡难度平衡测量 + 调参：用「推荐等级的随机玩家」跑三星连战。
- *
- *   node tools/stage-balance.cjs [每档场次] [关卡范围] [调参JSON]
- *
- * 调参 JSON 会在 GData 的 STAGE_DIFFICULTY 之上再叠一层（方便先试再落表）：
- *   {"hp":0.6,"power":0.8,"agility":0.95,"speed":0.95,
- *    "roleHp":[1,1,1],"rolePower":[1,1,1],"starHp":[1,1,1,1,1,1]}
- *
- * 目标：
- *   推荐等级通关率 50%~85%、低 4 级 ≤30%、高 2 级 ≥65%，且每个位置单场胜率 >35%。
- * ============================================================ */
+// node tools/stage-balance.cjs [每档场次] [关卡范围] [调参JSON]
+// 调参数组：hp/power/agility/speed、roleHp/rolePower/starHp/typeScale/alloc。
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');

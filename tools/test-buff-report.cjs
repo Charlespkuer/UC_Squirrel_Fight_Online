@@ -88,11 +88,6 @@ function playOne(c, win) {
   return Tower.reportBattle('endless', token, win !== false, 1, null);
 }
 const byName = (rep, name) => (rep.collected || []).filter((x) => x.name === name);
-const histOf = (rep, name) => (rep.history || []).filter((e) => {
-  const id = e.id;
-  return id === name || (byName(rep, name).some((x) => x.id === id));
-});
-
 const cases = [];
 function test(name, fn) { cases.push([name, fn]); }
 

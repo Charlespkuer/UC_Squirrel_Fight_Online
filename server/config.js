@@ -109,8 +109,6 @@ const config = {
   campaignMatchWaitMs: int(process.env.CAMPAIGN_MATCH_WAIT_MS, 5 * 60 * 1000, 5000, 3600000),
   // 随机匹配立即开打：助战座位抽 3 个（等级相近的玩家快照，抽不到就人机）。
   campaignRandomTeammates: int(process.env.CAMPAIGN_RANDOM_TEAMMATES, 3, 1, 7),
-  // 兼容旧环境变量；新逻辑不再按“到点少人开打”。保留字段只为旧部署脚本不报错。
-  campaignFillMs: int(process.env.CAMPAIGN_FILL_MS, 45000, 5000, 600000),
   campaignTicketProp: int(process.env.CAMPAIGN_TICKET_PROP, 87, 0, 9999),
   campaignDiceMax: int(process.env.CAMPAIGN_DICE_MAX, 100, 1, 100000),
   campaignHouseCut: Number(process.env.CAMPAIGN_HOUSE_CUT || 0.1),

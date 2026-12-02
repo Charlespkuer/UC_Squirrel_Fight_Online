@@ -28,8 +28,7 @@
   const STATU_ICON_SYMS = new Set([7640, 7641, 7642, 7645, 7647, 7649, 7653, 7656,
 
     5940, 5952, 5956]);
-  // 每颗图标的正字帧（两帧互为镜像，`showReverse` 就是按左右选一帧）。
-  // ⚠ 各颗的约定并不一致，逐帧独立渲染核对（2026-10-17 复核；2026-11 再核）：
+  // 图标正字帧按元件逐帧核对，两帧互为镜像，showReverse 按左右选择。
   const STATU_ICON_FRAME = { 7640: 1, 7641: 1, 7642: 1, 7645: 1, 7647: 1, 7649: 1, 7653: 1, 7656: 1,
     5940: 1, 5952: 1, 5956: 1 };
 
@@ -685,8 +684,7 @@
     12: 19, 13: 23, 14: 24, 15: 25, 16: -1, 17: -1, 18: 26, 19: 29, 20: 30,
     21: -1, 22: 32, 23: -1, 24: -1, 25: 35, 26: -1, 27: -1, 28: -1, 29: 39, 30: 40, 31: -1, 32: -1,
   };
-  // 原版出手动画里真的握着这一拍用的那把武器，靠的还是"帧脚本"：
-  // ⚠ 复刻以前一条都没接，于是近战一律停在容器第 1 帧 = 方天画戟、投掷一律第 1 帧 = 死老鼠：
+  // 武器容器帧号必须与当前武器一致，不能停在默认第 1 帧。
   const MELEE_WEAPON_ART = { sym: 5734, frames: { 1: 1, 2: 2, 3: 3, 4: 4, 11: 5, 12: 6, 15: 7, 16: 8, 17: 9 } };
   const THROW_WEAPON_ART = { sym: 5776, frames: { 5: 1, 6: 2, 7: 3, 8: 4, 9: 5, 10: 6, 13: 7, 14: 8 } };
 
@@ -713,8 +711,7 @@
     if (root.nodes) for (const rec of root.nodes.values()) if (rec && rec.clip) eachClipTree(rec.clip, fn);
     for (const c of root.__attached || []) eachClipTree(c, fn);
   }
-  // 给武器美术拨型号帧 / 真化外发光，并处理它身上那两层闪电（5649 / 5660）。
-  // ⚠ 5649 / 5660 是 5 帧的辉光/闪电叠层，原版靠父级放置的 `cx` 染成
+  // 武器美术按等级切换型号、真化辉光与 5649/5660 闪电叠层。
   function paintWeaponArtClip(clip, fighter) {
     if (!clip || !clip.tag) return;
     const sid = Number(clip.tag.id);
@@ -755,8 +752,7 @@
     if (r.action === 'rest' || r.action === 'stunned') return { frame: 11 };
     return { frame: 1 };
   }
-  // 防御技能（`useSkillDefense` / `Player.specialEffect` 的 `defenseSkillId`）。
-  // ⚠ 龟甲术（7）与绝对防御（16）各有一档真形态：`Squirrel.useSkillDefense` 里按
+  // 龟甲术与绝对防御各有真形态帧。
   const DEFENSE_SKILL_FRAME = { 6: 1, 7: 2, 16: 3 };
   const DEFENSE_SKILL_TRUE_FRAME = { 7: 4, 16: 5 };
 
@@ -765,8 +761,7 @@
     if (Number(lvl) > 10 && DEFENSE_SKILL_TRUE_FRAME[k]) return DEFENSE_SKILL_TRUE_FRAME[k];
     return DEFENSE_SKILL_FRAME[k];
   }
-  // 这一回合要给受击方飘哪一颗状态图标 —— 返回 `Player.specialEffect()` 的 statu 档位。
-  // ⚠ 2026-11 用户口径："给敌人施加 debuff 的时候飘的 debuff ui 是错误的 ui"。原因就是这里
+  // 状态图标由本回合实际减益类型决定。
   function effectStatu(r) {
     if (r.stunApplied || r.freezeApplied) return 4;
     const stat = r.debuffStat || (/力量/.test(r.debuffText || '') ? 'power'
@@ -1489,7 +1484,7 @@
 
     const mc = (holder && holder.__hero) || (slot && slot.byName('playerMc')) || null;
     const statu = holder && holder.byName('statu');
-    // ⚠ "倒过了没有"必须放在闭包变量里：`api` 的字面量里曾经同时有 `dead: false`
+    // 死亡状态只保存在闭包里，不能由 api 字面量重复初始化。
     let isDead = false;
     const campaign = !!(holder && holder.__campaign);
     const api = {
@@ -1515,8 +1510,7 @@
       // 每次换帧后重贴一遍装备的兜底入口（正常路径由 `onClip` 在建树那一刻接管）。
       dress() { if (mc) dressTree(mc, side); },
       setStatu(code) { api.statuCode = code; },
-      // `Player.specialEffect()`：把这一拍中的状态图标从自己头顶升起来。
-      // ⚠ 复刻以前是裸 `play(statu, 2)`：渲染器的节拍器会一直循环它，图标升上去又从头来，
+      // 状态图标只播放一次，不能交给循环节拍器。
       specialEffect() {
         const icon = STATU_ICON[api.statuCode];
         api.statuCode = 0;
@@ -1888,8 +1882,7 @@
   }
   const FIGHT_CORE_FILE = 'tags-fight-core.json';
   const fightChunkFile = (sym) => 'tags-fight-' + String(sym) + '.json';
-  /* 本场可能出现的攻击动作：服务端录像里的每一拍 + 双方武器/技能/幻兽的静态可能。
-   * 只加载这些动作包，核心包（受击/闪避/防御技/HUD/战果）常驻。 */
+  /* 有完整录像时只加载实际回合；战前预选才按双方面板静态预算。 */
   function fightAttackSymbols(o) {
     const syms = new Set();
     const addFrame = (frame) => {
@@ -1897,14 +1890,15 @@
       if (acts && acts.sym) syms.add(String(acts.sym));
     };
     addFrame(1); addFrame(11);
-    const rounds = (o && o.result && Array.isArray(o.result.rounds)) ? o.result.rounds : [];
+    const hasReplay = !!(o && o.result && Array.isArray(o.result.rounds));
+    const rounds = hasReplay ? o.result.rounds : [];
     for (const r of rounds) addFrame(attackPlan(r).frame);
-    for (const f of [o && o.me, o && o.foe]) {
+    if (!hasReplay) for (const f of [o && o.me, o && o.foe]) {
       if (!f) continue;
       for (const w of (Array.isArray(f.weapons) ? f.weapons : [])) addFrame(RANGED.has(Number(w && w.id)) ? 3 : 2);
       for (const s of (Array.isArray(f.skills) ? f.skills : [])) {
         const pair = SKILL_ATTACK_FRAME[Number(s && s.id)];
-        if (pair) { addFrame(pair[0]); addFrame(pair[1]); }
+        if (pair) addFrame(pair[Number(s && s.level) > 10 ? 1 : 0]);
       }
       for (const p of hudPetList(f)) addFrame(29 + Number(p.id));
     }
@@ -2167,9 +2161,7 @@
     }
   }
 
-  // `boom(mc, num)`（`MainMovie.as:15710`）：幸运一击的多球分裂。
-  // · `count = currentRound.boomCount`（协议第 15 字段；`sprite7850` 的 `mc.attacks.attack.count`）；
-  // ⚠ 原来这里根本不做分裂：伤害一次飘完、也没有多出来的球（第 257 批自标的「功能缺口」）。
+  // 幸运一击按 boomCount 分裂多球，并拆分总伤害。
 
   const BOOM_BALL_JITTER = { xMin: 10, xSpan: 50, ySpan: 60 };
 
@@ -2875,7 +2867,7 @@
     if (aborted()) return;
     applyHp(rec, r, { final: true });
     settlePractice(rec);
-    // ⚠ 收尾的这次 `applyHp` 也必须重画血条：以前只写 `rec.hps` / `blood.leftBlood`，
+    // 收尾写血后必须同步刷新 HUD。
     if (rec.hud) refreshBlood(rec.hud);
 
     const fakeSide = r.fakeDie ? Number(r.fakeDieSide == null ? def : r.fakeDieSide) : -1;
@@ -2890,9 +2882,7 @@
     await wait(ROUND_GAP);
   }
 
-  // `attackBack()` + `beBttackBack()`：反击那一路（`Squirrel.as:369` / `MainMovie.as:6418`）。
-  // 原版顺序：受击方的 `attackback`(6516) 放到第 5 帧 → 出手方 `reduceBlood(harmToSelf, 5)`
-  // ⚠ 0 伤害的反击也不能播「被闪避」（2026-11-06 用户反馈，无尽塔 1.1.5 实拍，同步单机版）：
+  // 反击不可闪避；0 伤害按格挡演出，不能播闪避。
   async function runCounter(rec, r, att, def, attacker, defender, aborted) {
     let done = false, reaction = null, reactionStarted = false;
 
@@ -3342,9 +3332,7 @@
     }
     if (revealedText && label) setText(revealedText, '恭喜你获得' + label);
 
-    // 翻奖之后要等玩家点一下才继续（原版 `state == 5` 按 fire → `setState(2)`）。
-    // ⚠ 用户 2026-11 口径："开宝箱后的界面不许自动回退到随机挑战页" —— 不再挂 3.2s 兜底
-    // 定时器，必须由玩家点「确定」或点这一层其它位置才继续。
+    // 翻奖后必须等玩家点击继续，不能自动退回挑战页。
     await new Promise((resolve) => {
       let done = false;
       const finish = () => { if (done) return; done = true; resolve(); };
@@ -3356,9 +3344,7 @@
           if (inConfirm(event && event.target)) return;
           finish();
         });
-        // 安卓 WebView 在 SVG 变换层上偶尔不补发合成 click（项目里 iOS 的同类问题
-        // `js/touch-fallback.js`）。宝箱页不能只靠 click：这里再给整层补一条
-        // touchend —— 点画面其它位置一样继续，正好保留"必须玩家点一下"的原意，
+        // TRAP: WebView 在 SVG 变换层可能不补发 click，必须保留 touchend 入口。
         let tap = null;
         g.addEventListener('touchstart', (event) => {
           const pt = event.touches && event.touches[0];

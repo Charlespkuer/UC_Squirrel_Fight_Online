@@ -59,10 +59,12 @@ const excluded = /(?:^|\/)(?:_reference|references|\.bak-upscale|node_modules|\.
  * ⚠ 轻壳的**文件白名单**在 `src-tauri/src/shell.rs`（ALLOWED_DIRS / ALLOWED_FILES），
  *   与这里的 `allowed` 是同一套口径 —— 改一边就要改另一边。 */
 const ONLINE_EXCLUDED_FILES = new Set(['js/battle.js', 'js/debug.js', 'js/tauri-bridge.js', 'css/debug.css',
-  'images/ssfight/ui/tags-fight.json']);
+  'images/ssfight/ui/tags-fight.json',
+  'images/ssfight/ui/bitmap/7691_0.hd.jpg', 'images/ssfight/ui/bitmap/3860_0.hd.jpg']);
 const ONLINE_EXCLUDED_DIRS = ['images/ui/screens/', 'images/battle/bg/'];
+const ONLINE_MAINTENANCE_FILE = /^images\/ssfight\/ui\/(?:[^/]+-manifest\.json|manifest\.json|elements\.json|symbol-index\.json|textfields-index\.json)$/;
 function onlineExcluded(name) {
-  if (ONLINE_EXCLUDED_FILES.has(name)) return true;
+  if (ONLINE_EXCLUDED_FILES.has(name) || ONLINE_MAINTENANCE_FILE.test(name)) return true;
   return ONLINE_EXCLUDED_DIRS.some((prefix) => name === prefix.slice(0, -1) || (name + '/').startsWith(prefix));
 }
 const sources = [];

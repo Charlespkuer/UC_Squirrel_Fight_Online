@@ -306,16 +306,8 @@
     } catch (e) {}
     return o;
   }
-  // 每个部位的「画稿自身偏移」（局部单位，不是舞台单位）：锚点定下来之后，
-  // ⚠ 2026-10 结论：上一批那两条"按部位/按装备"的偏移（type0 = [40,6]、117 = [-33,6]）
-  const GEAR_OFFSET_BY_ID = {};
-  const GEAR_OFFSET = { 0: [0, 0], 1: [0, 0], 2: [0, 0], 3: [0, 0] };
-  function gearOffset(type, gearId, go) {
-    if (go && go.odx != null) return [Number(go.odx), Number(go.ody || 0)];
-    const byId = GEAR_OFFSET_BY_ID[Number(gearId)];
-    if (byId) return byId;
-    const o = GEAR_OFFSET[type] || [0, 0];
-    return (o[0] || o[1]) ? o : null;
+  function gearOffset(go) {
+    return go && go.odx != null ? [Number(go.odx), Number(go.ody || 0)] : null;
   }
 
   function attachWears(mainView, plan, host) {
@@ -946,9 +938,7 @@
     hit.style.height = (((y1 - y0) / hs) + 4) + 'px';
   }
 
-  // 把按钮接上复刻版的动作 + 原版 showButton 的悬停选中态（MainMovie.as:5804-5835：
-  // 映射成鼠标悬停。绝不能让按钮元件自己播放：那 2 帧来回切就是用户看到的"图标闪烁"。
-  // ⚠ 2026-10 用户口径（第一百四十六批）：选中帧里的装饰动画要照原样播。
+  // 按钮只切选中帧，装饰动画单独播放，不能让整个按钮循环播放。
   function wireButtons(view) {
     const main = view.byName('main');
     if (!main) return;
@@ -991,9 +981,7 @@
     wireActivityButton(view);
     warmActivityBundle();
   }
-  // 「消息」红点（new）
-  // 这个"看到哪了"记在存档里（`State.msgSeenAt`，见 js/state.js 的 normalizeSave）。
-  // ⚠ 2026-10 用户口径：以前记在 localStorage，必须改掉。
+  // 消息已读位置记在 State.msgSeenAt，不写 localStorage。
   function newestMessageAt() {
     try {
       const list = (window.State && State.battleHistory) ? State.battleHistory() : [];
@@ -1021,8 +1009,7 @@
   }
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  // 量一次并记住（用常态帧的包围盒）：悬停帧可能更大，跟着变会让点击区忽大忽小、边缘发飘。
-  // ⚠ 这里存的是 `{x,y,w,h}`；`addHitArea` 必须按同一套键名读 —— 2026-10 之前两边一个读
+  // CONTRACT: 热区与 addHitArea 共用 {x,y,w,h}，按常态帧缓存，避免悬停时改变尺寸。
   function measureArtwork(clip) {
     const host = clip.getContentHost ? clip.getContentHost() : clip.g;
     const hits = Array.from(host.querySelectorAll('rect[data-hit]'));
@@ -1523,12 +1510,11 @@
     '我要当超级松鼠，享受特权~',
     '想要极品装备和超强道具，就去参加天梯赛！',
     '带我去挑战木头人，看看我有多强！',
-    // ⚠ 下面这条不是原版 wordsArray（原版 19 条到上一条为止）：用户 2026-11 点名加的一条，
+    // 最后一条是联机额外提示，不属于原版 wordsArray。
     '本复刻版本的作者在github上人称Charlespkuer哦',
   ];
 
-  // `squirrelTalk()` 的复刻：把 3704 挂到 `main` 的 (107,24)、停在气泡那帧并先藏起来。
-  // ⚠ 为什么气泡不挂在 main 里（2026-11-05 用户口径「对话框提示要能遮住药丸提示」）：
+  // 对话气泡挂到页面顶层，确保覆盖药丸提示。
   async function initTalkBoard(view, container) {
     const main = view && view.byName ? view.byName('main') : null;
     const me = main && main.byName ? main.byName('myself') : null;
@@ -1721,7 +1707,7 @@
 
           if (clip.g && clip.g.setAttribute) clip.g.setAttribute('slot', String(clip.tag.id));
           const go = gearOpts();
-          const off = gearOffset(p.type, p.gearId, go);
+          const off = gearOffset(go);
           // 锚点：`'none'` = 按"容器原点对齐挂点原点"落地（原版 attachBitmap 的语义，见 gearOpts），
           // 这时不能把 'none' 传进 anchorToBBox —— 它只认 center/bottom/topleft，
           const anchor = (!go.anchor || go.anchor === 'none') ? null : go.anchor;
@@ -2054,16 +2040,11 @@
 
   const VILLAGE_PILL_OF = {};
   for (const [pill, act] of Object.entries(VILLAGE_BUTTONS)) VILLAGE_PILL_OF[act] = pill;
-  // 带 CSS 悬停/按下动效的村庄元件：四个地点胶囊 + 「回家」，以及四处立绘。
-  // ⚠ 用途分两档（别混）：胶囊 / 「回家」那几颗的"常态/选中"两帧是静态图，
-  // CSS 那记微放大就是它们唯一的悬停动效；四处立绘则是真有多帧动画的（见下），
+  // 胶囊与回家只切静态帧并做 CSS 反馈；四处立绘可播放自身多帧动画。
   const VILLAGE_POP_TARGETS = {};
   for (const n of Object.keys(VILLAGE_BUTTONS)) VILLAGE_POP_TARGETS[n] = 1;
   for (const n of Object.keys(VILLAGE_MC_ACTIONS)) VILLAGE_POP_TARGETS[n] = 1;
   VILLAGE_POP_TARGETS.mainButton = 1;
-  // 这些立绘是状态帧（祭坛/幻兽/神迹的等级外观，征战的开/关），原版是
-  // ⚠ 用户 2026-10 进一步澄清："鼠标移动到 ui 上的时候会播放连续的 ui 变化图像，但这个图像
-
   // 正在放自带动画的村庄元件（= 立绘 mc1/mc3/mc4/mc5）。
   // ⚠ 用实例而不是名字做键：`popWrap` / 换帧都会重建 `<g>`，但 `MovieClip` 实例是稳定的。
   const villagePlaying = new Set();
@@ -2075,7 +2056,7 @@
   const REPAIR_AT = {
     mc1: { x: 450, y: 250, scale: 1 },
     mc3: { x: 190, y: 120, scale: 0.7 },
-    mc4: { x: 400, y: 100, scale: 1 },
+    mc4: { x: 360, y: 100, scale: 1 },
   };
   let repairBundle = 0;
   let repairBundlePromise = null;

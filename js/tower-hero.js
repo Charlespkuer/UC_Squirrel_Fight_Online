@@ -106,7 +106,7 @@
     for (const kind of ['weapon', 'skill']) {
       mapOf(kind).each((key, def) => {
         const id = Number(def && def.id || key);
-        if (!(id > 0) || !def || !GData.canLearn(kind, id, 90)) return;
+        if (!(id > 0) || !def || !GData.canLearn(kind, id)) return;
         out.push({ kind, id, name: String(def.name || ''), desc: String(def.remark || '') });
       });
     }

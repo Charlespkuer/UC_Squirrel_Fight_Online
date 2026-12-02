@@ -650,7 +650,7 @@
         run.shop.layer = Math.max(1, Math.floor(Number(run.shop.layer) || Number(run.layer) || 1));
       }
 
-      // 版本变更），就地转成「留着等目标」（deferredPicks）—— 否则界面会一直弹一个 0 候选的空弹窗，
+      // 无效 pendingPick 转成 deferredPicks，避免空候选弹窗。
     parkStalePendingPick(run);
 
     if (['shop', 'checkpoint', 'sacrifice', 'patrolToll', 'patrolDiscard', 'mirror'].indexOf(run.phase) < 0) run.phase = null;
@@ -668,8 +668,7 @@
         }
         run.acqSeq = seq;
       }
-      // 削弱条目只要求是对象（老档 / 手改存档兜底）。
-      // 不要再按来源去重：2026-10 起三侠削弱是「每次大招命中各落一条、各有本层上限」，
+      // 三侠削弱按每次大招命中分别记录，不能按来源去重。
       if (run.debuffs.some((d) => !d || typeof d !== 'object')) {
         run.debuffs = run.debuffs.filter((d) => d && typeof d === 'object');
       }
@@ -835,8 +834,7 @@
     try { return !!TowerPlot.due(run); } catch (e) { return false; }
   }
 
-  // 这次清层要不要先播「献祭前」那一段（由 reportBattle 在挂 sacrifice 阶段时调）。
-  // ⚠【第八十六批修过的坑，别改回去】随机那一段的判据不能只看 `storySeen('gate20b')`：
+  // gate20b 仅首轮 20 层前且未播时触发，其余献祭从随机池选。
   function noteSacrificeStory(run) {
     if (!run) return null;
     const firstTime = !storySeen('gate20b') && D().cycleLayer(run.layer) <= 20;
@@ -863,22 +861,16 @@
 
   function notePatrolResultStory(run, won) {
     if (!run) return null;
-    // 失败时记一笔「前半段已经挂过」——`patrolFailB` 用它决定要不要接后半段。
-    // ⚠ 不能改用 `storySeen('patrolFailA')`：那两段是「每次都播」的（`once:false`），
-    // 播完不会写进存档的 seen 表，用 seen 判的话后半段永远播不出来（实测：巡逻失败只播了
+    // patrolFailA/B 是 once:false，后半段必须依据 patrolFailStoryAt，不能查 storySeen。
     if (!won) run.patrolFailStoryAt = Math.max(1, Math.floor(Number(run.layer) || 1));
     return setRunStory('endless', won ? 'patrolWin' : 'patrolFailA');
   }
-  // 巡视失败：交出藏品之后那一段（`patrolFailB`）。
-  // ⚠ 前半段还没挂过时（比如玩家中途关掉页面又回来、直接把增益交了），这里就不硬塞后半段。
-  // ⚠ 判据是这一局记的 `patrolFailStoryAt`，不是 `storySeen('patrolFailA')`：
+  // 只有本局挂过 patrolFailA 才能接 patrolFailB。
   function notePatrolTollDoneStory(run) {
     if (!run || !run.patrolFailStoryAt) return null;
     return setRunStory('endless', 'patrolFailB');
   }
-  // 整百层三连战的段间剧情：打完第 1 场 → `x00b`，第 2 场 → `x00c`，第 3 场 → `x00win`。
-  // 所以段间这几段必须先把 stage 推到 ≥ 2，否则界面开下一场时会先播王庭那两段。
-  // ⚠ 判据用 `run.x00stage` 自己（每一层进入整百层时归零），不再看 `storySeen`：
+  // 整百层段间剧情必须推进 x00stage，避免下一场前重播王庭剧情。
   function noteX00BetweenStory(run) {
     if (!run || !Array.isArray(run.plan)) return null;
     const last = run.plan.length - 1;
@@ -960,10 +952,8 @@
       plan.push(boss);
       if (layer % 10 === 0) plan.push({ kind: 'warlord', id: 'warlord', _layer: layer, _salt: salt });
     }
-    // 「巡逻」替换（2026-10 第六十二批）：40 层之后、每个 10 层区块挑一层（x0/x5 除外），
-    // ⚠ 「巡逻 / 巡视」是无尽塔专属（2026-10 用户口径：挑战塔不要巡视事件）：
+    // 巡逻只替换无尽塔已有场次，不增加战斗场数。
     if (endlessMode && !opts.skipPatrol && D().isPatrolLayer(layer, salt)) {
-      // · 被换掉的那一场不再出现（战斗场数不变 —— 这就是「替换」而不是「新加」）。
       const seed = (Math.max(1, Math.floor(Number(layer) || 1)) * 6151 + Math.abs(Math.floor(Number(salt) || 0)) * 3571) % 100003;
       const at = Math.abs(seed) % plan.length;
       const victim = plan[at];
@@ -2271,14 +2261,6 @@
     return { ok: true, list: list, skills: skills, heroMode: isHeroRun(run), blade: bladeInfoOf(run) };
   }
 
-  // 勇者武技的显示名：与状态页同一来源（State.skillInst），取不到就退回编号。
-  function heroSkillNameOf(id) {
-    try {
-      const inst = window.State && State.skillInst ? State.skillInst(Number(id)) : null;
-      if (inst && inst.name) return String(inst.name);
-    } catch (e) {}
-    return '技能 ' + Number(id);
-  }
   function heroSkillLevelText(level) {
     const lv = Math.max(1, Math.round(Number(level) || 1));
     return lv > 10 ? '真' + (lv - 10) + '级' : lv + '级';
@@ -2616,8 +2598,7 @@
 
     if (mode === 'endless' && !previewRun) autoPlayStory(run);
     const built = buildFoe(mode, run.layer, entry, run.salt, isLastBattle);
-    // 1~5 层早段修正（2026-10-29 勇者 10%；2026-11-09 两种无尽剧本通用再降 5%）：
-    // 放在 buildFoe 之后、所有敌方削弱（E07/E11 / 威慑）之前，乘区顺序不影响结果。
+    // 1~5 层修正放在 buildFoe 后、其它敌方削弱前。
     const earlyLayer = Math.max(1, Math.floor(Number(run.layer) || 1));
     if (isHeroRun(run) && earlyLayer <= HERO_EARLY_FOE_LAST_LAYER) {
       const foe = built.foe;
@@ -2750,12 +2731,8 @@
       const initHp = Math.max(1, Math.min(baseMaxHp, hpAbsOf(run, baseMaxHp)));
       me.hp = Math.max(1, Math.min(maxHp, initHp));
       if (!(Number(run.hpAbs) > 0)) run.hpAbs = me.hp;
-      // 「开战回血」类（补给 N08 / 战斗续航 C16·C17）：本场第一回合回复 X% 最大生命。
-      // 「最大生命」用本场算出的 me.maxHp 作基准（含局内上限加成、固定值成长与空血上限）。
-      // 位置很关键：必须放在「按 baseMaxHp 裁进场血」之后，否则回血会被再裁一次、
-      // 枯泉·涸井（trialDry）「封死对手的一切治疗」：开战回血也要封。
-      // 这段发生在战斗准备阶段，早于 sim 把 def.healMul 归零，所以必须在这里拦一道 ——
-      // 否则 C04/C16/C17 的开战回血会绕过封疗（用户报「枯泉没生效」的主因之一）。
+      // 开战回血按本场 maxHp 计算，且必须在进场裁血后执行。
+      // trialDry 在 Sim 前封疗，因此这里也必须检查。
       const foeSealsHeal = !!(D().mechSealsHeal && D().mechSealsHeal(built && built.foe && built.foe.mech));
       if (agg.startHealPct > 0 && me.maxHp > 0 && !foeSealsHeal) {
         const beforeHeal = me.hp;
@@ -4916,8 +4893,7 @@
       if (m.agilityMul) foe.agility = Math.max(1, Math.round(foe.agility * (1 + m.agilityMul * k)));
       if (m.speedMul) foe.speed = Math.max(1, Math.round(foe.speed * (1 + m.speedMul * k)));
       if (m.maxHpMul) { foe.hp = Math.max(1, Math.round(foe.hp * (1 + m.maxHpMul * k))); foe.maxHp = foe.hp; }
-      // ⚠ 暴击 / 减伤这类只能从 mods 读（见 sim 的 critChance 与 applyDamage），
-      // 写成 foe.critBonus / foe.takenMul 这种裸字段根本没人读 —— 2026-10 第八十二批顺手修掉：
+      // 暴击与减伤必须写 foe.mods，Sim 不读裸字段。
       foe.mods = foe.mods || {};
       if (m.critBonus) foe.mods.critBonus = Math.max(0, Number(foe.mods.critBonus) || 0) + m.critBonus * k;
       if (m.takenMul) foe.mods.takenMul = combineTakenMul(foe.mods.takenMul, m.takenMul * k);
@@ -5099,8 +5075,7 @@
   // 「获得这个增益时」立刻要结算的东西（新增与叠加两条路径都要走）。
   // · 生命上限增益：按字面「回复等量生命」—— 新上限比旧上限多出来的部分补进当前血量
   function applyBuffOnAcquire(run, buff) {
-    // 天命所归（C51）：2026-10 起由即时改为永久，而 permanent 不经过 applyInstant ——
-    // 所以稀有度加成必须在「获得时」写进 run.rarityBoost（数量就是本局的加成层数）。
+    // 永久增益的稀有度加成在获得时累计到 run.rarityBoost。
     if (buff.mods && buff.mods.rarityBoost) {
       run.rarityBoost = Math.max(0, Math.floor(Number(run.rarityBoost) || 0)) + 1;
     }
@@ -5143,8 +5118,6 @@
       run.shopDiscount = Math.max(0, Math.floor(Number(run.shopDiscount) || 0)) + 1;
       run.shopDiscountPct = Math.max(Number(run.shopDiscountPct) || 0, Number(buff.mods.shopDiscount) || 0);
     }
-    // E01「立即进货」不再往 run 上写缓存：它的效果（战后开店 + 5 折）由
-
     if (buff.mods && buff.mods.healOnGainPct) {
       healAbs(run, Number(buff.mods.healOnGainPct) * globalMul(run) * healBonusMul(run), currentMaxHp(run));
     }
@@ -5154,9 +5127,7 @@
     run.acqSeq = Math.max(0, Math.floor(Number(run.acqSeq) || 0)) + 1;
     return run.acqSeq;
   }
-  // 同名增益可以并排占多个背包栏位（任务3 起），于是「同名」不再等于「同一条」：
-  // · 不同叠层类的同名件各有各的层数，不能互相借用；
-  // · 虚空铭文附魔只作用于被点的那一条，不能把同名的另一条也标成「已附魔（不占位）」。
+  // 同名增益按 uid 分别记录层数与附魔。
   function nextUid(run) {
     run.rowUidSeq = Math.max(0, Math.floor(Number(run.rowUidSeq) || 0)) + 1;
     return run.rowUidSeq;
@@ -5779,22 +5750,15 @@
   }
 
 
-  function dynamicTierWeightsBy(baseTier, run, list, weightOfFn) {
+  function dynamicTierWeights(baseTier, run, list) {
     const base = Array.isArray(baseTier) && baseTier.length ? baseTier : D().RARITY_WEIGHTS;
-    if (D().TIER_DYNAMIC_WEIGHTS === false) return base.slice();
-    const includeStatic = D().TIER_AVG_INCLUDES_STATIC === true;
-    const fn = typeof weightOfFn === 'function' ? weightOfFn
-      : (includeStatic ? buffWeightOf : buffDynamicPenaltyOf);
     const sum = [0, 0, 0, 0], n = [0, 0, 0, 0];
     for (const b of list || []) {
       const r = Math.max(0, Math.min(3, Math.floor(Number(b && b.rarity) || 0)));
-      const m = fn(run, b);
+      const m = buffDynamicPenaltyOf(run, b);
       sum[r] += Math.max(0, Number(m) || 0); n[r] += 1;
     }
     return base.map((v, r) => (n[r] > 0 ? Math.max(0, Number(v) || 0) * (sum[r] / n[r]) : 0));
-  }
-  function dynamicTierWeights(baseTier, run, list) {
-    return dynamicTierWeightsBy(baseTier, run, list, null);
   }
 
   function rollableTierWeights(weights, fallback) {
@@ -7235,9 +7199,6 @@
         mintBonusTickets: ONLINE ? runTickets.bonusTickets : 0,
 
         scale: D().endlessScaleParts(e.run.layer),
-        // 注：曾有一个 `modsOn`（「这一层还吃不吃环境 / 丢烙印 / 放弃增益」）字段。
-        // 第八十六批起这三条按 100 层一轮走、恒为成立，该字段再无判别力，
-
         shopSlots: D().endlessShopSlots(e.run.layer),
         choiceCut: D().choiceCut(e.run.layer),
         choicesPerBattle: choiceSlotsOf(e.run),

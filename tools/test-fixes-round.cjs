@@ -2631,8 +2631,6 @@ test('需求55：装备星标防误合误卖 / 天命所归（传奇即时）/ �
   T.abandon('endless');
 });
 
-const State_hasSkill = (S, id) => (S.state().skills || []).some((x) => Number(String(x).split(':')[0]) === Number(id));
-
 test('需求58：天象之眼剥夺全部负面环境 / 虚空铭文可重复拾取', () => {
   const c = setup();
   const TD = c.TowerData, T = c.Tower, S = c.State;

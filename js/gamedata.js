@@ -54,15 +54,18 @@
     return (n < 0 ? '-' : '') + fourSig(x) + bigUnitLabel(index);
   }
   const WS_LEVELS = [2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47, 50, 56, 62, 68];
-  // 联机版恢复旧版 53/59/65 静默发 1 本属性书；离线版保持停发，避免破坏 651 预算。
+  // 联机版在 53/59/65 级静默发 1 本属性书。
   const ATTRIBUTE_BOOK_LEVELS = window.__SSDZ_ONLINE__ ? [53, 59, 65] : [];
   function wsLimit(level) { return WS_LEVELS.filter(lv => lv <= level).length; }
-  function canLearn(kind, id, level) {
-    id = Number(id);
-    // 师父驾到只能由拜师剧情获得，不进入升级三选一、随机武技池或任何果实池。
-    if (kind === 'skill' && id === 13) return false;
-    return level >= 50 || !(kind === 'weapon' ? [16, 17] : [23, 24]).includes(id);
+  function canLearn(kind, id) {
+    // 师父驾到由师徒关系授予，普通武技池排除这一项。
+    return kind !== 'skill' || Number(id) !== 13;
   }
+
+  const ARENA_EXP = Object.freeze([150, 100, 50, 30]);
+  const ARENA_HATCH = Object.freeze([40, 35, 30, 25]);
+  const ARENA_FRAGMENT_SHARDS = Object.freeze([8, 6, 4, 3]);
+  const ARENA_ENTRY_COST = 30;
 
   function passiveBonus(id, level) {
     id = Number(id);
@@ -97,16 +100,7 @@
   function stageEnemyCount(stageId) { const t = stageTypeOf(stageId); return t && t.enemies ? t.enemies : 3; }
   function isSuperStage(stageId) { return !!(stageTypeOf(stageId) && stageTypeOf(stageId).super); }
 
-  const STAGE_NPC_HP = [[243, 292, 438], [262, 314, 471], [280, 336, 504], [335, 402, 603], [400, 479, 719], [501, 601, 901]];
   const STAGE_NPC_EXP = [[3, 4, 18], [3, 4, 19], [3, 4, 20], [3, 4, 21], [3, 4, 22], [3, 4, 23]];
-
-  const STAGE_DIFFICULTY = Object.freeze({ hp: 0.85, power: 0.88, agility: 0.96, speed: 0.96 });
-
-  const STAGE_NPC_STAT_FIX = Object.freeze({
-    16: [{ power: 25, agility: 24, speed: 25 }, { power: 30, agility: 28, speed: 29 }, { power: 46, agility: 43, speed: 45 }],
-    17: [{ power: 28, agility: 27, speed: 28 }, { power: 33, agility: 31, speed: 32 }, { power: 52, agility: 48, speed: 50 }],
-    18: [{ power: 31, agility: 30, speed: 31 }, { power: 36, agility: 34, speed: 35 }, { power: 58, agility: 54, speed: 56 }],
-  });
   const STAGE_REWARD_MULT = 1;
   const STAGE_GOLD_MULT = 1;
   const STAGE_FRAGMENT = Object.freeze({ base: 0.42, perStar: 0.03, min: 2, max: 5, tierUp: 0.72 });
@@ -121,8 +115,6 @@
   const BLUE_SHARD_DROP_MUL = 0.85;
   const stageScale = (value, factor) => Math.max(1, Math.round(Number(value) * factor));
 
-
-  const STAGE_USE_LEVEL_MODEL = true;
   const STAGE_LEVEL_BAND = Object.freeze([[10, 15], [15, 20], [20, 25], [30, 35], [35, 40], [40, 45]]);
   const STAGE_ROLE_STAT = Object.freeze([0.70, 0.78, 0.72]);
   const STAGE_ROLE_HP = Object.freeze([0.90, 1.05, 1.20]);
@@ -167,12 +159,20 @@
     23: { mode: 'extra', values: [10, 10, 10, 10, 10], key: 'luckyBase', text: '将再提高10点基础伤害' },
     24: { mode: 'extra', values: [8, 8, 10, 10, 12],   key: 'counter', text: '将再提高N%反击伤害' },
   });
+  const TRUE_SKILL_SUMS = Object.freeze(Object.keys(TRUE_SKILL_TABLE).reduce((m, k) => {
+    const row = TRUE_SKILL_TABLE[k];
+    if (row.mode === 'extra') {
+      let sum = 0;
+      m[k] = Object.freeze(row.values.map((value) => (sum += value)));
+    }
+    return m;
+  }, {}));
   // 兼容旧读取口：真5端点（绝对项取最后一档，累加项取累计值）。
   const TRUE_SKILL_5 = Object.freeze(Object.keys(TRUE_SKILL_TABLE).reduce((m, k) => {
     const row = TRUE_SKILL_TABLE[k];
     m[k] = { key: row.key, value: row.mode === 'abs' ? row.values[4]
       : row.mode === 'flat' ? row.value
-      : row.values.reduce((a, b) => a + b, 0), src: 'ssfight' };
+      : TRUE_SKILL_SUMS[k][4], src: 'ssfight' };
     return m;
   }, {}));
   // 真·武器的追加效果：数值取自原词典 weaponsMap[id].remark1
@@ -213,7 +213,8 @@
     if (!row || n <= 0) return 0;
     if (row.mode === 'flat') return row.value;
     if (row.mode === 'abs') return row.values[n - 1];
-    return row.values.slice(0, n).reduce((a, b) => a + b, 0);
+    const sums = TRUE_SKILL_SUMS[Number(id)];
+    return sums ? sums[n - 1] : row.values.slice(0, n).reduce((a, b) => a + b, 0);
   }
 
   function trueSkillStep(id, level) {
@@ -279,13 +280,8 @@
     const role = stageRoleOf(stageId, npcIndex);
     const regular = stageRegularMul(stageId);
     const cal = stageCal(stageId);
-    if (STAGE_USE_LEVEL_MODEL) {
-
-      const bossMul = isSuperStage(stageId) ? (SUPER_HP_MUL[stageTypeOf(stageId).anim] || 1.6) : 1;
-      return Math.max(1, Math.round(stagePlayerHp(stageTargetLevel(stageId)) * STAGE_ROLE_HP[role] * STAGE_HP_MUL * bossMul * regular * cal));
-    }
-    const row = STAGE_NPC_HP[stageStar(stageId) - 1];
-    return row ? stageScale(row[role] || 0, STAGE_DIFFICULTY.hp * STAGE_HP_MUL * regular) : 0;
+    const bossMul = isSuperStage(stageId) ? (SUPER_HP_MUL[stageTypeOf(stageId).anim] || 1.6) : 1;
+    return Math.max(1, Math.round(stagePlayerHp(stageTargetLevel(stageId)) * STAGE_ROLE_HP[role] * STAGE_HP_MUL * bossMul * regular * cal));
   }
   function stageNpcExp(stageId, npcIndex) {
 
@@ -299,23 +295,13 @@
 
   function stageNpcStats(npc) {
     const raw = npc || {};
-    if (STAGE_USE_LEVEL_MODEL) {
-      const stageId = Number(raw.stageId) || 1;
-      const role = stageRoleOf(stageId, raw.npcIndex);
-      const typeScale = isSuperStage(stageId) ? (SUPER_TYPE_SCALE[stageTypeOf(stageId).anim] || 1) : stageTypeScale(stageId);
-      const cal = stageCal(stageId);
-      const power = Math.max(1, Math.round(stagePlayerStat(stageTargetLevel(stageId)) * STAGE_ROLE_STAT[role] * typeScale * stageRegularMul(stageId) * cal));
-      const shape = (key) => { const v = Number(raw[key]), p = Number(raw.power); return v > 0 && p > 0 ? v / p : 1; };
-      return { power, agility: Math.max(1, Math.round(power * shape('agility'))), speed: Math.max(1, Math.round(power * shape('speed'))) };
-    }
-    const fix = STAGE_NPC_STAT_FIX[Number(raw.stageId)] && STAGE_NPC_STAT_FIX[Number(raw.stageId)][Number(raw.npcIndex) - 1];
-    const base = fix || raw;
-    const regular = stageRegularMul(raw.stageId);
-    return {
-      power: stageScale(base.power, STAGE_DIFFICULTY.power * regular),
-      agility: stageScale(base.agility, STAGE_DIFFICULTY.agility * regular),
-      speed: stageScale(base.speed, STAGE_DIFFICULTY.speed * regular),
-    };
+    const stageId = Number(raw.stageId) || 1;
+    const role = stageRoleOf(stageId, raw.npcIndex);
+    const typeScale = isSuperStage(stageId) ? (SUPER_TYPE_SCALE[stageTypeOf(stageId).anim] || 1) : stageTypeScale(stageId);
+    const cal = stageCal(stageId);
+    const power = Math.max(1, Math.round(stagePlayerStat(stageTargetLevel(stageId)) * STAGE_ROLE_STAT[role] * typeScale * stageRegularMul(stageId) * cal));
+    const shape = (key) => { const v = Number(raw[key]), p = Number(raw.power); return v > 0 && p > 0 ? v / p : 1; };
+    return { power, agility: Math.max(1, Math.round(power * shape('agility'))), speed: Math.max(1, Math.round(power * shape('speed'))) };
   }
 
   const AI_NAMES = ['松鼠小弟', '无敌鼠哥', '萌萌小鼠', '狂战无双', '松果大侠', '飞天小鼠', '松鼠妹妹', '啃果群众',
@@ -1165,16 +1151,12 @@
   }
   registerCampaignTicket();
 
-  function campaignTicketOnSale() {
-    return true;
-  }
-
-
-  window.GData = { EXP_TABLE, nextExp, formatBigNumber, WS_LEVELS, ATTRIBUTE_BOOK_LEVELS, wsLimit, canLearn, passiveBonus, initialStats, STAGE_TYPES, stageTypeOf, stageStar, stageEnemyCount, isSuperStage, STAGE_NPC_HP, STAGE_NPC_EXP, STAGE_DIFFICULTY, STAGE_HP_MUL, STAGE_NPC_STAT_FIX, STAGE_REWARD_MULT, STAGE_GOLD_MULT,
-    STAGE_USE_LEVEL_MODEL, STAGE_LEVEL_BAND, STAGE_ROLE_STAT, STAGE_ROLE_HP, STAGE_CAL, stageCal, STAGE_REGULAR_MUL, SUPER_HP_MUL, SUPER_TYPE_SCALE, STAGE_TYPE_SCALE, STAGE_PLAYER_CURVE,
+  window.GData = { EXP_TABLE, nextExp, formatBigNumber, WS_LEVELS, ATTRIBUTE_BOOK_LEVELS, wsLimit, canLearn, passiveBonus, initialStats, STAGE_TYPES, stageTypeOf, stageStar, stageEnemyCount, isSuperStage, STAGE_NPC_EXP, STAGE_HP_MUL, STAGE_REWARD_MULT, STAGE_GOLD_MULT,
+    STAGE_LEVEL_BAND, STAGE_ROLE_STAT, STAGE_ROLE_HP, STAGE_CAL, stageCal, STAGE_REGULAR_MUL, SUPER_HP_MUL, SUPER_TYPE_SCALE, STAGE_TYPE_SCALE, STAGE_PLAYER_CURVE,
+    ARENA_EXP, ARENA_HATCH, ARENA_FRAGMENT_SHARDS, ARENA_ENTRY_COST,
     trueLevel, trueSkillValue, trueSkillStep, trueSkillRow, TRUE_SKILL_TABLE, TRUE_SKILL_5, TRUE_SKILL_MAX, TRUE_WEAPON_BONUS, trueWeaponBonus, TRUE_WEAPON_GLOW, trueWeaponGlow,
     WEAPON_MEDIAN_BASE, weaponMedianBase,
     stageTargetLevel, stagePlayerStat, stagePlayerHp, stageTypeScale, CHALLENGE_DAILY_STAT_STEP, challengeDailyMul, challengeDailyScale, stageFoe, STAGE_FRAGMENT, STAGE_FRAGMENT_MUL, stageFragmentChance, stageChallengeFragmentChance, stageFragmentCount, BLUE_SHARD_DROP_MUL, stageNpcHp, stageNpcExp, stageNpcStats, AI_NAMES, NEW_PLAYER, APPRENTICE_TRIBUTE_EXP_CAP, APPRENTICE_TRIBUTE_GOLD_CAP, ARENA_TITLES, NORMAL_PILLS, SUPER_PILLS, LOTTERY_SUPER_PILL_CHANCE, LOTTERY_PRICE, LOTTERY_PRIZES, GEAR_BASE, GEAR_BASE_ATTR, BLACK_GEAR_SETS, RARE_GEAR_SET_IDS, REGULAR_BLACK_SET_IDS, BLACK_SHARD_SET, BLACK_CARD_ID, BLACK_BOX_ID, registerBlackGear, registerHiddenGear, applyPropRemarkFixes, CONVERT_SHARD_ID, CONVERT_SHARD_NAME, CONVERT_SHARD_COST, CONVERT_FRUIT_ID, CONVERT_PILLS, registerLadderShard, EXTRA_RANK_GOODS, registerRankGoods, LEVEL_GIFT_SMALL, LEVEL_GIFT_BIG, LEVEL_GIFT_RARE, levelGift, GIFT_PACK_BOOST, giftPackPrize,
     PETS, PET_SKILLS, PET_SKILL_RULES, petSkillValue, petSkillTrigger, petSkillInfo, PET_GRADE_EXP, PET_GRADE_COST,
-    CAMPAIGN_TICKET_ID, registerCampaignTicket, campaignTicketOnSale };
+    CAMPAIGN_TICKET_ID, registerCampaignTicket };
 })();

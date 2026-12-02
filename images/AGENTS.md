@@ -10,6 +10,9 @@
 - `ssfight/ui/bitmap/` 的 1x 原件归档在 `reference/.bak-upscale/`（有 `.hd.jpg|.hd.png` 时生成器不再落 1x）。
 - `ssfight/ui/bitmap/*.webp` 是 3182/6835 的 WebP 派生件（页面优先加载，同名 JPG 保留回退）；
   重新导出素材后按 quality 82 / method 6 重生成，别手改像素。
+- `7691_0.hd.jpg` 与 `3159_0.hd.jpg`、`3860_0.hd.jpg` 与 `3182_0.hd.jpg` 内容相同，运行时统一请求后者；
+  两个前者及生成器专用 `tags-fight.json`、`*manifest.json`、`elements.json`、`symbol-index.json`、
+  `textfields-index.json` 留在仓库供重导与测试，但不进客户端或服务器发布包。
 - **退场素材**：2026-11 把现代界面时代留下的、运行期零引用的图（原 `classic/` 整棵 973 张、
   `ui/skins/`、`ui/sprites/` 里没被拼到的切图、`ui/characters/*-card.png` 等）统一移到了
   `reference/retired/2026-11-08/`（保留原相对路径 + `deadset.json` 清单）。

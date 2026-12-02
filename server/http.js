@@ -132,7 +132,9 @@ const paces = new Map();
 function rateLimit(key, max, windowMs) {
   const now = Date.now();
   const list = buckets.get(key) || [];
-  while (list.length && now - list[0] > windowMs) list.shift();
+  let expired = 0;
+  while (expired < list.length && now - list[expired] > windowMs) expired++;
+  if (expired) list.splice(0, expired);
   if (list.length >= max) {
     buckets.set(key, list);
     const retry = Math.max(1, Math.ceil((windowMs - (now - list[0])) / 1000));

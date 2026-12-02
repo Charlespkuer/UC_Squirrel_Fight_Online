@@ -134,12 +134,68 @@ test('升级自动分配属性，武技保留三选一', () => {  const s = fres
   assert.ok((selected.kind === 'weapon' ? s.weapons : s.skills).includes(selected.id + ':1'));
 });
 
+test('四项武技从 2 级起可由升级、天使果实和人机随机池取得', () => {
+  const { withSeed } = require('../server/game/battle');
+  const unlocked = ['w16', 'w17', 's23', 's24'];
+  const code = ({ kind, id }) => (kind === 'weapon' ? 'w' : 's') + id;
+  const rewards = new Set();
+  const botLoadouts = new Set();
+  // 固定种子覆盖四个候选，避免用一次随机结果判断是否入池。
+  for (let seed = 0; seed < 128; seed++) {
+    freshSave();
+    withSeed(seed, () => State.gainExp(GData.nextExp(1)));
+    State.currentWSChoices().map(code).forEach((item) => rewards.add(item));
+    const bot = withSeed(seed, () => State.genAI(2, '', { name: '测试人机', levelJitter: 0, gear: false, pets: false }));
+    for (const item of bot.weapons) botLoadouts.add('w' + parseInt(item, 10));
+    for (const item of bot.skills) botLoadouts.add('s' + parseInt(item, 10));
+  }
+  freshSave({ level: 2 });
+  const fruitPool = State.wsChoices(100).map(code);
+  for (const item of unlocked) {
+    assert.ok(rewards.has(item), '2 级升级候选应包含 ' + item);
+    assert.ok(botLoadouts.has(item), '2 级人机应能抽到 ' + item);
+    const save = freshSave({ level: 2, props: { 47: 1 } });
+    save.fruitSeen = { 47: fruitPool.filter((entry) => entry !== item) };
+    const offer = State.fruitOptions(47);
+    assert.strictEqual(code(offer.options[0]), item, '2 级天使果实应能抽到 ' + item);
+  }
+});
+
 test('5 级新手装备只能由服务端发放一次', () => {
   const s = freshSave({level:5, starterGearGiven:false});
   const gear = State.grantStarterGear();
   assert.ok(gear && s.starterGearGiven);
   assert.strictEqual(State.grantStarterGear(), null);
   assert.strictEqual(s.gears.length, 1);
+});
+
+test('满栏拒绝新增，超额旧档可融合装备和进化幻兽腾出格子', () => {
+  const base = freshSave();
+  const baseCap = State.gearCapacity();
+  const gears = Array.from({ length: baseCap + 3 }, (_, i) => ({ id: 21, key: 'gear' + i }));
+  const petId = GData.PETS.find((pet) => pet.grade === 1).id;
+  const pets = Array.from({ length: 7 }, (_, i) => ({ id: petId, key: 'pet' + i }));
+  const s = freshSave({ level: 25, gears, pets, petsCapacity: 6, hatchPoint: 800, props: { 26: 10 },
+    vip: { level: 1, until: 1, capApplied: true, capAdded: 6 } });
+  assert.equal(State.gearCapacity(), baseCap, '到期立即使用普通装备容量');
+  assert.equal(s.gears.length, gears.length);
+  assert.equal(s.pets.length, pets.length);
+  assert.equal(State.addGear(21, []), null);
+  assert.match(State.composeGear(26).msg, /装备已满/);
+  assert.equal(s.props[26], 10);
+  assert.equal(s.goldPoint, base.goldPoint);
+  assert.match(State.hatchPet().msg, /幻兽存储格已满/);
+  assert.match(State.grantPet({ id: petId }).msg, /幻兽存储格已满/);
+  assert.equal(s.hatchPoint, 800);
+
+  assert.ok(State.mergeGears(gears.slice(0, 3).map((g) => g.key)).gear.key);
+  assert.equal(s.gears.length, baseCap + 1);
+  assert.equal(State.addGear(21, []), null);
+  assert.ok(State.evolvePet('pet0', ['pet1', 'pet2']).ok);
+  assert.equal(s.pets.length, 5);
+  assert.ok(State.hatchPet().ok);
+  assert.equal(s.pets.length, 6);
+  assert.equal(s.hatchPoint, 600);
 });
 
 test('真化武技按等级累加（龟甲第二次按原表，第三次起走 30% 递减尾链）', () => {

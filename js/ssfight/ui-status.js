@@ -1112,9 +1112,7 @@
     });
     if (heroView()) refreshHeroChrome();
   }
-  // 二级页：武器 / 技能详情
-  // ⚠ 为什么改成整页 DOM 画（原来借库元件 4886 的第 5 帧当底板）：
-  // "底板是道具页的、字段靠 DOM 硬贴"，实测与参考截图（`references/screen`）差得远：
+  // 武器 / 技能详情优先挂原版 4673，素材不可用时回退 DOM。
 
   const DETAIL = {
     panel: { x: 25, y: 8, w: 270, h: 172 },
@@ -1228,9 +1226,7 @@
     }
     buildDetailDom(host, kind, id, base, own, up, row);
   }
-  // 「武器 / 技能详情」= 原版那一页（4673 的第 1 帧）
-  // ⚠ 用户 2026-10 口径⑥："武器与技能详情页与ssfight版本差距甚远" —— 以前整页是复刻自绘的
-  // DOM 面板（`.sf-detail`），现在改成挂原版帧 + 写字段。
+  // 武器与技能详情共用 4673 的第 1/2 帧。
 
   function weaponSpecialText(base, lv) {
     if (!base || !base.remark) return '';
@@ -1306,9 +1302,7 @@
     const heroDetail = heroView();
     const s = (S() || {});
     const set = (name, str) => { const c = view.byName(name); if (c && t) t.setText(c, str == null ? '' : String(str)); };
-    // 这一页的坐标全在导出素材里（`name` / `levelText` / `harm` / `type` 都是文本字段，
-    // 落点由 `textfields.json` 的字段框公式算出来），改素材不现实，所以在渲染后对节点做
-    // ⚠ 图标那一档（原来的 `iconScale` / `iconDrop`）已经删掉：用户 2026-10 下一轮口径
+    // 文本坐标来自素材字段框，只对节点做幂等偏移。
     const DETAIL_SHIFT = {
       statsX: 3.2,
       // `requirement`（3670）f1 里右侧那两行"需要"的数字（`need1` 金松果 / `need2` 卷轴）。
@@ -1759,9 +1753,6 @@
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 3000 });
     else setTimeout(run, 1200);
   }
-
-  // ⚠ 复刻曾经给"未获得"单独补过一条 DOM 名字条（`.sf-cellname`），2026-10 用户口径
-  // ⚠ 这两样都是原版矢量元件自带的，不需要 DOM 补：
 
 
   function layoutScale(host) { return SfUiMain.toolkit.layoutScale(host, '__probe'); }
@@ -2302,14 +2293,10 @@
     }
   }
 
-  // 「查看装备」—— 原版 `friendEquipsInfo()`（:13821）= 库元件「状态1」第 7 帧
-  // ⚠ 以前这里根本走不通：`openFriendGears()` 先把状态页 `destroy()`、再调
-  // ⚠ 版式用四行（每行一件：图标 / 名字 / 部位 / 强化）而不是"横着排四个"：
+  // 查看装备使用 4673 第 7 帧，四行分别显示图标、名字、部位与强化。
   const GEAR_PART_NAME = { 0: '头部', 1: '拳套', 2: '衣服', 3: '鞋子' };
   const FRIEND_GEAR_BOX = { x: 24, y: 18, w: 272, h: 158 };
-  // 「查看装备」= 原版那一页（库元件「状态1」= 4673 的第 7 帧）
-  // 提进了 `tags-status.json`）。所以这一页从"复刻自研的 DOM 面板"换成挂原版帧 + 写字段：
-  // ⚠ 用户 2026-10 之前这里只能用 DOM 画 —— 那时 4673 还没进素材库；
+  // 该帧已包含在 tags-status.json，直接挂载并填字段。
   function openFriendGearsAsset() {
     const host = detailHost();
     if (!host) return null;
@@ -2321,9 +2308,7 @@
     const p = SfRender.mountSymbol(host, '4673', { frame: 7, label: '查看装备' });
     return p;
   }
-  // 把一个好友的装备写进 `mc_tab1..4`（逐条照 `showFriendInfoWin`，MainMovie.as:19037-19091）。
-  // ⚠ 复刻以前这里写的是部位名（头部/拳套…），和原版那一格对不上；
-  // ⚠ 图标位以前完全没填：四格里只有字没有装备图（用户 2026-11 口径："查看装备页面的
+  // 按原版 showFriendInfoWin 填 mc_tab1..4。
   function fillFriendGearTabs(view, foe) {
     const t = T();
     if (!view || !foe) return false;
@@ -3463,56 +3448,18 @@
   }
 
 
-  function rewriteFusionPrompt(view, text) {
-    const root = view && (view.g || view);
-    if (!root || !root.querySelectorAll) return;
-    // 第一次按原画稿文字找；改过之后原文字已经不在了，用自己打的标记认。
-    // 否则第二次调用（换材料 / 同套提示切换）会找不到这一组、提示永远停在第一句。
-    // ⚠ 找过一次就把节点记在视图上：`textContent` 会把整棵子树拼成字符串，
-    let prompt = view.__fusionPrompt;
-    if (!prompt || prompt.isConnected === false || !root.contains(prompt)) {
-      prompt = root.querySelector('g[data-fusion-prompt="1"]');
-      if (!prompt) {
-        for (const g of root.querySelectorAll('g')) {
-          const txt = String(g.textContent || '').replace(/\s+/g, '');
-          if (txt.indexOf('请先放入') >= 0 && txt.indexOf('装备') >= 0) { prompt = g; break; }
-        }
-      }
-      view.__fusionPrompt = prompt || null;
-    }
-    if (!prompt) return;
-    prompt.setAttribute('data-fusion-prompt', '1');
-    const glyphs = [...prompt.querySelectorAll('text')];
-    if (!glyphs.length) return;
-    const first = glyphs[0];
-    const keep = {};
-    for (const a of ['font-family', 'font-size', 'font-weight', 'fill', 'letter-spacing', 'text-anchor']) {
-      const v = first.getAttribute(a);
-      if (v != null) keep[a] = v;
-    }
-    for (const g of glyphs) g.remove();
-    const n = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    n.setAttribute('x', '0');
-    n.setAttribute('y', '14');
-    for (const [a, v] of Object.entries(keep)) n.setAttribute(a, v);
-    n.textContent = text || '请先放入3件同品质装备';
-    prompt.appendChild(n);
-  }
-
   function fillFusionWork(view) {
     if (!view || !fusionPage) return;
     const all = fusionMaterials();
     const sel = fusionSelected();
     const picked = sel.map((k) => all.find((g) => g.key === k)).filter(Boolean);
 
-    const sameSet = picked.length === 3 && State.fusionFamilyInfo ? State.fusionFamilyInfo(picked) : null;
-    rewriteFusionPrompt(view, sameSet
-      ? (window.__SSDZ_ONLINE__ ? '同套优先（2%变异）：' : '同套必得：') + sameSet.family
-      : '');
     for (let i = 0; i < 3; i++) {
       const cell = clipOf(view, 'c' + (i + 1));
       const back = clipOf(view, 'cBack' + (i + 1));
       const g = picked[i];
+      SfRender.nudge(cell, 0, -4);
+      SfRender.nudge(back, 0, -4);
       if (cell && cell.detachAll) {
         cell.detachAll();
         if (g) {
@@ -3536,20 +3483,32 @@
     }
     const tips = clipOf(view, 'mc_tips');
     if (tips) {
-      if (!picked.length) {
-        const q = 0;
-        void q;
-        stopAt(tips, 1);
-      } else if (picked.length < 3) stopAt(tips, 2);
-      else stopAt(tips, 3);
+      const ready = picked.length === 3;
+      stopAt(tips, ready ? 3 : picked.length ? 2 : 1);
+      const sameSet = ready && State.fusionFamilyInfo ? State.fusionFamilyInfo(picked) : null;
+      let text = '请先放入3件同品质装备';
+      if (sameSet) {
+        text = (window.__SSDZ_ONLINE__ ? '同套优先（2%变异）：' : '同套必得：') + sameSet.family;
+      } else if (ready) {
+        text = '材料满足条件，可以进行融合';
+      }
+      const field = tips.g.querySelector('g[type="text"]');
+      SfRender.setText(field, text);
+      if (sameSet) SfRender.fitTextWidth(field, { width: 168 });
     }
+    // 4614 是成功率数字。标签和金额的底板留在原位。
+    const rate = [...view.nodes.values()].find((entry) => entry.id === '4614');
+    if (rate) SfRender.nudge(rate.node, 0, -2.5);
     const cost = clipOf(view, 'mergeCost');
     if (cost) {
       stopAt(cost, 1);
       const q = picked.length ? Number(picked[0].quality) : 0;
       const line = picked.length ? (fusionCostOf(q) + '金松果') : '';
       const field = cost.byName ? cost.byName('cost') : null;
-      if (field) setTextByName(cost, 'cost', line);
+      if (field) {
+        setTextByName(cost, 'cost', line);
+        SfRender.nudge(field, 0, -2.5);
+      }
     }
   }
   function wireFusionWork(view) {
@@ -3797,15 +3756,21 @@
     const picked = sel.map((k) => all.find((g) => g.key === k)).filter(Boolean);
     const q = picked.length ? Number(picked[0].quality) : 0;
     const cost = fusionCostOf(q);
-    setTextByName(view, 't_tips', '融合即将开始，\n本次需要' + cost + '个金松果。');
+    setTextByName(view, 't_tips', '融合即将开始，\n本次需要' + cost + '个金松果。', { noClip: true });
+    SfRender.nudge(clipOf(view, 't_tips'), -4.8, -11);
     const sameSet = picked.length === 3 && State.fusionFamilyInfo ? State.fusionFamilyInfo(picked) : null;
     const exact = sameSet && State.gearInst ? State.gearInst(sameSet.id) : null;
     setTextByName(view, 'goal', sameSet
       ? (FUSION_QUALITY_NAMES[Math.min(5, sameSet.quality)] || '') + (exact && exact.name ? exact.name : sameSet.family) + '　'
       : (FUSION_QUALITY_NAMES[Math.min(5, q + 1)] || '') + '装备　');
     const back = () => { void mountFusionFrame(FUSION_FRAME.work).then(() => { fillFusionWork(fusionPage && fusionPage.view); wireFusionWork(fusionPage && fusionPage.view); }); };
-    wireClickable(clipOf(view, 'b_back'), { hover: 2, onFire: back });
-    wireClickable(clipOf(view, 'b_ok'), {
+    const backButton = clipOf(view, 'b_back');
+    const okButton = clipOf(view, 'b_ok');
+    // 返回按钮的素材缩放为 1.1，两颗按钮按视觉中心互换。
+    SfRender.nudge(backButton, -100, 0);
+    SfRender.nudge(okButton, 110, 0);
+    wireClickable(backButton, { hover: 2, onFire: back });
+    wireClickable(okButton, {
       hover: 2, press: 2,
       onFire: async () => {
         const keys = fusionSelected().slice();

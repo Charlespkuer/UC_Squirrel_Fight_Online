@@ -76,9 +76,7 @@
   function relationFrame(foe) {
     return RELATION_BADGE[String(relOf(foe))] || 3;
   }
-  // 动作菜单 `subframe`（4723）的分支（= 原版 `actionType`）
-  // ⚠ 复刻以前把两个世界的编号混在一张表里（"case" 用的是自己排的顺序：徒弟 2 / 师父 5 /
-  // ⚠ 用 `switch` 而不是查表：`REL` 的取值（friend 0 / prentice 1 / master 2 / stranger 3 /
+  // MENU_CASE 对应原版 actionType；REL 是内部关系枚举，编号不能混用。
   const MENU_CASE = (rel) => {
     switch (rel) {
       case REL.master: return 2;
@@ -314,14 +312,12 @@
   function showUserPic(view, foe) {
     const bg = clipOf(view, 'rightBg');
     if (!bg) return;
-    // ⚠ 测攻击木头人那一行也得走木桩那一档（用户 2026-10 口径："好友页面的测攻击木头人，
-    // ⚠ 我最初按"每一帧都是从第 1 帧累积"去读，误以为 f4 才是木桩 —— 那是错的：
+    // 木桩使用 rightBg 第 3 帧。
     const dummy = !!(foe && (foe.dummy || foe.kind === 'dummy' || foe.kind === 'wood'));
     stopAt(bg, dummy ? 3 : (foe ? 1 : 3));
     refreshShell(bg);
     if (!foe || dummy) {
-      // 木桩那一档没有四维字段、也没有战斗力那一排位图数字（f3 里 `hp`/`power`/`num1..5`
-      // 都已经被 `rm` 掉了），所以这里不能照常写值 —— `byName` 拿不到就什么也不写。
+      // 木桩帧没有四维和战斗力字段，不能按普通对手写值。
       cancelFace();
       bg.__faceSig = '';
       paintStatsIfPresent(view, bg, foe);
@@ -445,9 +441,7 @@
     }
     return out;
   }
-  // 师徒条目 → 一行的数据。
-  // ⚠ 这里以前有两个真 bug（用户 2026-10 报的"在随机与好友之间切换后，敌我数据全变成 1"）：
-  // 再把整套字段（含 `gears` 与装备容器要的 `type`）取出来。
+
   function foeRow(src, kind) {
     if (!src || !src.name) return null;
     const s = S() || {};
@@ -787,8 +781,7 @@
     }
     showUserPic(view, rows[sel] || null);
   }
-  // 选中一行：右面板 `rightBg` 换成这位对手的立绘 + 装备 + 力/敏/速/命
-  // ⚠ 用户 2026-10 口径（本批）："选择敌人高亮的绿条会直接随着鼠标移动而移动，而不是点击后才切换，
+  // 选中一行后同步右面板立绘、装备与属性。
   function selectRow(i) {
     if (!current) return;
     current.sel = i;
@@ -862,9 +855,7 @@
     }).catch(() => { back(); });
   }
 
-  // 动作菜单 —— 用原版那一页（库元件「挑战1」= 4756 的第 1 帧）
-  // ⚠ 帧表要按 `actionType`（= `seeFriend` :23228-23257 由 `relation` 翻出来的那一档）读，
-  // 行落点由实测（无头 Chrome 探针，量 `subframe` 各帧里那几颗画稿的舞台矩形）量出：
+  // 动作菜单使用 4756 第 1 帧，帧号对应原版 actionType。
 
   const MENU_LAYOUT = {
 
@@ -902,8 +893,7 @@
       { d: 2, box: [88.4, 95.2, 231.8, 119.1], act: 'view', key: 'view', label: '查看' },
       { d: 3, box: [88.4, 127.1, 231.8, 151.0], act: 'add', key: 'add', label: '加好友' },
     ] },
-    // case 6（actionType 6）：关系 4（木人 / 练功木桩）—— 只有 3 项：测攻击 / 查看记录 / 关闭。
-    // ⚠ 这一档没有「加好友」（用户 2026-10 口径："点开测攻击木头人不应该出现加好友选项"）——
+    // 木桩只有测攻击、查看记录、关闭，没有加好友。
     6: { base: 26, rows: [
       { d: 0, box: [88.4, 41.9, 231.8, 65.8], act: 'fight', key: 'fight', label: '测攻击' },
       { d: 1, box: [88.4, 82.6, 231.8, 106.5], act: 'record', key: 'record', label: '查看记录' },
@@ -925,11 +915,9 @@
   function currentFoe() {
     return foeAt(Number(current && current.sel) || 0);
   }
-  // ⚠ 这里以前是各写各的：`fillRows` 用 `rows[sel]` 填右侧展示，
   function foeAt(i) {
     if (!current) return null;
-    // `current.rows` 就是这一页显示的那 4 行（`fillRows` 写的），界面行号直接查它。
-    // ⚠ 不要在这里再加 `pageOff`：`fillRows` 已经按页偏移切过一刀，
+    // current.rows 已按页偏移切片，这里不能再次加 pageOff。
     return (current.rows || [])[Number(i) || 0] || null;
   }
   // 选中对手 / 进入随机页时先预热本场动作包；真正开打只等解析与服务端录像。
@@ -991,9 +979,7 @@
       menuSetFrame(sub, layout, d);
       if (compactRandom) paintAddFriendGlyph(sub);
     };
-    // 行热区铺在DOM 层（不动原版显示列表）：悬停就把 `subframe` 拨到"那一行被选中"的帧
-    // ⚠ 菜单一出生就先拨到第 1 行被选中的那一帧：原版进来时 `jiantou_WZ_Y2 = 1`
-    // ⚠ 用户 2026-10 口径（本批 ②-其二）："不要设 挑战ta 为默认选中……直接固定最后一个
+    // 热区在 DOM 层；悬停或按下时切换 subframe 选中帧，不修改原版显示列表。
     let lastD = 0;
     host.querySelectorAll('.sf-mrow').forEach((n) => n.remove());
     const mp = menuMap(view, host);
@@ -1552,12 +1538,9 @@
     } }));
     void foe;
   }
-  // 「查看装备」—— 由状态页上的那一颗（`b_change` 第 4/5 帧，原版 `friendEquipsInfo()`
-  // ⚠ 这里以前根本没有这个函数：`ui-status.js` 的 `openFriendGears()` 是
   function showFriendGears(foe) {
     const target = foe || currentFoe();
-    // 主路径：状态页自己盖一层（原版那一页的返回就是回状态页，所以不拆任何东西）。
-    // ⚠ 这里不要先 `SfStatus.openFriend()` —— 那是"重开一整页状态页"，
+    // 状态页已打开时只盖装备层，不能重开整页状态。
     if (window.SfStatus && SfStatus.showFriendGears && SfStatus.current && SfStatus.current()) {
       SfStatus.showFriendGears();
       return;
@@ -2047,9 +2030,7 @@
     paintFriendRoster(friendRoster());
   }
 
-  // 关卡（`showGate` :1015 / `MainMovie.as:23267`）—— 一级页 = fubenSub 的 3 个门
-  // ⚠ 三条都是对着原版改回来的（用户 2026-10 报的"关卡界面没有对齐"）：
-  // ⚠ 门卡（`button1..3`，4748）的帧号是逐帧渲染实测出来的（素材 4748 只有 3 帧）：
+  // 关卡一级页是 fubenSub 的三个门；门卡使用 4748 的三帧。
   const GATE_CARD = { open: 1, running: 2, locked: 3 };
   // `_loc2 <= getMaxGate()+1` → `gotoAndStop(1)`（金「挑战他」），否则 `gotoAndStop(3)`（灰）。
   // 而 `stageRuns` 里只要还留着一份没打完的存档，整扇门就永远写着「继续挑战」——
@@ -2368,16 +2349,9 @@
     const rows = [null, null, null, null];
     if (run) {
       rows[0] = { name: s.name || '我', level: s.level };
-      if (run.phase === 'semi') {
-
-        rows[1] = run.foe || null;
-        rows[2] = run.finalist || null;
-        rows[3] = run.consolation || null;
-      } else {
-        rows[1] = run.foe || null;
-        rows[2] = (run.phase === 'final' ? run.finalist : run.consolation) || null;
-        rows[3] = run.consolation || null;
-      }
+      rows[1] = run.foe || null;
+      rows[2] = run.finalist || null;
+      rows[3] = run.consolation || null;
     }
     for (let i = 0; i < 4; i++) {
       const card = clipOf(view, 'join' + (i + 1));
@@ -2858,9 +2832,7 @@
     if (current.sub.host && current.sub.host.parentNode) current.sub.host.parentNode.removeChild(current.sub.host);
     current.sub = null;
   }
-  // 三级页 = 难度选择（`showhardWin` :23409：`tiaozhanSub.gotoAndStop(5)` + `style` 按门号切帧
-  // ⚠ 「继续挑战」只在六级页的这一档（用户 2026-10 口径："参考 ssfight 给出正确的显示逻辑"）。
-  // 复刻的 `State.stageRun(id)` 就是那份 `keep`：一轮打到一半还留着存档（没通关时
+  // 难度页中，仍有 stageRun 的关卡显示「继续挑战」。
   async function openGate(t) {
     const page = current;
     const view = await openSub(5);
@@ -2881,9 +2853,7 @@
     }
     wireClickable(clipOf(view, 'back'), { hover: 0, onFire: () => { closeSub(); showTab('gates'); } });
   }
-  // 三级页 = 出战确认（`showFightWin` :1192：`gotoAndStop(4)` + `info1`/`info2` + 两颗键）。
-  // ⚠ 用户 2026-10 口径："关卡界面点击挑战后的界面中的介绍文字排版有大问题，严重超出屏幕范围。"
-  // ⚠ 换位必须在 `wireClickable` 之前，热区才会按新位置重新量。
+  // 出战确认页必须先调整字段位置，再绑定热区。
   async function openGateConfirm(t, st) {
     const id = t * 6 + st;
     const page = current;
@@ -3057,8 +3027,7 @@
     openOriginalConfirm,
     closeOriginalDialog,
     openDummyRecord,
-    // 「查看装备」（原版 `friendEquipsInfo()`）：状态页上那颗 `b_change` 的 4/5 帧调它。
-    // ⚠ 以前没有这个导出 —— 状态页调 `SfChallenge.showFriendGears` 永远拿到 undefined，
+    // 状态页 b_change 第 4/5 帧调用此入口。
     showFriendGears: (foe) => showFriendGears(foe),
     selectRow: (i) => selectRow(i),
     view: () => (current ? current.view : null),

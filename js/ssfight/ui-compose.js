@@ -19,9 +19,7 @@
     } catch (e) {}
     setTimeout(fn, 300);
   };
-  // 4402「合成中」播到结果帧的时长；道具合成与装备融合共用同一段 CG。
-  // ⚠ 它是总时长，不是"等一会儿就跳到结果帧"：以前这里直接 `gotoAndPlay(1)` +
-  // 总时长不变、动画每一帧都会被看到、慢设备上也不会停在中途。
+  // 4402 的合成 CG 必须按总时长逐帧播放，不能提前跳结果帧。
   const COMPOSE_CG_MS = 1400;
 
   const COMPOSE_RESULT_FRAME = 44;
@@ -209,9 +207,7 @@
     return { ok: false, msg: '这个道具不能合成' };
   }
 
-  // 道具说明这类长文案按固定字数硬折（原版服务端会断好行，这里自己断）。
-  // ⚠ 装备结果不要走这里：基础属性带 `(+10%)` 后一折就断在括号中间，第二行会压到
-  // 附加属性上（用户 2026-11 安卓实拍）；装备结果见 `layoutResultFields`。
+  // 装备结果必须走 layoutResultFields，不能在括号内硬折并压到附加属性。
   function wrapText(value, cols) {
     const s = String(value == null ? '' : value);
     const width = Math.max(4, cols || 11);
@@ -254,14 +250,7 @@
     return { name: '合成成功', temp: '', extra: '', icon: '', id: 0, quality: -1 };
   }
 
-  // 结果页两段文本的排版（`t_temp` = 基础属性，`t_baseOther` = 附加属性）。
-  // 用户 2026-11 安卓实拍：`t_temp` 把「基本属性:速度 11(+10%)」按 11 字硬折成两行，
-  // 第二行 `+10%)` 正好压在 `t_baseOther` 第一行「附加属性:…」上；附加词条又被
-  // " / " 拼成一段折成 5 行，末尾已经贴到「确定」。这里统一按“先内容、后字号”处理：
-  //   · 基础属性保持**一行**；附加属性**每条一行**（由 `resultOf` 拼好）；
-  //   · 字号先按两段里最宽的字段缩到框内，再按各自行数与框高收一档；
-  //   · 最后用 `SfRender.layoutText` 按最终字号重算基线/行距，两段共用同一字号，
-  //     这样第一条附加属性不会落回基础属性第二行的位置。
+  // CONTRACT: 基础属性单行、附加属性逐行；两段共用最终字号，并用 layoutText 重算行距。
   function layoutResultFields(view, tempLines, extraLines) {
     const prep = (name, lines) => {
       const clip = clipOf(view, name);

@@ -42,15 +42,6 @@
     C().modal('提示', '<p>' + esc(msg) + '</p>', [{ label: '确定' }], { small: true });
   }
 
-  // ⚠ 这一页（`campaign()`，整页现代外壳）已经撤掉：用户 2026-10 口径
-  // "点开村庄的征战界面时，单独做一个挑战塔与无尽塔的界面，不要套用现代 ui 的背景等，
-  // `openEndless()` —— 就是现代版关卡页那两颗入口进去的界面。
-
-  const ARENA_EXP = [150, 100, 50, 30];
-
-  const ARENA_HATCH = [40, 35, 30, 25];
-
-  const ARENA_FRAGMENT_SHARDS = [8, 6, 4, 3];
   function addProp(id, count) { const s = State.state(); s.props[id] = (s.props[id] || 0) + count; }
   function originalResult(spec) {
     if (!window.SfFightResult || !UI.currentUiMode || UI.currentUiMode() !== 'classic') return false;
@@ -430,9 +421,9 @@
       if (championCup) State.awardArenaCup(championCup);
 
       const kind = Number(run.kind) || 0;
-      let baseExp = kind === 0 ? ARENA_EXP[position] : 0;
-      let shards = kind === 1 ? ARENA_FRAGMENT_SHARDS[position] : 0;
-      const hatch = kind === 2 ? ARENA_HATCH[position] : 0;
+      let baseExp = kind === 0 ? GData.ARENA_EXP[position] : 0;
+      let shards = kind === 1 ? GData.ARENA_FRAGMENT_SHARDS[position] : 0;
+      const hatch = kind === 2 ? GData.ARENA_HATCH[position] : 0;
       // 领到经验/碎片双倍状态之后，参加竞技场时有几率双倍（几率 = 祭坛当前等级那一档，
       // ⚠ 翻倍必须发生在入账之前：
       // 所以乘的是 `baseExp`，不能等 `boosted.exp` 出来再乘（那样升级结算就对不上了）；

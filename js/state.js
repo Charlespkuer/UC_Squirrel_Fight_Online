@@ -1352,10 +1352,23 @@
     };
   }
 
+  function petCapacity() {
+    return Math.min(PET_MAX_CAPACITY, integer(S?.petsCapacity, 6, 1));
+  }
+
+  function petCapacityError() {
+    const count = (S && S.pets || []).length;
+    const capacity = petCapacity();
+    return count >= capacity
+      ? '幻兽存储格已满（' + count + '/' + capacity + '），请先喂养、进化或升级牧场'
+      : '';
+  }
+
   function hatchPet() {
     ensurePetTables();
     if (!S || !Array.isArray(S.pets)) return { ok: false, msg: '幻兽数据还没准备好' };
-    if (S.pets.length >= Math.min(PET_MAX_CAPACITY, integer(S.petsCapacity, 6, 1))) return { ok: false, msg: '幻兽存储格已满，先升级牧场或开启存储格' };
+    const full = petCapacityError();
+    if (full) return { ok: false, msg: full };
     if (integer(S.hatchPoint, 0) < 200) return { ok: false, msg: '孵化点不足（每次孵化需要200点）' };
 
     const roll = Math.random();
@@ -1374,9 +1387,8 @@
     if (!S || !Array.isArray(S.pets)) return { ok: false, msg: '幻兽数据还没准备好' };
     const def = PET_BY_ID.get(Number(spec && spec.id));
     if (!def) return { ok: false, msg: '没有这只幻兽' };
-    if (S.pets.length >= Math.min(PET_MAX_CAPACITY, integer(S.petsCapacity, 6, 1))) {
-      return { ok: false, msg: '幻兽存储格已满' };
-    }
+    const full = petCapacityError();
+    if (full) return { ok: false, msg: full };
     const pet = makePet(def, Number(spec && spec.level) || 1);
     S.pets.push(pet);
     save();
@@ -2458,9 +2470,7 @@
     const g = gearMap.getValue(id);
     return g ? parseInt(g.abilities.split(',')[parseInt(g.type)]) || 0 : 0;
   }
-  // 每件装备的主属性带 ±5% 的小幅随机：产出时（掉落/碎片合成/融合/商店）roll 一次写进实例，
-  // 所以同名装备的数值不再完全一样。老档没有 attr 字段时按基准值算。
-  // ⚠ 2026-10 用户口径：经典界面也重新启用这条随机（此前为了对齐原版 equipsArray 关掉了），
+  // 装备产出时写入一次 ±5% 主属性随机值；旧档缺 attr 时使用基准值。
   const GEAR_ATTR_JITTER = 0.05;
   function rollGearAttr(id) {
     const base = gearBaseAttr(id);
@@ -2478,8 +2488,7 @@
     const abilityVal = rolled > 0 ? rolled : base;
     const attrName = ['敏捷', '力量', '生命', '速度'][type];
     const quality = parseInt(set ? set.quality : 0);
-    // 穿戴装备的最低门槛统一为 5 级（2026-10 用户把「更换装备」从 10 级下调到 5 级；
-    // 新手 5 级教程送的白装必须能当场穿上）；高品质装备原有的 25/30/50/60 使用等级继续保留。
+    // 白装 5 级可穿戴；高品质保留套装使用等级。
     const setLevel = parseInt(set ? set.level : 1);
     return {
       id: parseInt(id), name: g.name, type, attrName, abilityVal, attrBase: base, quality,
@@ -3169,13 +3178,18 @@
     const partName = ['头巾', '手套', '衣服', '鞋子'][part] || '装备';
     const cost = fusionCostOf(q);
     if (S.goldPoint < cost) return { ok: false, msg: '融合费用不足（需要 ' + cost + ' 金松果）' };
-    const consumeMaterials = () => {
+    // 融合净减两格，超出当前容量的旧档也能靠融合腾位置。
+    const replaceMaterials = (id, quality) => {
+      const gear = insertGear(id, mergeExt(gs, quality));
+      if (!gear) return null;
+      S.goldPoint -= cost;
       for (const material of gs) {
         if (material.gem && gemLevel(material.gem.id)) {
           S.props[material.gem.id] = (S.props[material.gem.id] || 0) + 1;
         }
       }
       S.gears = S.gears.filter(g => !keys.includes(g.key));
+      return gear;
     };
     if (ONLINE_RULES) {
       const targetQuality = Math.min(5, q + 1);
@@ -3196,28 +3210,26 @@
       const available = mutated ? mutants : (inherited.length ? inherited : pool.filter(id => !mutants.includes(id)));
       const candidates = available.length ? available : pool;
       const id = candidates[Math.floor(Math.random() * candidates.length)];
-      S.goldPoint -= cost;
-      consumeMaterials();
-      const made = addGear(id, mergeExt(gs, targetQuality));
+      const made = replaceMaterials(id, targetQuality);
+      if (!made) return { ok: false, msg: '融合失败：装备数据异常' };
       const card = q >= 5 && Math.random() < 0.2 ? 1 : 0;
       if (card) S.props[80] = (S.props[80] || 0) + card;
       bumpDaily('merge', 1, true);
       save();
-      return { ok: true, gear: Object.assign(made || {}, { quality: targetQuality, mutant: mutated }), card };
+      return { ok: true, gear: Object.assign(made, { quality: targetQuality, mutant: mutated }), card };
     }
     if (q >= 5) {
       // 3 件黑装 → 同部位黑装（洗 3 条附加），20% 额外返 1 张黑色卡片。
       // 3 橙 → 黑在下面的 q===4 分支；这里只处理 3 黑洗练。
       const target = pickBlackMergeTarget(gs, part);
       if (target == null) return { ok: false, msg: '这个部位还没有可融合的黑装' + partName + '。' };
-      S.goldPoint -= cost;
-      consumeMaterials();
-      const made = addGear(target.id, mergeExt(gs, 5));
+      const made = replaceMaterials(target.id, 5);
+      if (!made) return { ok: false, msg: '融合失败：装备数据异常' };
       const card = Math.random() < 0.2 ? 1 : 0;
       if (card) S.props[80] = (S.props[80] || 0) + card;
       bumpDaily('merge', 1, true);
       save();
-      return { ok: true, gear: Object.assign(made || {}, { quality: 5, mutant: target.mutant }), card };
+      return { ok: true, gear: Object.assign(made, { quality: 5, mutant: target.mutant }), card };
     }
 
     if (q === 4) {
@@ -3225,33 +3237,30 @@
 
       const target = familyUpgradeTarget(gs, part, 5) || pickMergeTarget(gs, part, 5);
       if (target == null) return { ok: false, msg: '这个部位还没有可合成的黑色' + partName + '。' };
-      S.goldPoint -= cost;
-      consumeMaterials();
-      const made = addGear(target.id, mergeExt(gs, 5));
+      const made = replaceMaterials(target.id, 5);
+      if (!made) return { ok: false, msg: '融合失败：装备数据异常' };
       bumpDaily('merge', 1, true);
       save();
-      return { ok: true, gear: Object.assign(made || {}, { quality: 5, mutant: target.mutant }), card: 0 };
+      return { ok: true, gear: Object.assign(made, { quality: 5, mutant: target.mutant }), card: 0 };
     }
     if (q === 3) {
 
       const target = familyUpgradeTarget(gs, part, 4) || pickMergeTarget(gs, part, 4);
       if (target == null) return { ok: false, msg: '这个部位还没有可合成的传说' + partName + '。' };
-      S.goldPoint -= cost;
-      consumeMaterials();
-      const made = addGear(target.id, mergeExt(gs, 4));
+      const made = replaceMaterials(target.id, 4);
+      if (!made) return { ok: false, msg: '融合失败：装备数据异常' };
       bumpDaily('merge', 1, true);
       save();
-      return { ok: true, gear: Object.assign(made || {}, { quality: 4, mutant: target.mutant }) };
+      return { ok: true, gear: Object.assign(made, { quality: 4, mutant: target.mutant }) };
     }
 
     const target = familyUpgradeTarget(gs, part, q + 1) || pickMergeTarget(gs, part, q + 1);
     if (target == null) return { ok: false, msg: '这个部位还没有更高品质的' + partName + '。' };
-    S.goldPoint -= cost;
-    consumeMaterials();
-    const g = addGear(target.id, mergeExt(gs, q + 1));
+    const g = replaceMaterials(target.id, q + 1);
+    if (!g) return { ok: false, msg: '融合失败：装备数据异常' };
     bumpDaily('merge', 1, true);
     save();
-    return { ok: true, gear: Object.assign(g || {}, { mutant: target.mutant }) };
+    return { ok: true, gear: Object.assign(g, { mutant: target.mutant }) };
   }
   function autoEnergyPotion(need) {
     const s = state();
@@ -3321,6 +3330,13 @@
     return extExtraText(gear && gear.ext, gemUnitsForGear(gear));
   }
   function addGear(id, ext, attr) {
+    if (!S || S.gears.length >= gearCapacity()) return null;
+    const gear = insertGear(id, ext, attr);
+    if (gear) save();
+    return gear;
+  }
+
+  function insertGear(id, ext, attr) {
     if (!blackGearEnabled() && isBlackGearId(id)) return null;
     const rolled = attr == null ? rollGearAttr(id) : (integer(attr, 0, 0) || rollGearAttr(id));
     const info = gearInst(id, ext, rolled);
@@ -3328,7 +3344,6 @@
     let key;
     do { key = 'g' + Date.now() + '_' + (gearKeySeq++); } while (S.gears.some((g) => g.key === key));
     S.gears.push({ id: info.id, used: false, key, ext: info.ext, attr: rolled });
-    save();
     return Object.assign(info, { key, used: false, attr: rolled });
   }
   // 5 级更换装备教程的随机白装：只从 5 级可穿的白色装备里抽一件。
@@ -3502,22 +3517,13 @@
     syncShopPurchases();
     const prop = propMap.getValue(id), limit = shopLimit(id), bought = integer(S.shopPurchases[id], 0);
 
-    const offShelf = false;
-
-    const notOnSale = ONLINE_RULES && id === GData.CAMPAIGN_TICKET_ID && GData.campaignTicketOnSale && !GData.campaignTicketOnSale();
-    const buyable = !!prop && prop.buy === 'true' && !offShelf && !notOnSale;
-    return { date: S.shopPurchaseDate, limit, bought, remaining: buyable ? Math.max(0, limit - bought) : 0, buyable, offShelf: !!offShelf, notOnSale: !!notOnSale };
+    const buyable = !!prop && prop.buy === 'true';
+    return { date: S.shopPurchaseDate, limit, bought, remaining: buyable ? Math.max(0, limit - bought) : 0, buyable };
   }
   function buyProp(id, count) {
     id = Number(id);
     const p = propMap.getValue(id);
     if (!p || p.buy !== 'true') return { ok: false, msg: '该物品不出售' };
-
-    const shelf = purchaseStatus(id);
-    if (ONLINE_RULES && !shelf.buyable) {
-      if (shelf.notOnSale) return { ok: false, msg: '征战令只在每周二、四、六出售。' };
-      if (shelf.offShelf) return { ok: false, msg: '这件商品没有上架。' };
-    }
     if (id === 47 && Number(S.level) < 30) return { ok: false, levelLocked: true, msg: '需要达到30级后才可购买此道具！' };
     count = count == null ? 1 : Number(count);
     if (!Number.isSafeInteger(count) || count <= 0) return { ok: false, msg: '购买数量必须是正整数' };
@@ -4256,8 +4262,8 @@
     const ownedS = S.skills.map((s) => parseInt(s.split(':')[0]));
     if (ownedWSCount() >= wsLimit()) return [];
     const pool = [];
-    weaponsMap.each((k, v) => { if (!ownedW.includes(parseInt(v.id)) && GData.canLearn('weapon', v.id, S.level)) pool.push('w' + v.id); });
-    skillsMap.each((k, v) => { if (!ownedS.includes(parseInt(v.id)) && GData.canLearn('skill', v.id, S.level)) pool.push('s' + v.id); });
+    weaponsMap.each((k, v) => { if (!ownedW.includes(parseInt(v.id)) && GData.canLearn('weapon', v.id)) pool.push('w' + v.id); });
+    skillsMap.each((k, v) => { if (!ownedS.includes(parseInt(v.id)) && GData.canLearn('skill', v.id)) pool.push('s' + v.id); });
     return pool;
   }
   function wsInfo(code) {
@@ -4772,7 +4778,7 @@
   function vipExpNeed() { const lv = vipLevel() || 1; return VIP_LEVEL_EXP[Math.min(lv, VIP_MAX_LEVEL) - 1]; }
   function vipDaysLeft() { return Math.max(0, Math.ceil((vipUntil() - nowMs()) / 86400000)); }
 
-  function gearCapacity() { return GEAR_CAPACITY + (vipState().capApplied ? VIP_GEAR_BONUS : 0); }
+  function gearCapacity() { return GEAR_CAPACITY + (S && vipActive() ? VIP_GEAR_BONUS : 0); }
   // VIP 生效时的体力上限 =「当前等级应有的上限」+ 60（特权 8）。
   function vipEnergyCap() { return energyCapForLevel(S.level) + VIP_ENERGY_BONUS; }
   // 特权 8：VIP 期间体力上限在等级上限之上 +60，到期原样退回。
@@ -5267,9 +5273,9 @@
       if (target === 'hp') base.maxHp += STAT_GAIN.hp; else base[target] += STAT_GAIN[target];
     }
     const wsPool = [];
-    weaponsMap.each((k, v) => { if (GData.canLearn('weapon', v.id, finalLevel)) wsPool.push(parseInt(v.id)); });
+    weaponsMap.each((k, v) => { if (GData.canLearn('weapon', v.id)) wsPool.push(parseInt(v.id)); });
     const skPool = [];
-    skillsMap.each((k, v) => { if (GData.canLearn('skill', v.id, finalLevel)) skPool.push(parseInt(v.id)); });
+    skillsMap.each((k, v) => { if (GData.canLearn('skill', v.id)) skPool.push(parseInt(v.id)); });
     const nWS = GData.wsLimit(finalLevel);
     const weapons = [], skills = [];
     // 武器/技能总数 = GData.wsLimit(finalLevel)（跟着敌人等级走，不是随机个数）；
@@ -6562,7 +6568,7 @@
     building, buildingUnlocked, buildingTier, buildingUpInfo, upgradeBuilding,
     settleBuildings, buildingBuffClaimed, claimBuildingBuff, activeBuildingBuff,
     buildingDoubleRate, miracleRecord, normalizeFoeGears,
-    petLeadership, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, grantPet, setPetTeam, feedPet, evolvePet, randomPetLoadout, PETS, PET_SKILLS,
+    petLeadership, petCapacity, petCapacityError, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, grantPet, setPetTeam, feedPet, evolvePet, randomPetLoadout, PETS, PET_SKILLS,
     gearPart, gearPartQuality, gearIdsOf, gearSetOf, autoEnergyPotion,
     gearSetFamily, fusionFamilyInfo,
     apprenticeDailyExp, apprenticeDailyGold, apprenticeDailyTotal, apprenticeDailyStatus,

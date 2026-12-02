@@ -1002,8 +1002,6 @@ function summarizeStageSettle(settle) {
   };
 }
 
-const ARENA_FALLBACK = { exp: [150, 100, 50, 30], shards: [8, 6, 4, 3], hatch: [40, 35, 30, 25], entryCost: 30 };
-
 // 赛事页席位的「今日金杯」：真人对手要在报名那一刻读对方账号的当前值 —— 快照里没有
 // 当日夺冠数，用快照面板永远显示 0。只读对方存档，不回写；日期口径与 `State.arenaCupToday` 一致。
 function arenaCupTodayOf(accountId) {
@@ -1026,13 +1024,8 @@ function fillArenaSeatCups(run) {
 }
 
 function arenaTables() {
-  const G = globalThis.GData || {};
-  return {
-    exp: Array.isArray(G.ARENA_EXP) ? G.ARENA_EXP : ARENA_FALLBACK.exp,
-    shards: Array.isArray(G.ARENA_FRAGMENT_SHARDS) ? G.ARENA_FRAGMENT_SHARDS : ARENA_FALLBACK.shards,
-    hatch: Array.isArray(G.ARENA_HATCH) ? G.ARENA_HATCH : ARENA_FALLBACK.hatch,
-    entryCost: Number(G.ARENA_ENTRY_COST) || ARENA_FALLBACK.entryCost,
-  };
+  const G = globalThis.GData;
+  return { exp: G.ARENA_EXP, shards: G.ARENA_FRAGMENT_SHARDS, hatch: G.ARENA_HATCH, entryCost: G.ARENA_ENTRY_COST };
 }
 
 function payArenaEntry(S, s, kind, need) {
@@ -1064,9 +1057,10 @@ function arenaJoin({ accountId, kind, rev }) {
   if (!base) { const e = new Error('还没有存档'); e.code = 'CONFLICT'; throw e; }
   const level = Math.max(1, Number(base.level) || 1);
   const bounds = { minLevel: Math.max(1, level - 2), maxLevel: Math.min(90, level + 1) };
-  const picked = opponents.drawTeammates(accountId, base, level, 3, [accountId], bounds).map((g) => Object.assign(
-    g.fighter, { source: g.kind === 'snapshot' ? 'player' : 'bot', accountId: Number(g.accountId) || 0 }
-  ));
+  const picked = opponents.drawTeammates(accountId, base, level, 3, [accountId], bounds).map((seat) => ({
+    ...seat.fighter, name: seat.name,
+    source: seat.kind === 'snapshot' ? 'player' : 'bot', accountId: Number(seat.accountId) || 0,
+  }));
   let out;
   db.tx(() => {
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {

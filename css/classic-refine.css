@@ -866,9 +866,15 @@ html[data-ui-mode="classic"] .classic-page.classic-tower,
 .sf-vector-button{display:flex;align-items:center;justify-content:center;
   transform-origin:center;transition:transform .12s cubic-bezier(.34,1.4,.64,1),filter .12s;
   will-change:transform;touch-action:manipulation}
-.sf-vector-button:hover{transform:translateY(-2px) scale(1.025);filter:brightness(1.05) drop-shadow(0 2px 2px #6b4a2433)}
+.sf-vector-button:hover,.sf-vector-button.sf-hover{transform:translateY(-2px) scale(1.025);filter:brightness(1.05) drop-shadow(0 2px 2px #6b4a2433)}
 .sf-vector-button.pressed{transform:translateY(1px) scale(.97);filter:brightness(.98)}
 .sf-vector-button>svg{display:block;width:100%;height:100%;overflow:visible}
+.modal-buttons .uc-button.sf-modal-vector-action{
+  width:auto;height:auto;min-height:0;padding:0;border:0;
+  background:none;box-shadow:none;font-size:0;line-height:0;text-shadow:none
+}
+.sf-modal-vector-action>.sf-vector-button{pointer-events:none}
+.sf-modal-vector-action>.sf-vector-button>svg{pointer-events:none}
 
 .sf-rank-prep{position:absolute;top:0;right:0;bottom:0;left:0;inset:0;z-index:19;display:flex;align-items:center;justify-content:center;background:rgba(22,22,22,.2);pointer-events:auto}
 .sf-rank-prep>svg{display:block;width:100%;height:100%}

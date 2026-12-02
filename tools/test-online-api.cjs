@@ -246,6 +246,9 @@ async function main() {
   const token = A.token;
   const stateA = await call('GET', '/api/state', undefined, token);
   ok('state has save', stateA.ok && stateA.save && stateA.save.level === 1);
+  const stateSummary = await call('GET', '/api/state/summary', undefined, token);
+  ok('state summary uses the same denormalized fields', stateSummary.ok && same(stateSummary.save, stateA.summary)
+    && stateSummary.rev === stateA.rev && stateSummary.save.integral === 0);
   ok('state has snapshot', stateA.ok && stateA.snapshot && stateA.snapshot.fighter && stateA.snapshot.fighter.level === 1);
   ok('save has no dual fields', stateA.ok && !('__dualMode' in stateA.save) && stateA.save.settings.uiMode === 'classic');
   const questsA = stateA.save.quests;
@@ -943,13 +946,18 @@ async function main() {
 
   /* 竞技场三个对手与征战助战同一个签池：等级相近的真人快照各 1 签 + 30 个空签。
      借乙鼠的 20 级快照当「可达真人」（临时改级再改回），固定随机流把真人签留在池首；
-     真人席位的今日金杯要读对方账号当前值（快照里没有当日夺冠数）。 */
+     真人席位的昵称与今日金杯读账号当前值，历史快照的旧昵称模拟为当前玩家的昵称。 */
   {
     const bid = B.profile.account.accountId;
     const todayKey = require('../server/config').localDate();
-    db.tx(() => store.runOnSave(bid, ({ save }) => { save.level = 20; }, { snapshotSource: 'test-arena-pool' }));
+    const oldName = store.peek(cid).name;
+    const currentName = store.peek(bid).name;
+    db.tx(() => store.runOnSave(bid, ({ save }) => { save.level = 19; }, { snapshotSource: 'test-arena-pool' }));
     db.tx(() => store.runOnSave(bid, ({ save }) => {
-      save.level = 30;
+      save.level = 20; save.name = oldName;
+    }, { snapshotSource: 'test-arena-pool' }));
+    db.tx(() => store.runOnSave(bid, ({ save }) => {
+      save.level = 30; save.name = currentName;
       save.arenaCupToday = 4; save.arenaCupDate = todayKey;
       save.goldCupToday = 4; save.goldCupDate = todayKey;
     }, { snapshotSource: 'test-arena-pool-back' }));
@@ -961,11 +969,11 @@ async function main() {
       Math.random = () => 0.999999;
       poolJoin = await call('POST', '/api/arena/join', { kind: 0, rev: poolRev }, C.token);
     } finally { Math.random = savedRandom; }
-    ok('竞技场三个对手走「真人快照 1 签 + 30 空签」的同一签池（与征战助战同一条抽签），真人席位读账号当前今日金杯',
+    ok('竞技场每账号只占一席，真人历史快照显示账号当前昵称与今日金杯',
       poolJoin && poolJoin.run && poolJoin.run.foe && poolJoin.run.foe.source === 'player'
-      && Number(poolJoin.run.foe.level) === 20 && String(poolJoin.run.foe.name) === '乙鼠'
+      && Number(poolJoin.run.foe.level) === 20 && poolJoin.run.foe.name === currentName
       && Number(poolJoin.run.foe.arenaCupToday) === 4
-      && [poolJoin.run.finalist, poolJoin.run.consolation].every((f) => f && f.name && f.source && Number(f.arenaCupToday) === 0)
+      && [poolJoin.run.finalist, poolJoin.run.consolation].every((f) => f && f.name && f.source === 'bot' && Number(f.arenaCupToday) === 0)
       && [poolJoin.run.foe, poolJoin.run.finalist, poolJoin.run.consolation]
         .every((f) => f.level >= store.peek(cid).level - 2 && f.level <= store.peek(cid).level + 1));
     const opponents = require('../server/game/opponents');
@@ -1171,7 +1179,7 @@ async function main() {
     const candidates = [];
     if (fruit === 48) for (const ref of before.save.weapons) candidates.push({ kind: 'weapon', id: parseInt(ref) });
     else for (const kind of ['weapon', 'skill']) (kind === 'weapon' ? globalThis.weaponsMap : globalThis.skillsMap).each((_, v) => {
-      if (globalThis.GData.canLearn(kind, v.id, before.save.level)) candidates.push({ kind, id: Number(v.id) });
+      if (globalThis.GData.canLearn(kind, v.id)) candidates.push({ kind, id: Number(v.id) });
     });
     const choices = opened.result.options;
     const forged = candidates.find(c => !choices.some(x => x.kind === c.kind && Number(x.id) === c.id)

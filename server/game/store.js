@@ -33,6 +33,15 @@ function summaryOf(payload) {
   };
 }
 
+function summaryOfRow(row) {
+  const r = row || {};
+  return summaryOf({
+    level: r.level, name: r.name, power: r.power, agility: r.agility, speed: r.speed,
+    maxHp: r.hp, goldPoint: r.gold, goldCup: r.gold_cup, integral: r.integral,
+    vip: { level: r.vip_level, until: r.vip_until },
+  });
+}
+
 // 状态页「今日胜率 / 战斗场次」：日计数只在下一场战斗时跨天清零，
 // 查看好友这类只读路径必须自己按 `dailyStatsDate` 判今天，不能把昨天的计数带出来。
 function battleStatsFromValues(s) {
@@ -198,6 +207,6 @@ function peek(accountId, mode) {
 }
 
 module.exports = {
-  MODE, encode, decode, tryDecode, toBuffer, getRow, summaryOf, battleStatsOf, battleStatsOfRow, diffPayload, deepEqual,
+  MODE, encode, decode, tryDecode, toBuffer, getRow, summaryOf, summaryOfRow, battleStatsOf, battleStatsOfRow, diffPayload, deepEqual,
   housekeeping, runOnSave, createSave, rename, peek,
 };

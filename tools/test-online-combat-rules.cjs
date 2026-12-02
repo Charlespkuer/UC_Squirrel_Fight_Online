@@ -4,7 +4,7 @@ require('../server/game/runtime').boot();
 const {withSeed,mulberry32}=require('../server/game/battle');
 const S=globalThis.Sim;
 const fighter=(extra={})=>({name:'test',level:90,power:40,agility:1,speed:10,hp:100000,maxHp:100000,weapons:[],skills:[],gears:[],...extra});
-const run=(seed,a,b)=>withSeed(seed,()=>S.simulate(a,b));
+const run=(seed,a,b,options)=>withSeed(seed,()=>S.simulate(a,b,options));
 const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skillBoost: {} }, n);
 {
   // 固定种子覆盖师傅尚未出场时开始蓄力的情况。
@@ -41,6 +41,35 @@ const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skill
   assert.equal(globalThis.GData.weaponMedianBase(15), 144, '真5 白值中位数');
 }
 console.log('PASS weapon damage: half multiply half add, median anchored');
+/* 幸运一击 1~5 级的六个倍率权重为 3/3/2/2/1/1；6 级起回到均匀抽取。
+ * 固定随机流逐段检查边界，每场仍通过 Sim.simulate 实际打出技能。 */
+const luckyMultiple = (level, randomValue) => {
+  const realRandom = Math.random;
+  Math.random = () => randomValue;
+  try {
+    const rounds = S.simulate(
+      fighter({ speed: 1000, skills: [{ id: 23, level }], pattern: ['skill'] }),
+      fighter({ speed: 1 })
+    ).rounds;
+    const hit = rounds.find((r) => r.attacker === 0 && r.action === 'skill' && r.id === 23);
+    assert.ok(hit && hit.boomCount === hit.multiple, '幸运一击倍率与多球数必须一致');
+    return hit.multiple;
+  } finally { Math.random = realRandom; }
+};
+const epsilon = 1e-9;
+const lowLuckyCases = [
+  [0, 1], [3 / 12 - epsilon, 1], [3 / 12, 2], [6 / 12 - epsilon, 2],
+  [6 / 12, 3], [8 / 12 - epsilon, 3], [8 / 12, 4], [10 / 12 - epsilon, 4],
+  [10 / 12, 5], [11 / 12 - epsilon, 5], [11 / 12, 6], [1 - epsilon, 6],
+];
+const uniformLuckyCases = Array.from({ length: 6 }, (_, i) => [[i / 6, i + 1], [(i + 1) / 6 - epsilon, i + 1]]).flat();
+for (const level of [1, 5]) for (const [roll, expected] of lowLuckyCases) {
+  assert.equal(luckyMultiple(level, roll), expected, level + ' 级幸运一击在随机值 ' + roll + ' 的倍率');
+}
+for (const level of [6, 15]) for (const [roll, expected] of uniformLuckyCases) {
+  assert.equal(luckyMultiple(level, roll), expected, level + ' 级幸运一击应均匀抽取');
+}
+console.log('PASS lucky strike: weighted 3/3/2/2/1/1 through level 5, uniform from level 6');
 assert.deepEqual([1, 5, 10].map((lv) => d16(lv, 0)), [20, 22, 24.5]);
 assert.deepEqual([11, 13, 15].map((lv) => d16(lv, 1)), [5, 15, 24]);
 assert.equal(d16(10, 1), 0); assert.equal(d16(15, 2), 0, '绝对防御到次数上限后不再判定');
@@ -323,14 +352,20 @@ scanFakeDie('幻兽协战', () => fighter({ speed: 60, power: 500, agility: 100,
 assert(fakeDieEvents > 100, '样本里应出现装死，实际 ' + fakeDieEvents);
 assert(swallowedSecondThrows > 0, '样本里应出现被装死吞掉的第二投，实际 ' + swallowedSecondThrows);
 console.log(`PASS fake die takes the next action and swallows the second throw (${fakeDieEvents} events, ${swallowedSecondThrows} swallowed)`);
-/* 装死只给先手、不给行动点：色诱的追加攻击之后，装死方不能再用行动条接一次正常行动。 */
+/* 装死只给先手、不补行动点：立即反手完整扣除 100，余额不足时留下负数继续恢复。 */
 {
   const fast = fighter({ level: 60, power: 300, agility: 60, speed: 1100, hp: 3000, maxHp: 3000, pattern: ['common'], mods: { mustHitAll: 1 } });
   const die = fighter({ level: 60, power: 100, agility: 80, speed: 1000, hp: 200, maxHp: 200,
     skills: [{ id: 6, level: 1 }, { id: 8, level: 10 }, { id: 14, level: 10 }, { id: 17, level: 10 }] });
-  const rounds = run(5, fast, die).rounds;
+  const rounds = run(5, fast, die, { collectStats: true }).rounds;
   const i = rounds.findIndex((r) => r.fakeDie && Number(r.fakeDieSide) === 1);
   assert.ok(i >= 0, 'seed 5 必须出现装死');
+  const beforeAp = rounds[i].apAfter[1];
+  const counter = nextActingRound(rounds, i);
+  assert.ok(beforeAp >= 0 && beforeAp < 100, '该样本应覆盖行动条不足 100 的装死，实际 ' + beforeAp);
+  assert.equal(counter.attacker, 1, '下一手必须是装死方反手');
+  assert.equal(counter.apAfter[1], beforeAp - 100, '反手必须完整扣除 100 行动条');
+  assert.ok(counter.apAfter[1] < 0, '不足部分必须记为负数，不能截到 0');
   const seq = [];
   for (let j = i + 1; j < rounds.length; j++) {
     const r = rounds[j];
@@ -341,7 +376,7 @@ console.log(`PASS fake die takes the next action and swallows the second throw (
   assert.deepEqual(seq, ['skill#8', 'common'],
     '装死立即行动（色诱）消耗行动点后不能再接一次正常行动，实测 ' + seq.join('>'));
 }
-console.log('PASS fake die grants initiative without an extra action point (charm follow-up only)');
+console.log('PASS fake die counter spends 100 AP and preserves a negative balance');
 /* 吸铁大法 / 沉默之斧的「4 回合」按行动扣：小宇宙这类额外行动也算一回合。
  * 老写法 `if (!followup) tickRestrictions()` 会把额外行动漏掉，4 回合被拖成 5~8 拍
  * （用户 2026-12-01 报「一直在限制武器」）。 */

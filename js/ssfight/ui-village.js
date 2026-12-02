@@ -415,8 +415,7 @@
     const next = State.buildingUpInfo(Math.min(State.BUILDING_MAX_LEVEL, b.level + 1));
     const atMax = b.level >= State.BUILDING_MAX_LEVEL;
 
-    const st = State.state() || {};
-    const capNow = Math.max(1, Number(st.petsCapacity) || 6);
+    const capNow = State.petCapacity();
     const leadNow = State.petLeadership ? State.petLeadership() : (b.level * 3 + 7);
     const leadNext = b.level * 3 + 7;
     if (t) {
@@ -485,6 +484,8 @@
     return list;
   }
   function openHatch() {
+    const full = State.petCapacityError();
+    if (full) return toast(full);
     return openPage('beast-hatch');
   }
   function openPetDetail(pet) {
@@ -676,7 +677,7 @@
     clearPetArt(container);
     if (!quiet) showBuildingLevel(container, 'beast', '幻兽牧场', 'left:18px;top:96px');
     const list = ensureSelectedPet();
-    const cap = Math.max(1, Number((State.state() || {}).petsCapacity) || 6);
+    const cap = State.petCapacity();
     // 格子数按「牧场容量」算，不按已有幻兽数算：空位也要画出来。
     // 老存档若已有超出容量的幻兽，仍按实际数量补足，避免把已有幻兽藏掉。
     const slotCount = Math.max(cap, list.length);

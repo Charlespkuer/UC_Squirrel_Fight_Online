@@ -57,6 +57,7 @@
   });
 
   const ACTIVE_SKILLS = [8, 12, 14, 15, 17, 18, 23];
+  const LUCKY_LOW_LEVEL_MULTIPLIERS = Object.freeze([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6]);
   // 幻兽（原版 `petsInfo` / `petsSkills`，见 MainMovie.as:19146-19148）
   // 原版客服端只负责播服务端下发的 `attackType 4` 回合（`Squirrel.attack` 的
   // `attacks.gotoAndStop(29 + weaponSkillId)`），真正的触发与数值在服务端。
@@ -643,7 +644,7 @@
 
   // 龟甲术一次出手只判一次：多段攻击（螳螂大招 / 双击 / 单机口径的流星锤）沿用同一结果，
   // 否则每一段各掷一次会把首触 22.5% 抬到 50% 以上，并让 shellCount 一拍加多次。
-  // 第 3 次起是一次性尾链：第二次成功后只掷一次，失败即结束，不再每挨一下重试。
+  // 第 3 次起只掷一次，失败即结束。
   function shellDecide(def) {
     if (!def || !def.skills || !def.skills[7]) return null;
     if (Number(def.silence) > 0) return null;
@@ -725,8 +726,6 @@
 
 
 
-  // ---- simulate 的域函数（状态放在 S，函数体只读/改 S 上的对象与回调） ----
-  // ---- 回合推进 / 追加行动 / 伤害 ----
   function battlePushRound(S, r) {
     const { A, B, rounds, options } = S;
     if (A.hp <= 0 && godSave(A)) A.hp = 1;
@@ -743,6 +742,7 @@
         { power: effPower(A), agility: effAgility(A), speed: effSpeed(A) },
         { power: effPower(B), agility: effAgility(B), speed: effSpeed(B) },
       ];
+      r.apAfter = [A.ap, B.ap];
     }
     r.shellAfter = [Math.max(0, A.shell || 0), Math.max(0, B.shell || 0)];
 
@@ -974,7 +974,6 @@
     }
     return dmg;
   }
-  // ---- 幻兽协战（原版 attackType 4）----
   function battlePetRageActive(S, c) {
     return !!(c && Number(c.petRagePct) > 0 && c.hp > 0 && c.hp < 200);
   }
@@ -1174,7 +1173,6 @@
     }
     return false;
   }
-  // ---- NPC 行动 / 机制 ----
   function battleNpcUlt(S, att, def) {
     const { pushRound, applyDamage, markDodge } = S;
     const r = { attacker: att.side, action: 'skill', npcSkill: true, ult: true };
@@ -1367,7 +1365,6 @@
     maybeCounter(att, def, r, 'common');
     pushRound(r);
   }
-  // ---- 反击 / 狼牙棒 DOT ----
   function battleMaybeCounter(S, att, def, r, trigger) {
     const { practice, applyDamage } = S;
     if (trigger !== 'melee' && trigger !== 'common') return;
@@ -1424,7 +1421,6 @@
     r.dotApplied = true;
     return dmg;
   }
-  // ---- 玩家武器 / 技能动作 ----
   function battlePlayerLikeAction(S, att, def, followup) {
     const {
       pendingImmediate, rules, pushRound, queueImmediate, applyDamage, markDodge, petDotRounds,
@@ -1766,7 +1762,7 @@
           break;
         }
         case 23: {
-          const mult = R(1, 6);
+          const mult = lv <= 5 ? LUCKY_LOW_LEVEL_MULTIPLIERS[R(0, 11)] : R(1, 6);
           const raw = (15 + 8 * (Math.min(lv, 10) - 1) + trueVal(23, lv) + Math.max(0, Number(effect(att, 48)) || 0)) * mult;
           r.multiple = mult;
           // 原版协议第 15 字段 `boomCount` = 这一拍分裂成几个球（`MainMovie.as:17983`
@@ -1935,8 +1931,8 @@
         actions = 0;
       }
       const followup = pendingImmediate.shift() || null;
-      // 装死只给先手、不给行动点：这一手消耗 100 行动条，避免免费行动后再接一次正常行动。
-      if (followup && followup.reason === 'fakeDie') followup.actor.ap = Math.max(0, followup.actor.ap - 100);
+      // 装死只给先手、不给行动点：这一手消耗 100 行动条，不足部分留作负债继续恢复。
+      if (followup && followup.reason === 'fakeDie') followup.actor.ap -= 100;
       const resumeTurn = !!(followup && followup.reason === 'resumeTurn');
       let actor = followup && followup.actor;
       if (!actor) {

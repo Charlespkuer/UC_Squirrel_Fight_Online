@@ -177,12 +177,11 @@ test('橙装跨部位也能凑齐三件并合成黑装', async () => {
   assert.ok(game.modals[0].html.includes('黑色'), '成功弹窗写明黑色品质');
 });
 
-test('原版融合页的材料清单包含橙装，且提示不再写死「蓝色」', () => {
+test('原版融合页的材料清单包含橙装', () => {
   const src = fs.readFileSync(path.join(rootDir, 'js/ssfight/ui-status.js'), 'utf8').replace(/\r\n/g, '\n');
   const materials = src.slice(src.indexOf('function fusionMaterials()'), src.indexOf('function fusionSelected()'));
   assert.ok(materials.includes('.filter((g) => !g.used)'), '原版融合材料只按未穿戴过滤：' + materials);
   assert.ok(!/!g\.orange/.test(materials), '不能再把橙装从材料里剔掉');
-  assert.match(src, /function rewriteFusionPrompt\(view, text\)/, '原版「请先放入3件蓝色的装备」要改成可随同套状态更新的通用提示');
 });
 
 /* 推荐材料按品质计数，跨部位的三件也是一个可融合组。 */

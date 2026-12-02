@@ -8,6 +8,10 @@
     'bitmap/3182_0.hd.jpg': 'bitmap/3182_0.hd.webp',
     'bitmap/7041_0.hd.jpg': 'bitmap/7041_0.hd.webp',
   };
+  const BITMAP_ALIAS = {
+    'bitmap/7691_0.hd.jpg': 'bitmap/3159_0.hd.jpg',
+    'bitmap/3860_0.hd.jpg': 'bitmap/3182_0.hd.jpg',
+  };
   const SVGNS = 'http://www.w3.org/2000/svg';
   const XLINK = 'http://www.w3.org/1999/xlink';
 
@@ -177,8 +181,8 @@
     if (typeof fetch !== 'function') return Promise.resolve(false);
     warmedUrls.add(u);
     return fetch(u, { cache: 'default', signal })
-      .then((r) => (r && r.ok ? r.arrayBuffer() : null))
-      .then(() => true, () => { warmedUrls.delete(u); return false; });
+      .then((r) => (r && r.ok ? r.arrayBuffer().then(() => true) : false))
+      .then((ok) => { if (!ok) warmedUrls.delete(u); return ok; }, () => { warmedUrls.delete(u); return false; });
   }
   function prefetchExtra(file, signal) {
     if (bundle && bundle.extraLists && bundle.extraLists.has(String(file))) return Promise.resolve(true);
@@ -328,7 +332,10 @@
     const img = el('image');
     for (const k in spec.image || {}) {
       const v = spec.image[k];
-      if (k === 'xlink:href' || k === 'href') img.setAttributeNS(XLINK, 'href', withVersion(BASE + (BITMAP_WEBP[v] || v)));
+      if (k === 'xlink:href' || k === 'href') {
+        const file = BITMAP_ALIAS[v] || v;
+        img.setAttributeNS(XLINK, 'href', withVersion(BASE + (BITMAP_WEBP[file] || file)));
+      }
       else img.setAttribute(k, v);
     }
     p.appendChild(img);
@@ -1334,7 +1341,6 @@
     if (this.__shownFrame === this.frame) return this;
     const frame = this.frames[this.frame] || new Map();
 
-    const frameAdvanced = true;
     if (frame.__hasNames || this.names.size) this.names.clear();
     const depths = frame.__depths || (frame.__depths = [...frame.keys()].sort((a, b) => a - b));
 
@@ -1343,7 +1349,7 @@
     if (keepOrder) {
       for (const d of depths) {
         const p = frame.get(d), old = this.nodes.get(d);
-        if (!old || old.id !== String(p.id) || (frameAdvanced && p.rp && p.placedHere)) { keepOrder = false; break; }
+        if (!old || old.id !== String(p.id) || (p.rp && p.placedHere)) { keepOrder = false; break; }
         ordered.push(old.wrap || old.node);
       }
     }
@@ -1375,7 +1381,7 @@
       const prev = this.nodes.get(d);
       // 实例复用（动画的关键）：同深度、同元件 → 保留原实例，只更新变换，
       // 唯一的例外：帧推进后，该深度有一条"这一帧段里真正出现"的 rp 放置 ——
-      const replace = frameAdvanced && !!(p.rp && p.placedHere);
+      const replace = !!(p.rp && p.placedHere);
       if (prev && prev.id === String(p.id) && !replace) {
         prev.node.__baseMa = p.ma || null;
         applyNodeXform(prev.node);
@@ -1460,8 +1466,7 @@
       const target = wrap || node;
       if (isMaskDepth(d)) target.setAttribute('visibility', 'hidden');
       this.placeFrameNode(target);
-      // 新实例出生回调：必须在节点进文档之后再调。
-      // ⚠ 以前回调放在 `placeFrameNode` 之前，`setSymbol` → `anchorToBBox` 里的
+      // 新实例回调必须在节点进文档后执行。
       if (clip && this.opts && typeof this.opts.onClip === 'function') {
         try { this.opts.onClip(clip); } catch (e) {}
       }

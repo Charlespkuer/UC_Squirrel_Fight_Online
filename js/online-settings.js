@@ -15,7 +15,7 @@
       '<label>确认新密码<input type="password" name="confirm" autocomplete="new-password" maxlength="128" required></label>' +
       '<p class="small-label">新密码至少 6 位，且同时包含字母和数字；修改后其它设备需重新登录。</p>' +
       '<p class="online-account-error" role="alert"></p></form>', [
-      { label: '确认修改', cls: 'gold', close: false, run: () => { void submit(); } },
+      { label: '确认修改', svgSymbol: '4399', cls: 'gold', close: false, run: () => { void submit(); } },
       { label: '返回', cls: 'muted' },
     ], { small: true });
     if (m && m.element && m.element.classList) m.element.classList.add('password-dialog');
@@ -62,7 +62,7 @@
       '<label>新昵称<input type="text" name="name" maxlength="21" autocomplete="nickname" value="' + esc(current) + '" required></label>' +
       '<p class="small-label">' + esc(tip) + '昵称全服唯一，修改后好友搜索、战报和排行都会显示新昵称。</p>' +
       '<p class="online-account-error" role="alert"></p></form>', [
-      { label: '确认修改', cls: 'gold', close: false, run: () => { void submit(); } },
+      { label: '确认修改', svgSymbol: '4399', cls: 'gold', close: false, run: () => { void submit(); } },
       { label: '返回', cls: 'muted' },
     ], { small: true });
     if (m && m.element && m.element.classList) m.element.classList.add('rename-dialog');

@@ -643,49 +643,9 @@
     const g = Math.max(1, Number(SHOP.rerollTiltGrowth) || 1.25);
     return Math.pow(g, money / 10);
   }
-  // 传奇基础权重：只影响初始占比；可重复获得的传奇另有个体 repeatWeight 降权。
-  // 试炼商店 / 铸币商店沿用原 2.2，避免顺手改变商店经济与刷新期望；
-  // ⚠ 档位级 `legendWeightFactor` 已于 2026-10 按另一条口径关闭；这里只改基础权重，
+  // 可重复获得的传奇另有个体 repeatWeight 降权。
   const LEGEND_BASE_WEIGHT = 2.2;
   const LEGEND_BATTLE_WEIGHT = 2.0;
-  const LEGEND_HOLD_PENALTY = 0.12;
-  const LEGEND_ALL_OWNED_PENALTY = 0.35;
-
-  function legendOwnedCount(run) {
-    if (!run) return 0;
-    const ids = new Set();
-    // 剧情件（照影之境）不是构筑的一部分，不能因为它 rarity=3 就把商店传奇权重压下去：
-    const story = (id) => { const def = BUFF_BY_ID[id]; return !!(def && hasTag(def, 'story')); };
-    for (const b of run.permanent || []) if (b && b.id && !story(b.id)) ids.add(b.id);
-    for (const b of run.limited || []) if (b && b.id && !story(b.id)) ids.add(b.id);
-    for (const id of run.permSlotIds || []) ids.add(id);
-    for (const id of run.pickBuffIds || []) ids.add(id);
-    for (const row of run.instantIds || []) if (row && row.id) ids.add(row.id);
-    let n = 0;
-    for (const id of ids) { const def = BUFF_BY_ID[id]; if (def && def.rarity === 3) n++; }
-    return n;
-  }
-  function allRepeatableLegendsOwned(run) {
-    if (!run) return false;
-    const own = new Set();
-    for (const b of run.permanent || []) if (b && b.id) own.add(b.id);
-    for (const b of run.limited || []) if (b && b.id) own.add(b.id);
-    for (const id of run.permSlotIds || []) own.add(id);
-
-    for (const row of run.instantIds || []) if (row && row.id) own.add(row.id);
-    const need = BUFFS.filter((b) => b.rarity === 3 && hasTag(b, 'repeatable'));
-    return need.length > 0 && need.every((b) => own.has(b.id));
-  }
-
-
-  const LEGEND_TIER_DECAY = false;
-  function legendWeightFactor(run) {
-    if (!LEGEND_TIER_DECAY) return 1;
-    const owned = legendOwnedCount(run);
-    let f = Math.pow(1 - LEGEND_HOLD_PENALTY, owned);
-    if (allRepeatableLegendsOwned(run)) f *= LEGEND_ALL_OWNED_PENALTY;
-    return f;
-  }
 
   function rarityBoostOf(run) {
     const n = Math.max(0, Math.floor(Number(run && run.rarityBoost) || 0));
@@ -702,7 +662,7 @@
     const p = Math.max(0, Number(tilt) || 1);
     const boost = rarityBoostOf(run);
     const legendBase = Math.max(0, Number(options && options.legendBase) || LEGEND_BASE_WEIGHT);
-    const legendMul = (legendBase / RARITY_WEIGHTS[3]) * legendWeightFactor(run) * boost.legend;
+    const legendMul = (legendBase / RARITY_WEIGHTS[3]) * boost.legend;
     const slotMul = (i) => (i === 0 ? boost.common : i === 2 ? boost.epic : 1);
     return RARITY_WEIGHTS.map((v, i) => (i === 3 ? v * legendMul : v * slotMul(i)) * Math.pow(p, i));
   }
@@ -715,10 +675,6 @@
     const total = w.reduce((a, b) => a + b, 0) || 1;
     return w.map((v) => v / total);
   }
-  // 档位总概率一点不变（极端情况：该档只剩它一件时，`list.length===1` 直接返回，
-  const TIER_DYNAMIC_WEIGHTS = true;
-  const TIER_AVG_INCLUDES_STATIC = false;
-
   const LEGEND_PITY = Object.freeze({ slots: 120 });
   // 这一次刷新「本来」与「倾斜后」的期望稀有度 / 史诗件数（界面与测试都用它）。
   // 否则「本次期望史诗 N 件」会比货架本身还大。
@@ -1943,7 +1899,7 @@
     SHOP_PRICE_OFFSET, rollShopPrice,
     shopPrice, shopBuyPrice,
     rerollPriceAt, rerollPriceCapped, rerollQualityCapped, mechSealsHeal, HEAL_SEAL_MECHS, rerollTilt, tiltRateMul, rawTierWeights, battleTierWeights, tiltWeights, rerollExpectation, RARITY_SCORE, shopQualityScore,
-    TIER_DYNAMIC_WEIGHTS, TIER_AVG_INCLUDES_STATIC, LEGEND_PITY, TICKET_FROM_MINT_CAP, ENDLESS_X00_BONUS_TICKETS,
+    LEGEND_PITY, TICKET_FROM_MINT_CAP, ENDLESS_X00_BONUS_TICKETS,
     shopPool, POOLS, inPool, RARITY_NAME, RARITY_WEIGHTS,
 
     PATROL, patrolLayerInBlock, isPatrolLayer, patrolName,
@@ -1951,7 +1907,7 @@
     mintPool, opsPool, MINT_EXCLUDE_MODS,
     BLADE, isBladeId, isBladeBuff, bladeStageOf, bladeNextId, bladeEventLayer,
     BUFF_TAGS, POOL_TAGS, hasTag, tagsOf, buffsWithTag, poolsOf, descOf, shopDescOf, stackNote,
-    legendWeightFactor, legendOwnedCount, allRepeatableLegendsOwned, LEGEND_BASE_WEIGHT, LEGEND_BATTLE_WEIGHT, LEGEND_TIER_DECAY, rarityBoostOf,
+    LEGEND_BASE_WEIGHT, LEGEND_BATTLE_WEIGHT, rarityBoostOf,
     NPCS, NPC_BY_ID, HERO_DEBUFF,
     SQUIRRELS, SQUIRREL_BY_ID, squirrelFor,
     TRIALS, TRIAL_BY_ID, trialFor,

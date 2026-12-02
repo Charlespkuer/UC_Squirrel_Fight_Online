@@ -1430,8 +1430,8 @@ test('果实取消也消耗：取消过的武技不再重复，遍历完一轮�
   s.level = 60; s.weapons = []; s.skills = [];
   s.props[47] = 500;
   const pool = [];
-  g.weaponsMap.each((k, v) => { if (g.GData.canLearn('weapon', v.id, s.level)) pool.push({ kind: 'weapon', id: Number(v.id) }); });
-  g.skillsMap.each((k, v) => { if (g.GData.canLearn('skill', v.id, s.level)) pool.push({ kind: 'skill', id: Number(v.id) }); });
+  g.weaponsMap.each((k, v) => { if (g.GData.canLearn('weapon', v.id)) pool.push({ kind: 'weapon', id: Number(v.id) }); });
+  g.skillsMap.each((k, v) => { if (g.GData.canLearn('skill', v.id)) pool.push({ kind: 'skill', id: Number(v.id) }); });
   assert.ok(pool.length > 4, '可学武技要够多才能验证遍历：' + pool.length);
 
   /* 连点 pool.length 次「取消」：每次只给 1 个、取消都消耗果实、且一个都不重复 ——

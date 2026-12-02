@@ -303,7 +303,7 @@ const { buildFrames } = SfRender;
  * 钉三件事：
  *   ① 包在、根 5614 在、闭包自闭合（漏 id 时渲染器是静默少画，不会报错）；
  *   ② 23 帧里确实有身体件 / 锤子 5607 / 星光 5609~5610 / 残影 5611~5612；
- *   ③ 界面照原版三组镜像与偏移挂载，且升级动画期间关掉建筑壳/宿主的滤镜。 */
+ *   ③ 界面按三组建筑定位镜像与偏移挂载，且升级动画期间关掉建筑壳/宿主的滤镜。 */
 {
   const dir = path.join(ROOT, 'images', 'ssfight', 'ui');
   const file = path.join(dir, 'tags-repair.json');
@@ -339,10 +339,10 @@ const { buildFrames } = SfRender;
     '升级动画期间建筑壳必须禁用 CSS filter（否则 WebView 会复用旧滤镜区域，出现矩形色块）');
   assert.match(refine, /g\.sf-repairing-host\s*\{[^}]*filter:\s*none/,
     '升级动画期间宿主建筑自己的 cx 滤镜也必须停用（filters 区域逐帧变化会留下矩形色块）');
-  for (const [mc, at] of Object.entries({ mc1: [450, 250, 1], mc3: [190, 120, 0.7], mc4: [400, 100, 1] })) {
+  for (const [mc, at] of Object.entries({ mc1: [450, 250, 1], mc3: [190, 120, 0.7], mc4: [360, 100, 1] })) {
     const scale = at[2].toString().replace('.', '\\.');
     assert.match(main, new RegExp(mc + ':\\s*\\{ x: ' + at[0] + ', y: ' + at[1] + ', scale: ' + scale + ' \\}'),
-      mc + ' 的挂载参数要照原版 showUpgrading()（镜像、偏移、缩放）');
+      mc + ' 的挂载参数要与建筑定位一致（镜像、偏移、缩放）');
   }
   const mani = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   assert.ok((mani.bundles || []).some((b) => b.file === 'tags-repair.json'),
@@ -1129,6 +1129,17 @@ async function checkConcurrentAssetLoad() {
   assert.equal(retryReqs().length, 3, '失败Promise不能永久卡住素材包重试');
   respond(retryReqs()[2], [{ id: 'retry', tp: 39, Sf: [] }]);
   assert.ok((await retry).hash.has('retry'));
+
+  const warmReqs = () => requests.filter(r => r.url.endsWith('warm.json'));
+  const warmFailed = render.prefetch(['warm.json']);
+  await flush();
+  warmReqs()[0].resolve({ ok: false, arrayBuffer: async () => new ArrayBuffer(0) });
+  assert.equal(await warmFailed, false, 'HTTP 失败的预热必须返回失败');
+  const warmRetry = render.prefetch(['warm.json']);
+  await flush();
+  assert.equal(warmReqs().length, 2, 'HTTP 失败不能被 warmedUrls 当成成功而阻止重试');
+  warmReqs()[1].resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  assert.equal(await warmRetry, true);
 }
 
 /* ---------- 22. 共用反馈：快速重入只提交一次，离页作废，取消按压不残留 ---------- */
@@ -1537,12 +1548,14 @@ async function checkClassicFight() {
     me: { weapons: [{ id: 3 }, { id: 6 }], skills: [{ id: 12, level: 12 }], pets: [{ id: 1 }] },
     result: { rounds: [{ action: 'pet', petId: 1 }] },
   });
-  for (const file of ['tags-fight-5630.json', 'tags-fight-5748.json', 'tags-fight-5778.json',
-    'tags-fight-5855.json', 'tags-fight-6067.json', 'tags-fight-6129.json', 'tags-fight-6203.json']) {
-    assert.ok(splitFiles.includes(file), '本场应加载动作包 ' + file + '，实得 ' + splitFiles.join(','));
-    assert.ok(fs.existsSync(path.join(dir, file)), '动作包文件缺失：' + file);
-  }
-  assert.ok(splitFiles.length < 12, '只加载本场可能的动作，不能退回整包 51 份');
+  assert.equal(JSON.stringify([...splitFiles].sort()), JSON.stringify(['tags-fight-5630.json', 'tags-fight-6067.json', 'tags-fight-6203.json']),
+    '完整录像只加载实际回合，不重复预算双方全部武技');
+  for (const file of splitFiles) assert.ok(fs.existsSync(path.join(dir, file)), '动作包文件缺失：' + file);
+  const staticFiles = SfFight._fightFiles({
+    me: { weapons: [{ id: 3 }, { id: 6 }], skills: [{ id: 12, level: 12 }], pets: [{ id: 1 }] },
+  });
+  assert.ok(staticFiles.includes('tags-fight-6129.json') && !staticFiles.includes('tags-fight-5855.json'),
+    '战前预算只选当前等级的真化动作，不同时下载普通档');
   const loadedFiles = [];
   env.SfRender = env.window.SfRender = {
     loadExtra: async (file) => { loadedFiles.push(file); return { hash: new Map() }; },
@@ -2424,6 +2437,38 @@ function checkClassicArenaPicker() {
   assert.ok(/function arenaRules\(\)[\s\S]{0,300}?goArenaPage\('rules'\)/.test(ce)
     && /arenaRules\(\);/.test(ce) && /const backHome = \(\) => arenaRules\(\)/.test(ce),
     '竞技决赛战果要回到有「开始竞技」的规则页（7638 第 4 帧），不能回竞技场首屏');
+}
+
+async function checkArenaSeats(fixture) {
+  const { env, Node, body } = fixture;
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-challenge.js'), 'utf8'), env);
+  const run = {
+    foe: { name: '半决赛对手', level: 20 },
+    finalist: { name: '决赛对手', level: 21 },
+    consolation: { name: '季军赛对手', level: 19 },
+  };
+  env.ClassicExtras = { arenaRun: () => run };
+  const host = body.appendChild(new Node('section'));
+  try {
+    env.SfChallenge.openAt('arena');
+    assert.equal(await env.SfChallenge.open(host), true);
+    for (const phase of ['semi', 'final', 'third']) {
+      run.phase = phase;
+      env.SfChallenge.setArenaPage('match');
+      const view = env.SfChallenge.view();
+      const names = [1, 2, 3, 4].map((i) => {
+        const name = view.byName('join' + i).byName('name');
+        return (name.g || name).textContent;
+      });
+      assert.deepEqual(names, [env.State.state().name, run.foe.name, run.finalist.name, run.consolation.name],
+        `${phase} 阶段的四个席位必须各显示同一批参赛者一次`);
+    }
+  } finally {
+    env.SfChallenge.destroy();
+    delete env.ClassicExtras;
+    delete env.SfChallenge;
+    host.remove();
+  }
 }
 
 
@@ -3882,6 +3927,7 @@ function checkPendingWsChoicePersistence() {
   await checkClassicFight();
   await checkClassicGearPage(fixture);
   checkClassicArenaPicker();
+  await checkArenaSeats(fixture);
   checkClassicComposeFlow();
   checkMobileComposeWorkflow();
   checkClassicPropUseFlow();

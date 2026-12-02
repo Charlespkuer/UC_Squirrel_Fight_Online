@@ -19,6 +19,7 @@ function profileOf(account) {
   const rating = settlement.ensureRating(account.id, week);
   const save = db.get('SELECT account_id, level, name, power, agility, speed, hp, gold, gold_cup, integral, revision, updated_at FROM saves WHERE account_id = ? AND mode = ?',
     Number(account.id), 'classic');
+  const hidden = visibility.hiddenInfo(account.id);
   return {
     account: pub,
     season: week,
@@ -28,8 +29,8 @@ function profileOf(account) {
       // 天梯积分以 ratings 为唯一真值：`rating` 就是刚读到的本周行，不再二次查询。
       streak: Number(rating.streak), rank: settlement.rankOf(account.id, rating, save ? Number(save.level) : null),
     },
-    hidden: visibility.isHidden(account.id),
-    hiddenUntil: visibility.hiddenUntil(account.id),
+    hidden: !!hidden,
+    hiddenUntil: hidden ? hidden.until : 0,
     enforcement: enforcement.statusFor(account.id),
     hasSave: !!save,
     save: save ? {

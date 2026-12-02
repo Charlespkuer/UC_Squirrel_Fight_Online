@@ -11,9 +11,12 @@
   由配对 Mac 构建并拉回两种 IPA，再部署服务端和网页、推送 GitHub 提交及标签并发布五个安装包。
   `--dry-run` 离线显示计划，`--check` 只读检查前置条件；中途失败再次运行会接续同一版本。
   更新说明取自 `version.json` 的 `nextNotes`，也可用 `--notes-file <UTF-8 文件>` 覆盖。
-  缺少说明时停止，发布时清除待发条目，并核对游戏内公告、更新接口和 GitHub Release 内容一致。
+  公告缺失或包含乱码时停止，发布时清除待发条目，并核对游戏内公告、更新接口和 GitHub Release 内容一致。
   可用 `--peer <名称>` 指定 Mac。
-  GitHub 只读检查遇到常见瞬时网络错误会自动重试一次；仍失败时本地 Qwen 可给出诊断建议。
+  GitHub 使用发布前实测通过的网络路径。显式设置的 HTTPS_PROXY 或 ALL_PROXY 优先；
+  自动选择时检查 Windows 系统代理和 Clash Verge。如果 GitHub 被 hosts 重定向到本机且代理不可用，
+  发布进程可以通过 Windows DNS 回退，必要时用阿里云的 HTTPS DNS 查询这三个 GitHub 域名。
+  Git 和 gh 仍校验 GitHub 的 HTTPS 证书。瞬时错误会有限重试。
   比较公告时统一 CRLF、CR 和 LF，并去除首尾空白。正文、标点或段落有差异时停止发布。
   依赖 Python 3.11+、Paramiko、Git、GitHub CLI 和现有三端构建环境。SSH 使用本机部署凭据和
   `known_hosts`（或凭据里的 `hostKeySha256`）。发布状态保存在 `out/release-online/pending.json`。

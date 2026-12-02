@@ -96,11 +96,12 @@
     const c = C(); if (!c) return;
     if (!remove) {
       const m = c.modal('退出登录', '<p>角色进度保存在服务器，重新登录后可以继续游戏。</p>', [
-        { label: '退出登录', cls: 'gold', close: false, run: async () => {
+        { label: '确定', svgSymbol: '4399', cls: 'gold', close: false, run: async () => {
           if (m.element.dataset.busy) return;
           m.element.dataset.busy = '1';
           m.element.querySelectorAll('button').forEach(b => { b.disabled = true; });
           try { await OnlineUI.logout(); } catch (e) { showLogin('login'); }
+          finally { m.close(); }
         } }, { label: '返回', cls: 'muted' },
       ], { small: true });
       return;
