@@ -3143,7 +3143,7 @@ dependencies = [
 
 [[package]]
 name = "ssdz-online"
-version = "1.0.102"
+version = "1.0.103"
 dependencies = [
  "serde",
  "serde_json",
