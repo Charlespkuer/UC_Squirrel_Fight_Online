@@ -28,7 +28,7 @@
     jueDuiFirstBase: 20, jueDuiFirstStep: 0.5,
     jueDuiTrueFirst: 24.5, jueDuiTrueSecond: 5, jueDuiTrueSecondStep: 5, jueDuiTrueSecondMax: 24,
     jueDuiFirstMaxUses: 1, jueDuiTrueMaxUses: 2,
-    shellFirstBase: 20, shellFirstStep: 0.5, shellRepeat: 1,
+    shellFirstBase: 20, shellFirstStep: 0.5,
     shellTrueFirst: 24.5,
     // 龟甲术真化尾链：第 3 次起以 N%×0.30 起步，每次再乘 0.30；一场最多 6 次。
     shellMaxUses: 6,
@@ -57,7 +57,7 @@
   });
 
   const ACTIVE_SKILLS = [8, 12, 14, 15, 17, 18, 23];
-  const LUCKY_LOW_LEVEL_MULTIPLIERS = Object.freeze([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6]);
+  const LUCKY_MULTIPLIERS = Object.freeze([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6]);
   // 幻兽（原版 `petsInfo` / `petsSkills`，见 MainMovie.as:19146-19148）
   // 原版客服端只负责播服务端下发的 `attackType 4` 回合（`Squirrel.attack` 的
   // `attacks.gotoAndStop(29 + weaponSkillId)`），真正的触发与数值在服务端。
@@ -619,9 +619,10 @@
     const n = Math.max(0, Math.floor(Number(count) || 0));
     if (n >= 2) return 0;
     const lv = Math.max(1, Math.floor(Number(def && def.skills && def.skills[7]) || 1));
+    if (lv <= 10 && n >= 1) return 0;
     let base;
     if (lv <= 10) {
-      base = n === 0 ? RULES.shellFirstBase + RULES.shellFirstStep * (lv - 1) : RULES.shellRepeat;
+      base = RULES.shellFirstBase + RULES.shellFirstStep * (lv - 1);
     } else {
       base = n === 0 ? RULES.shellTrueFirst : trueVal(7, lv);
     }
@@ -649,6 +650,7 @@
     if (!def || !def.skills || !def.skills[7]) return null;
     if (Number(def.silence) > 0) return null;
     const n = Math.max(0, Math.floor(Number(def.shellCount) || 0));
+    if (n >= 1 && Number(def.skills[7]) <= 10) return 'miss';
     if (n >= RULES.shellMaxUses) return 'miss';
     if (n >= 2) {
       if (!(def.shellTail > 0)) return 'miss';
@@ -768,6 +770,18 @@
     const firstOther = queue.findIndex((x) => x.reason !== 'fakeDie');
     queue.splice(firstOther < 0 ? queue.length : firstOther, 0, entry);
   }
+  function battleTryFakeDie(S, def, dmg, r, deferredDot) {
+    if (def.practice || def.hp <= 0 || def.hp - dmg > 0 ||
+        !def.skills[6] || def.silence > 0 || def.usedFakeDie) return false;
+    def.usedFakeDie = true;
+    def.hp = 1;
+    def.stun = 0;
+    r.fakeDie = true;
+    r.fakeDieSide = def.side;
+    S.queueFakeDiePets(def);
+    S.queueImmediate({ actor: def, reason: 'fakeDie', deferredDot });
+    return true;
+  }
   // 反伤 / 反噬打到出手方：和普通伤害走同一条致死保护链。
   function battleReflectHurt(S, target, amount, r, opts) {
     const { queueImmediate, queueFakeDiePets } = S;
@@ -802,7 +816,7 @@
   function battleApplyDamage(S, att, def, rawDmg, r, opts) {
     const {
       rounds, pendingImmediate, practice, queueImmediate, reflectHurt, practiceHurt, petRageActive,
-      queueFakeDiePets, markDodge,
+      markDodge,
     } = S;
     opts = opts || {};
 
@@ -885,17 +899,11 @@
       r.shellAbsorb = absorbed;
     }
     // 木桩的血量保护不能截掉测得的伤害，亦不走装死 / 复活 / 倒地分支。
+    const hpBefore = def.hp;
     if (def.practice) {
       dmg = practiceHurt(def, dmg);
-    } else if (def.hp - dmg <= 0 && def.skills[6] && def.silence <= 0 && !def.usedFakeDie && !opts.ignoreFakeDie) {
-      def.usedFakeDie = true;
-      dmg = Math.max(0, def.hp - 1);
-      def.hp = 1;
-      r.fakeDie = true;
-      r.fakeDieSide = def.side;
-      def.stun = 0;
-      queueFakeDiePets(def);
-      queueImmediate({ actor: def, reason: 'fakeDie' });
+    } else if (!opts.ignoreFakeDie && battleTryFakeDie(S, def, dmg, r)) {
+      dmg = Math.max(0, hpBefore - 1);
     } else if (def.hp - dmg <= 0 && def.mods && Array.isArray(def.mods.deathSaves) && def.mods.deathSaves.length) {
       // 与 tryDeathSave 共用同一份触发逻辑（含涅槃plus 的抬上限 / 减伤）。
       consumeDeathSave(def, def.mods.deathSaves.shift(), r);
@@ -1412,7 +1420,7 @@
     if (counter.thornsDmg) r.counterThorns = counter.thornsDmg;
   }
   // 狼牙棒（12）的 DOT：命中才按 35% 挂（狼王进攻时被闪避也挂），之后跳 4 回合；
-  // 命中那一跳并进本体伤害（调用方加 `r.dmg`），不再单推一条 dot 回合。
+  // 首跳计入命中回合总伤害，并另记分段数据供回放使用。
   function battleApplyClubDot(S, def, w, r) {
     const { petDotRounds } = S;
     if (!def || def.hp <= 0 || !chance(35)) return 0;
@@ -1652,12 +1660,23 @@
         r.lifesteal = (r.lifesteal || 0) + heal;
       }
       if (w.id === 17 && att.hp > 0) { const self = Math.round(att.hp * 0.1); att.hp -= self; r.selfBurn = self; tryDeathSave(att, r); }
-      maybeCounter(att, def, r, (w.type === '近战' && w.id !== 2) ? 'melee' : 'ranged');
-      // 狼牙棒首跳并进这一拍的本体伤害：`dmg` / `hpAfter` 一起落，回放只飘一个数。
-      if (clubFirstTick > 0 && def.hp > 0) {
-        def.hp -= clubFirstTick;
+      // 首跳并入棒击后若致死，同样能触发装死；新挂的流血等反手结束后再跳。
+      const hpBeforeClubTick = def.hp;
+      if (clubFirstTick > 0 && battleTryFakeDie(S, def, clubFirstTick, r, def.dot)) {
+        clubFirstTick = Math.max(0, hpBeforeClubTick - 1);
+      } else {
+        maybeCounter(att, def, r, (w.type === '近战' && w.id !== 2) ? 'melee' : 'ranged');
+        if (clubFirstTick > 0 && def.hp > 0) {
+          def.hp -= clubFirstTick;
+          tryDeathSave(def, r);
+        } else {
+          clubFirstTick = 0;
+        }
+      }
+      if (clubFirstTick > 0) {
         r.dmg += clubFirstTick;
-        tryDeathSave(def, r);
+        r.clubFirstTick = clubFirstTick;
+        r.clubHpBeforeTick = hpBeforeClubTick;
       }
       // 反击 / 反伤也可能在这一拍把对手打进装死，追加行动要按最终队列判断。
       followupBlocked = pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def);
@@ -1762,7 +1781,7 @@
           break;
         }
         case 23: {
-          const mult = lv <= 5 ? LUCKY_LOW_LEVEL_MULTIPLIERS[R(0, 11)] : R(1, 6);
+          const mult = LUCKY_MULTIPLIERS[R(0, 11)];
           const raw = (15 + 8 * (Math.min(lv, 10) - 1) + trueVal(23, lv) + Math.max(0, Number(effect(att, 48)) || 0)) * mult;
           r.multiple = mult;
           // 原版协议第 15 字段 `boomCount` = 这一拍分裂成几个球（`MainMovie.as:17983`
@@ -2033,7 +2052,7 @@
         pushRound({ attacker: actor.side, action: 'regen', heal, noteText: actor.mech.includes('regen') ? '百草回春' : '回复' });
         if (B.hp <= 0 || A.hp <= 0) break;
       }
-      if (tickDot(actor)) break;
+      if (!(followup && followup.deferredDot === actor.dot) && tickDot(actor)) break;
       if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); tickOnlineStrips(); continue; }
       if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); tickOnlineStrips(); continue; }
 

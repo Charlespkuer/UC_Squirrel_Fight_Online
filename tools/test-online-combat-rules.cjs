@@ -41,7 +41,7 @@ const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skill
   assert.equal(globalThis.GData.weaponMedianBase(15), 144, '真5 白值中位数');
 }
 console.log('PASS weapon damage: half multiply half add, median anchored');
-/* 幸运一击 1~5 级的六个倍率权重为 3/3/2/2/1/1；6 级起回到均匀抽取。
+/* 幸运一击各等级的六个倍率权重为 3/3/2/2/1/1。
  * 固定随机流逐段检查边界，每场仍通过 Sim.simulate 实际打出技能。 */
 const luckyMultiple = (level, randomValue) => {
   const realRandom = Math.random;
@@ -57,19 +57,15 @@ const luckyMultiple = (level, randomValue) => {
   } finally { Math.random = realRandom; }
 };
 const epsilon = 1e-9;
-const lowLuckyCases = [
+const luckyCases = [
   [0, 1], [3 / 12 - epsilon, 1], [3 / 12, 2], [6 / 12 - epsilon, 2],
   [6 / 12, 3], [8 / 12 - epsilon, 3], [8 / 12, 4], [10 / 12 - epsilon, 4],
   [10 / 12, 5], [11 / 12 - epsilon, 5], [11 / 12, 6], [1 - epsilon, 6],
 ];
-const uniformLuckyCases = Array.from({ length: 6 }, (_, i) => [[i / 6, i + 1], [(i + 1) / 6 - epsilon, i + 1]]).flat();
-for (const level of [1, 5]) for (const [roll, expected] of lowLuckyCases) {
+for (const level of [1, 5, 6, 10, 11, 15]) for (const [roll, expected] of luckyCases) {
   assert.equal(luckyMultiple(level, roll), expected, level + ' 级幸运一击在随机值 ' + roll + ' 的倍率');
 }
-for (const level of [6, 15]) for (const [roll, expected] of uniformLuckyCases) {
-  assert.equal(luckyMultiple(level, roll), expected, level + ' 级幸运一击应均匀抽取');
-}
-console.log('PASS lucky strike: weighted 3/3/2/2/1/1 through level 5, uniform from level 6');
+console.log('PASS lucky strike: weighted 3/3/2/2/1/1 at every level');
 assert.deepEqual([1, 5, 10].map((lv) => d16(lv, 0)), [20, 22, 24.5]);
 assert.deepEqual([11, 13, 15].map((lv) => d16(lv, 1)), [5, 15, 24]);
 assert.equal(d16(10, 1), 0); assert.equal(d16(15, 2), 0, '绝对防御到次数上限后不再判定');
@@ -79,8 +75,26 @@ const s7 = (lv, n) => S.shellChanceOf({ skills: { 7: lv }, effects: {}, skillBoo
 assert.deepEqual([1, 5, 10].map((lv) => s7(lv, 0)), [20, 22, 24.5]);
 /* 真化：首次仍是 24.5；「可多次使用」的 N% 只决定第二次，第三次起走 30% 递减尾链。 */
 assert.deepEqual([11, 13, 15].map((lv) => s7(lv, 1)), [20, 60, 100]);
-assert.equal(s7(10, 1), 1); assert.equal(s7(15, 2), 0, 'shellChanceOf 只管前两次');
+assert.equal(s7(10, 1), 0); assert.equal(s7(15, 2), 0, 'shellChanceOf 只管前两次');
 assert.equal(S.shellTailChanceOf({ skills: { 7: 15 }, effects: {}, skillBoost: {} }), 30);
+{
+  // 固定随机值为 0，确保可用的触发机会都会命中。
+  const realRandom = Math.random;
+  Math.random = () => 0;
+  try {
+    for (const level of [1, 10]) {
+      for (const id of [7, 16]) {
+        const def = { skills: { [id]: level }, effects: {}, skillBoost: { [id]: 10 },
+          silence: 0, shellCount: 0, shellCharges: 2, jueDuiCount: 0, mods: null, mech: [], side: 1 };
+        const first = S.dmgReduce(def, 100, {});
+        const second = S.dmgReduce(def, 100, {});
+        const field = id === 7 ? 'guiJia' : 'jueDui';
+        assert.ok(first[field] > 0, id + ' 首次应触发');
+        assert.equal(second[field], 0, id + ' 普通 ' + level + ' 级不能再次触发');
+      }
+    }
+  } finally { Math.random = realRandom; }
+}
 for (const lv of [1,15]) {
   for (const id of [1,2,3,4,7,10,11,12,15,16,17]) {
     for(let seed=0;seed<30;seed++) {
@@ -377,6 +391,32 @@ console.log(`PASS fake die takes the next action and swallows the second throw (
     '装死立即行动（色诱）消耗行动点后不能再接一次正常行动，实测 ' + seq.join('>'));
 }
 console.log('PASS fake die counter spends 100 AP and preserves a negative balance');
+{
+  const club = fighter({ power: 100, agility: 100, speed: 110, weapons: [{ id: 12, level: 5 }], pattern: ['weapon'] });
+  const roundsAtHp = (hp, extra) => run(4, club,
+    fighter({ power: 1, speed: 100, hp, maxHp: hp, skills: ['6:1'], ...extra })).rounds;
+  const [hit, tick] = roundsAtHp(1000);
+  assert.equal(hit.id, 12);
+  assert.equal(hit.dotApplied, true);
+  assert.equal(tick.selfDot, true);
+  assert.ok(tick.dmg > 1 && hit.dmg > tick.dmg, '这个种子应同时打出棒击和首跳');
+
+  const [saved, reply, delayedTick] = roundsAtHp(hit.dmg, { skills: ['6:1', '17:10'], pattern: ['skill'] });
+  assert.equal(saved.fakeDieSide, 1, '棒击不致死，但并入首跳后致死时应触发装死');
+  assert.equal(saved.hpAfter[1], 1);
+  assert.equal(saved.dmg, hit.dmg - 1);
+  assert.equal(reply.attacker, 1);
+  assert.equal(reply.id, 17, '装死方可以反手用来点松果回血');
+  assert.equal(delayedTick.action, 'dot', '后续流血在装死反手后继续结算');
+  assert.equal(delayedTick.dmg, tick.dmg);
+
+  const [survived, lethalTick] = roundsAtHp(hit.dmg + 1);
+  assert.equal(survived.hpAfter[1], 1);
+  assert.equal(lethalTick.action, 'dot');
+  assert.equal(lethalTick.hpAfter[1], 0);
+  assert.equal(lethalTick.fakeDie, undefined, '独立的后续跳伤沿用原装死规则');
+}
+console.log('PASS mace: merged first tick can trigger fake die and gives the defender its next action');
 /* 吸铁大法 / 沉默之斧的「4 回合」按行动扣：小宇宙这类额外行动也算一回合。
  * 老写法 `if (!followup) tickRestrictions()` 会把额外行动漏掉，4 回合被拖成 5~8 拍
  * （用户 2026-12-01 报「一直在限制武器」）。 */

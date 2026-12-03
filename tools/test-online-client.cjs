@@ -502,7 +502,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   function updateSandbox(info, version, opts) {
     const options = opts || {};
     const state = { screen: '', login: false, modal: false, notice: false };
-    const calls = { modals: [], opened: 0, openedUrls: [], invokes: [], apkUpdates: [], actions: [], clipboard: [], closed: 0 };
+    const calls = { modals: [], opened: 0, openedUrls: [], invokes: [], apkUpdates: [], actions: [], clipboard: [], closed: 0, reloads: 0 };
     const intervals = new Map();
     let serial = 0;
     const ctx = {
@@ -552,6 +552,11 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
         } },
       },
     };
+    if (options.web === true) {
+      delete ctx.__SSDZ_VERSION;
+      ctx.__SSDZ_WEB_VERSION__ = version + '-testbuild';
+      ctx.location = { origin: 'http://127.0.0.1:3100', protocol: 'http:', reload() { calls.reloads++; } };
+    }
     if (options.native === true) {
       ctx.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
         calls.invokes.push({ cmd, args });
@@ -611,6 +616,19 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   optional.state.modal = false;
   await optional.tick(4);
   assert.equal(optional.calls.modals.length, 2, '点过「知道了」后同一版本不再打扰');
+
+  /* 网页端没有安装包：弹窗只给刷新，一键刷新浏览器，不出现下载 / 设置入口。 */
+  const web = updateSandbox({ ok: true, version: '1.0.55', minVersion: '', force: false }, '1.0.54', { web: true });
+  await web.tick(10);
+  web.state.screen = 'classic-home ssfight-home';
+  await web.tick(3);
+  assert.equal(web.calls.modals.length, 1, '网页版也要提示新版本');
+  assert.match(web.calls.modals[0].title, /网页版更新/, '网页版弹窗标题要与安装包提示区分');
+  const webButtons = Array.from(web.calls.modals[0].buttons, (b) => String(b.label));
+  assert.deepEqual(webButtons, ['立即刷新', '稍后再说'], '网页版弹窗只保留刷新与稍后');
+  assert.ok(!webButtons.some((label) => /下载|设置|复制/.test(label)), '网页版弹窗不能出现下载 / 设置 / 复制入口');
+  web.calls.modals[0].buttons.find((b) => b.label === '立即刷新').run();
+  assert.equal(web.calls.reloads, 1, '「立即刷新」要刷新浏览器');
 
   /* 右上角 X：更新弹窗要能直接忽视（强制更新也有），关掉后同一版本本局不再补弹。 */
   const withX = updateSandbox({ ok: true, version: '1.0.55', minVersion: '1.0.50', force: false }, '1.0.40');
@@ -932,7 +950,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
     '设置-游戏设置要有「下载客户端」，入口脚本也要进加载链');
   console.log('PASS 纯网页端「下载客户端」：识别系统/型号 → 服务端选包 → 确认后下载；无包时只给下载页');
 
-  console.log('PASS 自动更新不主动下载；复制下载地址后关闭弹窗并立即同步；设置页提示优先 QQ 群');
+  console.log('PASS 自动更新不主动下载；网页版只一键刷新；复制下载地址后关闭弹窗并立即同步；设置页提示优先 QQ 群');
   console.log('PASS 设置页「从服务器更新」在 Windows 完整包里整包替换、在开发轻壳里本机重新打包');
   console.log('PASS 设置页「从服务器更新」在 Android 按 ABI 下载 APK 并打开系统安装器');
   console.log('PASS 设置页「从服务器更新」在 iOS 按系统版本打开对应 IPA（26+ 默认包 / 15~25 legacy）');

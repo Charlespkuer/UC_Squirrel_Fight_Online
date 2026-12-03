@@ -361,11 +361,19 @@
     if (mine !== loginSeq || !host.isConnected) return null;
     const image = document.createElement('img');
     const asset = (p) => (window.SfRender && SfRender.assetUrl) ? SfRender.assetUrl(p) : p;
-    image.src = asset('images/ssfight/ui/bitmap/6835_0.hd.webp');
+    // 竖屏用同图虚化铺满空白区；变量供 CSS 的 backdrop::before 使用。
+    const setFill = (src) => {
+      try { host.style.setProperty('--login-bg', 'url("' + String(src).replace(/"/g, '%22') + '")'); } catch (e) {}
+    };
+    let src = asset('images/ssfight/ui/bitmap/6835_0.hd.webp');
+    image.src = src;
     image.alt = '';
+    setFill(image.src);
     image.onerror = () => {
       image.onerror = null;
-      image.src = asset('images/ssfight/ui/bitmap/6835_0.hd.jpg');
+      src = asset('images/ssfight/ui/bitmap/6835_0.hd.jpg');
+      image.src = src;
+      setFill(image.src);
     };
     host.appendChild(image);
     return null;

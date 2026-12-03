@@ -2295,7 +2295,7 @@ test('出手权重新表：技能 5 / 普通武器 8 / 投掷前两次 100 / 徒
   const s7 = (lv, n) => S.shellChanceOf({ skills: { 7: lv }, effects: {}, skillBoost: {} }, n);
   assert.deepEqual([1, 5, 10].map((lv) => s7(lv, 0)), [20, 22, 24.5]);
   assert.deepEqual([11, 13, 15].map((lv) => s7(lv, 1)), [20, 60, 100]);
-  assert.equal(s7(10, 1), 1); assert.equal(s7(15, 2), 0, 'shellChanceOf 只管前两次，第三次起走尾链');
+  assert.equal(s7(10, 1), 0); assert.equal(s7(15, 2), 0, 'shellChanceOf 只管前两次，第三次起走尾链');
   const tail = (lv) => S.shellTailChanceOf({ skills: { 7: lv }, effects: {}, skillBoost: {} });
   assert.deepEqual([11, 13, 15].map(tail), [6, 18, 30]);
   assert.equal(tail(10), 0, '普通 10 级不启用尾链');
@@ -2380,7 +2380,7 @@ test('龟甲术真化第三次起 30% 递减续触，一场最多六次', () => 
         weapons: [], skills: [{ id: 7, level: 10 }], effects: {} });
     normalMax = Math.max(normalMax, battle.rounds.filter((r) => r.guiJia > 0).length);
   }
-  assert.equal(normalMax, 2, '普通 10 级仍最多 2 次');
+  assert.equal(normalMax, 1, '普通 10 级最多触发 1 次');
 });
 
 test('全部原版武器、技能与 NPC 的事件流都能有限结束并维持合法血量', () => {
@@ -3108,7 +3108,7 @@ test('投掷武器降三维：死老鼠/屎坨坨/菜刀命中后有效三维下
   }
 });
 
-test('狼牙棒持续伤害对双方同口径：首跳并进本体伤害，DOT 在对方行动时跳伤', () => {
+test('狼牙棒持续伤害对双方同口径：首跳在命中回合内单独记录，后续 DOT 在对方行动时跳伤', () => {
   const g = game(), Sim = g.Sim;
   const oldRandom = g.math.random;
   // 0.1 保证不闪避 / 不暴击 / 35% 触发；`failAt` 把第 N 个随机数改成 0.9。
@@ -3132,9 +3132,11 @@ test('狼牙棒持续伤害对双方同口径：首跳并进本体伤害，DOT �
       base('敌方', { agility: 1 }));
     const plainHit = plain.rounds.find((r) => r.action === 'weapon' && r.attacker === 0 && Number(r.id) === 12);
     assert.ok(plainHit && !plainHit.dotApplied, '对照组应打出同样的武器伤害但不挂 DOT');
-    assert.equal(hit.dmg - plainHit.dmg, tick.dmg, '狼牙棒首跳伤害应并进本体伤害');
+    assert.equal(hit.clubFirstTick, tick.dmg, '命中回合要单独记录首跳伤害供回放使用');
+    assert.equal(hit.clubHpBeforeTick, plainHit.hpAfter[1], '两段之间应停在本体伤害后的血量');
+    assert.equal(hit.dmg - plainHit.dmg, hit.clubFirstTick, '命中回合总伤害仍包含首跳');
     assert.ok(!(mine.rounds[hitAt + 1] && mine.rounds[hitAt + 1].action === 'dot' && mine.rounds[hitAt + 1].selfDot),
-      '首跳不能单独成一条 dot 回合（否则回放会连着跳两次）');
+      '首跳直接跟在命中动作里播放，不占独立回合');
 
     /* 敌方先手：同一代码路径也要对玩家生效，不能出现单边。 */
     g.math.random = fixed(0);

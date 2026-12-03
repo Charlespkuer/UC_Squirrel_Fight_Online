@@ -1664,10 +1664,10 @@ async function checkClassicFight() {
    *   原版是出手动画第 3~25 帧的帧脚本提前调 `_root.useSkillDefense()`，复刻照抄过一版；
    *   用户口径："绝对防御与龟甲术的动画触发实际太早了，参考现代版的做法" —— 现代播放器
    *   （`battle.js`）就是"挨打那一拍同时起手"，所以这里也改成 `impact()` 里举盾。 */
-  assert.ok(/if \(!guarded\) guarded = defender\.useSkillDefense\(r\);/.test(uf) &&
+  assert.ok(/guarded = defender\.useSkillDefense\(r\);/.test(uf) &&
     !/const onGuard = /.test(uf) && !/guard: onGuard/.test(uf),
     '防御技要在命中那一刻起手（不许再在出手动画中途提前举盾）');
-  assert.ok(uf.indexOf('guarded = defender.useSkillDefense(r)') > uf.indexOf('const impact = () => {'),
+  assert.ok(uf.indexOf('guarded = defender.useSkillDefense(r)') > uf.indexOf('const impact = (via) => {'),
     '举盾那一步必须在 impact（命中）里');
   /* ②b″ 闪避 / 技能防御必须"先把身体拨到那一档、再在里面找子动作"：`byName()` 只反映当前帧，
    *   写反了这两个分支恒为 null，两种反应一次都不会播（只留一个定格姿势）。 */
@@ -1736,12 +1736,12 @@ async function checkClassicFight() {
     'canBeAttackBack 必须认 sim 的普攻动作名 common（attack 只是老录像/用例里的写法）');
   assert.ok(/const canBack = normalAttack \|\| \(r\.action === 'weapon' && !RANGED\.has\(Number\(r\.id\)\)\);/.test(uf),
     'canBeAttackBack 要照 parseFightLog 现算：普通攻击 / 近战武器才归位');
-  assert.ok(/if \(canBack\) back = attacker\.comeBack\(0\);/.test(uf), '打完之后出手方要播 comeBack(0) 归位');
+  assert.ok(/const startBack = [\s\S]*?: attacker\.comeBack\(0\);/.test(uf), '打完之后出手方要播 comeBack(0) 归位');
   assert.ok(/const inner = sel\.byName\('attack'\) \|\| onlyChildClip\(sel\);[\s\S]{0,80}?if \(!inner\) return;/.test(uf),
     '普攻/武器帧里没有具名 attack 子件时要退回唯一子件，不能原地不播');
   assert.ok(/await wait\(ROUND_GAP\)/.test(uf) && /const ROUND_GAP = 170;/.test(uf),
     '两拍之间要有呼吸（照现代播放器每回合收尾的 wait(170)）');
-  assert.ok(/const fakeSide = r\.fakeDie[\s\S]{0,500}?attacker\.idle\(\);[\s\S]{0,200}?defender\.idle\(\)/.test(uf),
+  assert.ok(/if \(!attacker\.isDead\(\) && att !== fakeSide\) attacker\.idle\(\);[\s\S]{0,200}?if \(!defender\.isDead\(\) && def !== fakeSide\) defender\.idle\(\)/.test(uf),
     '收招后先让双方回待机呼吸，再走 170ms 空档（装死的那位保持姿势）');
   /* ②b⁵ 状态图标（`Player.specialEffect`）：2026-11 用户口径"给敌人施加 debuff 时飘的 debuff ui
    *   是错误的 ui"+"战斗后期回合双方头顶一直闪烁力下降的标识"。两条根因都在这一段：
@@ -2992,7 +2992,7 @@ function checkShieldDisplay() {
   assert.ok(
     has(fr, 'function drawShieldBar') && !has(fr, 'refreshShieldBadge') && !has(fr, 'sf-shield-badge') &&
     has(fr, "setText(txt, (left + shield) + '/' + total") &&
-    has(fr, 'const shownDmg = (Number(r.dmg) || 0) + (Number(r.shellAbsorb) || 0)'),
+    /const shownDmg = [^;\n]*\+ \(Number\(r\.shellAbsorb\) \|\| 0\)/.test(fr),
     '护盾：蓝条画在黄色血条最左一段、血量 = (血量+护盾)/上限、删掉独立「盾 N」小牌，打到盾上仍飘红字'
   );
 }
@@ -3010,7 +3010,7 @@ function checkBattleReactionPolish() {
   );
   /* 反击伤害要等反击命中才扣血：命中帧先写「主攻击后」的中途血，runCounter().settle() 再写终值。 */
   assert.ok(
-    /applyHp\(rec, r, \{ beforeCounter: true \}\)/.test(fr) &&
+    /applyHp\(rec, r, \{ beforeCounter: true\b/.test(fr) &&
     /const deferCounter = !!\(opts && opts\.beforeCounter\)[\s\S]{0,120}?counterDmg[\s\S]{0,80}?counterFakeDie[\s\S]{0,80}?counterRebound/.test(fr),
     '反击伤害不能在主攻击命中帧提前扣血条，要等 attackback 命中'
   );

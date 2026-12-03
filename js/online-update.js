@@ -87,6 +87,17 @@
   function isIos() {
     return !isAndroid() && /iPhone|iPad|iPod/i.test(String((window.navigator && navigator.userAgent) || ''));
   }
+  // 浏览器直开的网页端没有安装包，版本提示只负责引导刷新页面；EXE / APK / IPA / 轻壳仍走下载。
+  function isWebPage() {
+    if (window.__SSDZ_VERSION || window.__SSDZ_ONLINE_SHELL__) return false;
+    if (nativeBridge() || window.SSDZAndroid) return false;
+    return /^https?:$/.test(String((window.location && window.location.protocol) || ''));
+  }
+  function reloadPage() {
+    try { window.location.reload(); } catch (e) {
+      try { window.location.href = window.location.href; } catch (e2) {}
+    }
+  }
   function iosMajor() {
     const m = /(?:OS|CPU OS) (\d+)[_.]/.exec(String((window.navigator && navigator.userAgent) || ''));
     return m ? Number(m[1]) || 0 : 0;
@@ -356,34 +367,53 @@
   function show(info, mine, force, options) {
     const opts = options || {};
     const allowDownload = opts.allowDownload === true;
+    const web = isWebPage();
     const version = norm(info.version), notes = String(info.notes || '').trim();
     const url = String(info.url || DEFAULT_URL);
-    const title = '发现新版本 v' + version;
+    const title = web ? '网页版更新 v' + version : '发现新版本 v' + version;
     const archUnsupported = !androidAbiSupported();
-    const archNote = archUnsupported
-      ? '<p class="small-label">当前设备是 32 位 CPU；新版只提供 64 位（arm64 / x86_64）安装包，系统会报「CPU 不兼容」。请换用 64 位设备、直接用网页版，或加入 QQ 群获取适配包。</p>'
-      : '';
-    const qq = '推荐优先加入 QQ 群 1128710765 下载最新版本，速度更快、也更稳定。';
-    const hint = allowDownload
-      ? qq + '也可以点「从服务器更新」下载安装包。'
-      : '更新入口已移到「设置 → 联机账号 → 检查更新」；' + qq;
-    const iosNote = isIos()
-      ? '<p class="small-label">iOS 越狱用户：在设置里选「从服务器更新」下载对应 IPA，再用 TrollStore / AltStore 安装；保持同一 Bundle ID 即可保留服务器账号与进度。</p>'
-      : '';
-    const body = '<p>服务器已经更新到 <b>v' + esc(version) + '</b>，当前客户端是 <b>v' + esc(mine) + '</b>。</p>' +
-      (notes ? '<p class="small-label">' + esc(notes).replace(/\n/g, '<br>') + '</p>' : '') +
-      archNote + iosNote + '<p class="small-label">' + hint + '</p>';
+    const nativeHint = allowDownload
+      ? '推荐优先加入 QQ 群 1128710765 下载最新版本，速度更快、也更稳定。也可以点「从服务器更新」下载安装包。'
+      : '更新入口已移到「设置 → 联机账号 → 检查更新」；推荐优先加入 QQ 群 1128710765 下载最新版本，速度更快、也更稳定。';
+    let body;
+    if (web) {
+      const mineLabel = String(mine || '').replace(/-[0-9a-f]{6,}$/i, '');
+      body = '<div class="web-update-refresh">' +
+        '<span class="web-update-icon" aria-hidden="true">↻</span>' +
+        '<div><b class="web-update-lead">刷新浏览器即可更新</b>' +
+        '<p>网页版不用下载安装包。服务器已更新到 <b>v' + esc(version) + '</b>，当前页面是 <b>v' + esc(mineLabel) + '</b>。</p>' +
+        '<p class="web-update-keep">刷新后登录状态会保留，账号进度都在服务器上。</p></div>' +
+        '</div>' +
+        (notes ? '<p class="small-label"><b>更新内容</b><br>' + esc(notes).replace(/\n/g, '<br>') + '</p>' : '');
+    } else {
+      const archNote = archUnsupported
+        ? '<p class="small-label">当前设备是 32 位 CPU；新版只提供 64 位（arm64 / x86_64）安装包，系统会报「CPU 不兼容」。请换用 64 位设备、直接用网页版，或加入 QQ 群获取适配包。</p>'
+        : '';
+      const iosNote = isIos()
+        ? '<p class="small-label">iOS 越狱用户：在设置里选「从服务器更新」下载对应 IPA，再用 TrollStore / AltStore 安装；保持同一 Bundle ID 即可保留服务器账号与进度。</p>'
+        : '';
+      body = '<p>服务器已经更新到 <b>v' + esc(version) + '</b>，当前客户端是 <b>v' + esc(mine) + '</b>。</p>' +
+        (notes ? '<p class="small-label">' + esc(notes).replace(/\n/g, '<br>') + '</p>' : '') +
+        archNote + iosNote + '<p class="small-label">' + nativeHint + '</p>';
+    }
     const c = C();
+    const webFallback = () => {
+      let go = false;
+      try { go = window.confirm(title + '\n' + notes + '\n\n刷新浏览器即可载入新版本，登录状态会保留。\n\n现在刷新？'); } catch (e) {}
+      if (go) reloadPage(); else if (!force) dismissedVersion = version;
+      return true;
+    };
     if (!c || !c.modal) {
       // 没有经典弹窗可挂（正常路径不会走到）：自动弹窗仍只提示，复制按钮走 copyThenSync。
       clearPending();
+      if (web) return webFallback();
       if (!allowDownload) {
         if (force) openSettingsPage();
         else dismissedVersion = version;
-        try { window.alert(title + '\n' + notes + '\n\n' + hint); } catch (e) {}
+        try { window.alert(title + '\n' + notes + '\n\n' + nativeHint); } catch (e) {}
         return true;
       }
-      if (window.confirm(title + '\n' + notes + '\n\n' + hint + '\n\n从服务器下载更新？')) {
+      if (window.confirm(title + '\n' + notes + '\n\n' + nativeHint + '\n\n从服务器下载更新？')) {
         startUpdate(info, url);
       } else if (!force) {
         dismissedVersion = version;
@@ -404,7 +434,26 @@
       void copyUrl(url).then(go, go);
     };
     const buttons = [];
-    if (allowDownload && !archUnsupported) {
+    if (web) {
+      const inBattle = () => {
+        try {
+          return !!(window.Main && typeof Main.isBattle === 'function' && Main.isBattle()) ||
+            !!document.querySelector('[aria-label="跳过战斗"],[aria-label="切换战斗速度"]');
+        } catch (e) { return false; }
+      };
+      const refreshNow = () => {
+        if (inBattle()) {
+          let go = false;
+          try { go = window.confirm('战斗还没有结束，刷新会中断当前战斗。仍要刷新吗？'); } catch (e) {}
+          if (!go) return;
+        }
+        if (force) clearPending(); else dismiss();
+        closeSelf();
+        reloadPage();
+      };
+      buttons.push({ label: '立即刷新', cls: 'gold', primary: true, close: false, run: refreshNow });
+      if (!force) buttons.push({ label: '稍后再说', cls: 'muted', run: dismiss });
+    } else if (allowDownload && !archUnsupported) {
       buttons.push({
         // 设置页是唯一允许从服务器下载整包的入口。
         label: '从服务器更新', cls: 'gold', close: !force, run: () => {
@@ -437,20 +486,24 @@
       handle = c.modal(title, body, buttons, { small: true, locked: true, showClose: true });
       // 版本说明可能很长：给弹窗单独一个类，CSS 把高度压住、正文自己滚，按钮不会顶到屏幕底。
       const box = handle && handle.element && handle.element.querySelector ? handle.element.querySelector('.classic-modal') : null;
-      if (box) box.classList.add('update-modal');
+      if (box) {
+        box.classList.add('update-modal');
+        if (web) box.classList.add('web-update');
+      }
       // 右上角 X 直接忽视本次更新：与「知道了 / 稍后再说」同口径，同一版本本局不再弹。
       const closeX = handle && handle.element && handle.element.querySelector ? handle.element.querySelector('.modal-close') : null;
       if (closeX) closeX.addEventListener('click', () => { dismiss(); });
       return true;
     } catch (e) {
       clearPending();
+      if (web) return webFallback();
       if (!allowDownload) {
         if (force) openSettingsPage();
         else dismissedVersion = version;
-        try { window.alert(title + '\n' + notes + '\n\n' + hint); } catch (err) {}
+        try { window.alert(title + '\n' + notes + '\n\n' + nativeHint); } catch (err) {}
         return true;
       }
-      if (window.confirm(title + '\n' + notes + '\n\n' + hint + '\n\n从服务器下载更新？')) {
+      if (window.confirm(title + '\n' + notes + '\n\n' + nativeHint + '\n\n从服务器下载更新？')) {
         startUpdate(info, url);
       } else if (!force) {
         dismissedVersion = version;

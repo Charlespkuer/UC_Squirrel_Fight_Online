@@ -866,6 +866,7 @@
   const HUD_STOP = 8;
 
   const ROUND_GAP = 170;
+  const CLUB_TICK_GAP = 240;
 
   const backHook = (acts, hooks, key) => {
     const at = acts && acts.back;
@@ -2789,21 +2790,32 @@
     defender.setStatu(effectStatu(r));
 
     const acts = ATTACK_ACTS[attackPlan(r).frame] || {};
+    const clubTick = Number(r.clubFirstTick) || 0;
+    const fakeSide = r.fakeDie ? Number(r.fakeDieSide == null ? def : r.fakeDieSide) : -1;
     let hit = false, guarded = false, healed = false;
     let defend = null, back = null;
+    let clubTickReady = null;
     // 归位 / 反击：原版是受击动画自己在 `_root.attackBack()` 那一帧起手的
     // · 否则 `canBeAttackBack == "true"` → 出手方播归位动画 `comeBack(0)`。
     // ⚠ `Sim` 给普通攻击的动作名是 `'common'`（`sim.js` 的 `r.action = 'common'`），
     const normalAttack = r.action === 'common' || r.action === 'attack';
     const canBack = normalAttack || (r.action === 'weapon' && !RANGED.has(Number(r.id)));
+    const counters = r.counterDmg || r.counterFakeDie || r.counterRebound || r.counterBlocked;
     const startBack = () => {
-      if (back || aborted()) return;
-      if (r.counterDmg || r.counterFakeDie || r.counterRebound || r.counterBlocked) {
-        back = runCounter(rec, r, att, def, attacker, defender, aborted);
-        return;
-      }
+      if (back || aborted() || (!counters && !canBack)) return;
       // ⚠ 出手动画的末帧是留在对面身边的（`5630` 第 17 帧把静止姿势 `5616` 摆在
-      if (canBack) back = attacker.comeBack(0);
+      const resume = () => {
+        if (aborted()) return;
+        return counters ? runCounter(rec, r, att, def, attacker, defender, aborted) : attacker.comeBack(0);
+      };
+      back = clubTickReady ? clubTickReady.then(resume) : resume();
+    };
+    const reactToHit = () => {
+      if (rec.hps[def] <= 0 && !r.fakeDie && !defender.isDead()) {
+        if (canBack) back = wait(500).then(() => (aborted() || attacker.isDead() ? null : attacker.comeBack(0)));
+        return defender.dead(0);
+      }
+      return defender.beAttack(r, { guarded: guarded, back: startBack });
     };
     // 命中那一拍（`_root.beAttack()`）：扣血 + 飘字 + 血条，并让受击方起手。
     // `via` 只做取证：`'hook'` = 出手动画放到命中帧（正常路径，及时）；
@@ -2813,12 +2825,12 @@
       rec.impactVia = via || 'hook';
       // 防御技（绝对防御 16 / 龟甲术 7）的起手：照现代播放器，落在挨打那一刻
       // 原版客户端是出手动画第 3~25 帧的帧脚本提前调 `_root.useSkillDefense()`（`ATTACK_ACTS.guard`），
-      if (!guarded) guarded = defender.useSkillDefense(r);
+      if (!guarded && !(clubTick > 0 && fakeSide === def)) guarded = defender.useSkillDefense(r);
       // 这一拍如果还带着反击，先把血条停在「主攻击命中后、反击结算前」：
       // "敌人触发反击的时候，扣血条的显示与动画同步，不要提前触发扣血条的显示"。
-      applyHp(rec, r, { beforeCounter: true });
+      const hpAfterClubTick = applyHp(rec, r, { beforeCounter: true, beforeClubTick: clubTick > 0 });
 
-      const shownDmg = (Number(r.dmg) || 0) + (Number(r.shellAbsorb) || 0);
+      const shownDmg = (Number(r.dmg) || 0) - clubTick + (Number(r.shellAbsorb) || 0);
       if (shownDmg && !r.dodge) {
 
         if (!(Number(r.boomCount) > 1 && boomSplit(rec, attacker, r, def, aborted, shownDmg))) {
@@ -2833,13 +2845,19 @@
       if (r.selfBurn) floatNumber(att, r.selfBurn, 'back');
       if (rec.hud) refreshBlood(rec.hud);
 
-      if (rec.hps[def] <= 0 && !r.fakeDie && !defender.isDead()) {
-        defend = defender.dead(0);
-
-        if (canBack) back = wait(500).then(() => (aborted() || attacker.isDead() ? null : attacker.comeBack(0)));
-      } else {
-        defend = defender.beAttack(r, { guarded: guarded, back: startBack });
+      if (clubTick > 0) {
+        // 首跳流血在同一手内播放，血条跟随第二次飘字再扣。
+        clubTickReady = wait(CLUB_TICK_GAP).then(() => {
+          if (aborted()) return;
+          setRoundHp(rec, def, hpAfterClubTick);
+          floatNumber(def, clubTick, 'dot');
+          if (rec.hud) refreshBlood(rec.hud);
+        });
       }
+      // 致死或装死的动作由首跳触发，必须在第二次飘字之后起手。
+      defend = clubTickReady && (fakeSide === def || hpAfterClubTick <= 0)
+        ? clubTickReady.then(() => { if (!aborted()) return reactToHit(); })
+        : reactToHit();
       defender.specialEffect();
     };
 
@@ -2858,6 +2876,7 @@
       else { applyHp(rec, r, { final: true }); settlePractice(rec); if (rec.hud) refreshBlood(rec.hud); }
     }
     if (defend) await defend;
+    if (clubTickReady) await clubTickReady;
 
     if (!aborted() && r.fakeDie && Number(r.fakeDieSide == null ? def : r.fakeDieSide) === att
       && rec.hps[att] > 0 && !attacker.isDead()) {
@@ -2870,7 +2889,6 @@
     // 收尾写血后必须同步刷新 HUD。
     if (rec.hud) refreshBlood(rec.hud);
 
-    const fakeSide = r.fakeDie ? Number(r.fakeDieSide == null ? def : r.fakeDieSide) : -1;
     if (!attacker.isDead() && att !== fakeSide) attacker.idle();
     if (!defender.isDead() && def !== fakeSide) defender.idle();
 
@@ -2929,7 +2947,14 @@
   }
 
 
+  function setRoundHp(rec, side, hp) {
+    const value = Math.max(0, Math.min(rec.maxHp[side], hp));
+    rec.hps[side] = value;
+    if (rec.fighters[side]) rec.fighters[side].blood.leftBlood = value;
+  }
+
   function applyHp(rec, r, opts) {
+    let hpAfterClubTick;
     if (Array.isArray(r.shellAfter) && r.shellAfter.length === 2) {
       for (let i = 0; i < 2; i++) rec.shields[i] = Math.max(0, Math.round(Number(r.shellAfter[i]) || 0));
     }
@@ -2944,8 +2969,9 @@
       const deferCounter = !!(opts && opts.beforeCounter) &&
         !!(r.counterDmg || r.counterFakeDie || r.counterRebound || r.counterThorns || r.counterBlocked);
       for (let i = 0; i < 2; i++) {
+        const deferClubTick = opts && opts.beforeClubTick && i !== att;
         let v;
-        if (deferCounter) {
+        if (deferCounter && !deferClubTick) {
 
           const before = Math.max(0, Number(rec.hps[i]) || 0);
           if (i === att) {
@@ -2960,18 +2986,22 @@
         }
 
         const pend = rec.practicePending;
+        let practiceHeal = 0;
         if (pend && i === pend.def && !(opts && opts.final) && !pend.shown) {
           const total = Math.max(1, rec.maxHp[i] || 1);
           const before = Math.max(0, Number(rec.hps[i]) || 0);
-          const applied = Math.max(0, Math.min(total, before + pend.heal) - before);
-          v = Math.max(1, Math.min(total, v - applied));
+          practiceHeal = Math.max(0, Math.min(total, before + pend.heal) - before);
+          v = Math.max(1, Math.min(total, v - practiceHeal));
           pend.shown = true;
         }
-        v = Math.max(0, Math.min(rec.maxHp[i], v));
-        rec.hps[i] = v;
-        if (rec.fighters[i]) rec.fighters[i].blood.leftBlood = v;
+        if (deferClubTick) {
+          hpAfterClubTick = v;
+          v = Math.max(pend && i === pend.def ? 1 : 0, Number(r.clubHpBeforeTick) - practiceHeal);
+        }
+        setRoundHp(rec, i, v);
       }
     }
+    return hpAfterClubTick;
   }
 
   // 逐条照 `MainMovie.as:18703-18848`。帧里的具名元件（导出实测）：
