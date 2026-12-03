@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import select
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -191,7 +192,17 @@ def build(state, peer):
     # APKs share their generated Android project and both refresh the web snapshot.
     api = read_json(ROOT / "src-tauri/online-api.json")["base"]
     run("node", "tools/build-online-app.cjs", "--api", api)
-    (DIST / "squirrel_fight_online.exe").replace(DIST / names(state["version"])[0])
+    staged = DIST / "squirrel_fight_online.exe"
+    target = DIST / names(state["version"])[0]
+    if staged.is_file():
+        staged.replace(target)
+    else:
+        # build-online-app 会先 prune-dist；旧版带版本号的 EXE 与本次同版本时，
+        # 旧逻辑可能把刚出包的无版本号文件删掉。这里直接从 cargo 产物装回，别让发布卡死。
+        built = ROOT / "src-tauri/target/release/squirrel_fight_online.exe"
+        if not built.is_file():
+            raise RuntimeError("出包后找不到 EXE（dist 与 src-tauri/target/release 都没有）")
+        shutil.copyfile(built, target)
     for abi in ("arm64", "x86_64"):
         run("node", "tools/build-online-apk.cjs", "--api", api, env=dict(os.environ, SSDZ_ONLINE_ABI=abi))
     run("node", "tools/build-online-ios.cjs", "--peer", peer, "--variant", "both", "--api", api)
@@ -573,7 +584,43 @@ def deploy(state, files):
         remote(client, command, stream=True)
 
 
+def mirror_output():
+    """控制台输出同时写进 out/release-online/release.log：窗口关掉后仍能查失败原因。"""
+    try:
+        WORK.mkdir(parents=True, exist_ok=True)
+        stream = (WORK / "release.log").open("a", encoding="utf-8")
+    except OSError:
+        return
+
+    class Tee:
+        def __init__(self, target):
+            self.target = target
+
+        def write(self, text):
+            self.target.write(text)
+            try:
+                stream.write(text)
+            except (OSError, ValueError):
+                pass
+
+        def flush(self):
+            try:
+                self.target.flush()
+            except (OSError, ValueError):
+                pass
+            try:
+                stream.flush()
+            except (OSError, ValueError):
+                pass
+
+    stream.write("\n===== " + datetime.now().astimezone().isoformat(timespec="seconds") + " =====\n")
+    stream.flush()
+    sys.stdout = Tee(sys.stdout)
+    sys.stderr = Tee(sys.stderr)
+
+
 def main():
+    mirror_output()
     parser = argparse.ArgumentParser(description="构建并发布松鼠大战 Online 全平台版本")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="仅显示版本和计划，无网络请求")

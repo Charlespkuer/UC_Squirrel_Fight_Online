@@ -98,7 +98,8 @@ function prune(opts = {}) {
     }
   }
 
-  // EXE：优先当前版本；没有就保留最新修改的一个（含无版本号出包产物）。
+  // EXE：同为当前版本时按修改时间取新的一份。刚出包的 `squirrel_fight_online.exe`（无版本号）
+  // 如果比旧的带版本号文件新，必须保留它；否则先删掉新包、release-online 再改名时会找不到文件。
   const exes = parsed.filter((x) => x.info.kind === 'exe')
     .map((x) => ({ ...x, mtime: mtimeOf(x.name) }))
     .sort((a, b) => {
@@ -106,7 +107,11 @@ function prune(opts = {}) {
       if (a.info.versioned !== b.info.versioned) return a.info.versioned ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
-  const currentExe = exes.find((x) => x.info.versioned && x.info.version && x.info.version.join('.') === target) || exes[0];
+  const sameVersion = exes.filter((x) => !x.info.version || x.info.version.join('.') === target);
+  const versionedExe = sameVersion.find((x) => x.info.versioned);
+  const freshExe = sameVersion.find((x) => !x.info.versioned);
+  const currentExe = versionedExe && (!freshExe || versionedExe.mtime >= freshExe.mtime)
+    ? versionedExe : (freshExe || versionedExe || exes[0]);
   result.exe = currentExe ? currentExe.name : '';
   for (const exe of exes) if (!currentExe || exe.name !== currentExe.name) doomed.push(exe.name);
 
