@@ -654,12 +654,18 @@ def execute(args, stack):
             raise RuntimeError("暂存区包含凭据或签名文件，请先移出暂存区：" + ", ".join(risky))
     head = git("rev-parse", "HEAD")
     if head != state["base"] and head != state.get("commit"):
+        fixed_before_release = (pending and not state.get("commit") and not changes() - VERSIONS and
+                                run("git", "merge-base", "--is-ancestor", state["base"], head,
+                                    check=False, capture=True).returncode == 0)
+        if fixed_before_release:
+            state["base"] = head
         # Recover if Git committed successfully just before the state file was saved.
-        if (not pending or state.get("commit") or changes() or
+        elif (not pending or state.get("commit") or changes() or
                 git("log", "-1", "--format=%P") != state["base"] or
                 git("log", "-1", "--format=%s") != f"release: {tag}"):
             raise RuntimeError("发布期间 HEAD 已改变")
-        state["commit"] = head
+        else:
+            state["commit"] = head
 
     for rel in ("src-tauri/keys/online-release.jks", "src-tauri/keys/signing.local.json"):
         if not (ROOT / rel).is_file():
