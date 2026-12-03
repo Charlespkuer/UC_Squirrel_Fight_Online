@@ -385,7 +385,9 @@ def github_routes(stack, explicit):
         return
     yield from github_proxies()
     if github_uses_loopback():
-        # Only the release's Git and gh children use this tunnel. They still verify GitHub TLS.
+        # hosts 把 GitHub 指到本机加速器时，直连 127.0.0.1:443 仍可能正是可用路径；
+        # 只有它也连不上才退回自建 DNS 隧道（部分加速器已停用）。
+        yield "直连（hosts 本地加速）", None
         yield "独立 DNS 连接", github_dns_proxy(stack)
     else:
         yield "直连", None
@@ -411,11 +413,11 @@ def check_github(tag, stack):
             api_env = {key: value for key, value in api_env.items() if key.lower() not in PROXY_KEYS}
             api_env["HTTPS_PROXY"] = proxy
         result = github_read("gh", "api", f"repos/{REPO}", "--jq", ".permissions.push",
-                             env=api_env, retry=explicit or label == "直连")
+                             env=api_env, retry=explicit or label.startswith("直连"))
         if not result.returncode:
             if result.stdout.strip() != "true":
                 raise RuntimeError("GitHub 凭据缺少发布仓库的写权限")
-            result = read_refs(tag, env, retry=explicit or label == "直连")
+            result = read_refs(tag, env, retry=explicit or label.startswith("直连"))
             if not result.returncode:
                 print(f"GitHub 连接通过（{label}）", flush=True)
                 return env, api_env, parse_refs(result)
