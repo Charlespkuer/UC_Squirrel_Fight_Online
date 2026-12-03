@@ -248,6 +248,16 @@
     draw(start);
     return clip;
   }
+  function clearBattleTransients(rec) {
+    const attached = rec && rec.view && rec.view.__attached;
+    for (const clip of [...(attached || [])]) {
+      const name = clip && clip.g && clip.g.getAttribute ? clip.g.getAttribute('attach-name') : '';
+      if (name !== 'seal' && name !== 'float') continue;
+      if (clip.destroy) { try { clip.destroy(); } catch (e) {} }
+      else if (clip.g.parentNode) clip.g.parentNode.removeChild(clip.g);
+    }
+  }
+
   function fadeSealCard(rec, clip) {
     if (!clip || !clip.g) return;
     const start = timeNow();
@@ -3010,6 +3020,7 @@
   function showResultPanel(rec, o, result, winner, loot, reward) {
     const view = rec.view;
     if (!view) return;
+    clearBattleTransients(rec);
 
     for (const f of rec.fighters) {
       if (!f || !f.holder) continue;

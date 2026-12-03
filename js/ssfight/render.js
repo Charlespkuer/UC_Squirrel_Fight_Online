@@ -1608,6 +1608,17 @@
   };
 
   MovieClip.prototype.holdAnim = function (on) { this.__playLock = on !== false; return this; };
+  MovieClip.prototype.destroy = function () {
+    const parent = this.parent;
+    if (!parent || !Array.isArray(parent.__attached)) return;
+    const at = parent.__attached.indexOf(this);
+    if (at < 0) return;
+    parent.__attached.splice(at, 1);
+    unregisterDeep(this);
+    if (this.g.parentNode) this.g.parentNode.removeChild(this.g);
+    this.parent = null;
+  };
+
   MovieClip.prototype.detachAll = function () {
     for (const c of this.__attached || []) {
       unregisterDeep(c);

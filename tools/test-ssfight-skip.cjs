@@ -120,10 +120,19 @@ async function test() {
   }
   const g = setup(), b = g.battle(); await g.flush();
   assert.equal(b.attack.playing, true, '真 playRound 正在 await 出手动画');
+  const transients = ['seal', 'float'].map(name => ({ name, destroyed: false,
+    g: { getAttribute: key => key === 'attach-name' ? name : null },
+    destroy() { this.destroyed = true; } }));
+  const persistent = { name: 'player1', destroyed: false,
+    g: { getAttribute: key => key === 'attach-name' ? 'player1' : null },
+    destroy() { this.destroyed = true; } };
+  b.rec.view.__attached.push(...transients, persistent);
   const late = [...g.rafs.values()];
   b.control.skip(true); b.control.skip(true);
   await g.frame(false); await g.flush();
   assert.equal(b.rec.phase, 'result', '跳过应立即离开未播完动作，进入真实战果阶段');
+  assert.ok(transients.every(c => c.destroyed), '战果页不能残留封印卡或伤害飘字');
+  assert.equal(persistent.destroyed, false, '清临时节点不能误删角色等常驻战斗节点');
   assert.equal(b.log.reward, 1); assert.equal(b.log.end, 0, '进入战果不能提前触发最终结算回调');
   assert.deepEqual(b.log.skips, [true], '重复跳过不能重复补领奖励');
   assert.deepEqual(Array.from(b.rec.result.hpAfter), [73, 0], '跳过仍报告最后回合的剩余血量');

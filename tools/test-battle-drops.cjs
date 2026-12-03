@@ -101,17 +101,18 @@ test('重复点击、错误序号与过时按钮不重复发奖，提示会清�
   const snapshot=drop.summary();snapshot.items[0].count=999;assert.equal(drop.summary().items[0].count,2);
 });
 
-test('联机拾取等服务端确认后才亮「获得…」提示，确认前不提示',async()=>{
+test('联机拾取等服务端确认后才亮「获得…」提示，战果汇总也采用服务端奖品',async()=>{
   const g=setup();let finish=null;
   const drop=g.c.BattleDrops.create({root:g.root,random:()=>0,onCollect:()=>new Promise(resolve=>{finish=resolve;})});
   g.advance(drop,2000);g.live('button')[0].onclick();
   await Promise.resolve();
   assert.equal(g.live('div').length,0,'服务端确认前不提示');
-  finish({prize:{id:15,name:'经验',count:5}});
+  finish({prize:{id:26,name:'蓝色碎片',count:7}});
   await new Promise(resolve=>setImmediate(resolve));
   const tips=g.live('div');
   assert.equal(tips.length,1,'确认后亮一条「获得…」');
-  assert.equal(tips[0].textContent,'获得经验 ×5');
+  assert.equal(tips[0].textContent,'获得蓝色碎片 ×7');
+  same(drop.summary().items,[{id:26,name:'蓝色碎片',count:7}]);
 });
 
 test('跳过补齐包括过期和未出现的3奖，已点奖不重复且重复跳过无效',()=>{

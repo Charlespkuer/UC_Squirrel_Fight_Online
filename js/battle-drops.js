@@ -138,13 +138,20 @@
       if (awarded.has(reward.index) || State.state() !== owner) return false;
       awarded.add(reward.index);
       if (opts.onCollect) {
-        collected.push({ id: reward.id, name: reward.name, count: reward.count });
+        const entry = { id: reward.id, name: reward.name, count: reward.count };
+        collected.push(entry);
         const request = Promise.resolve().then(() => opts.onCollect(reward.index)).then(out => {
           if (out && out.ups) upgrades.push(...out.ups);
-          // 服务端确认后才提示：回包里的 `prize` 才是实际入账的那一件；
-          if (showNotice) showPickupNotice((out && out.prize) || reward);
+          // 服务端确认后才提示并更新战果汇总：回包里的 `prize` 才是实际获得的那一件。
+          const prize = out && out.prize;
+          if (prize && prize.id != null) {
+            entry.id = prize.id;
+            entry.name = prize.name;
+            entry.count = prize.count;
+          }
+          if (showNotice) showPickupNotice(prize || reward);
         }).catch(error => {
-          const i = collected.findIndex(item => item.id === reward.id && item.count === reward.count);
+          const i = collected.indexOf(entry);
           if (i >= 0) collected.splice(i, 1);
           if (opts.onError) opts.onError(error);
         });
