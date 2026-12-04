@@ -366,6 +366,22 @@ scanFakeDie('幻兽协战', () => fighter({ speed: 60, power: 500, agility: 100,
 assert(fakeDieEvents > 100, '样本里应出现装死，实际 ' + fakeDieEvents);
 assert(swallowedSecondThrows > 0, '样本里应出现被装死吞掉的第二投，实际 ' + swallowedSecondThrows);
 console.log(`PASS fake die takes the next action and swallows the second throw (${fakeDieEvents} events, ${swallowedSecondThrows} swallowed)`);
+{
+  const rounds = run(0,
+    fighter({ speed: 60, hp: 20, maxHp: 200, skills: ['6:1'], pattern: ['common'],
+      pets: [{ id: 17, skillId: 4, level: 7 }] }),
+    fighter({ speed: 1, hp: 50, maxHp: 50, skills: ['6:1'], pattern: ['common'],
+      pets: [{ id: 2, skillId: 2, level: 15 }] }), { collectStats: true }).rounds;
+  assert.equal(rounds[0].fakeDieSide, 1, '甲方先把乙方打进装死');
+  assert.equal(rounds[1].petSkillId, 2, '乙方装死先触发逆向推倒');
+  assert.equal(rounds[1].fakeDieSide, 0, '逆向推倒再把甲方打进装死');
+  assert.equal(rounds[2].petSkillId, 4, '甲方被反打进装死后必须先结算回光术');
+  assert.equal(rounds[2].healSelf, 27, '回光术按当前血量上限回复');
+  const counter = nextActingRound(rounds, 1);
+  assert.equal(counter.attacker, 0, '乙方不能越过甲方的装死先手继续主攻击');
+  assert.ok(counter.hpAfter[0] > 1, '甲方回血并完成反手前不能被后续主攻击补刀');
+}
+console.log('PASS chained fake die flushes healing and yields the next action');
 /* 装死只给先手、不补行动点：立即反手完整扣除 100，余额不足时留下负数继续恢复。 */
 {
   const fast = fighter({ level: 60, power: 300, agility: 60, speed: 1100, hp: 3000, maxHp: 3000, pattern: ['common'], mods: { mustHitAll: 1 } });

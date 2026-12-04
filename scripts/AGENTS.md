@@ -7,9 +7,10 @@
   `scripts/index-online.html`，服务端会把它映射成 `/`）。
 - `build-online.cmd` → `node tools/build-online-app.cjs`：完整包 / 轻壳共用入口（参数原样透传）。
 - `build-online-android.cmd` → `node tools/build-online-apk.cjs`：联机版安卓 APK。
+- `qwen4-workspace.cmd`：双击打开本机 Qwen4 工作区，以本仓库根目录作为初始工作区。Qwen4 安装移动后，可通过 `QWEN4_HOME` 指定新位置。
 - `release-online.cmd`：在 Windows 的 `main` 上自动提交未忽略的工作区改动并递增补丁版本，测试后构建 EXE、两种 APK，
   由配对 Mac 构建并拉回两种 IPA，再部署服务端和网页、推送 GitHub 提交及标签并发布五个安装包。
-  `--dry-run` 离线显示计划，`--check` 只读检查前置条件；中途失败再次运行会接续同一版本。
+  `--dry-run` 离线显示计划，`--check` 检查前置条件，`--resume` 接续未完成的同一版本。
   更新说明取自 `version.json` 的 `nextNotes`，也可用 `--notes-file <UTF-8 文件>` 覆盖。
   公告缺失或包含乱码时停止，发布时清除待发条目，并核对游戏内公告、更新接口和 GitHub Release 内容一致。
   可用 `--peer <名称>` 指定 Mac。
@@ -35,6 +36,17 @@
 > `game-exit-watch.sh` / `serve.js` / `serve.py` / `update-game.js`）、单机出包入口
 > （`打包.cmd` / `清缓存.cmd` / `一键打包IPA.command`）与单机网页入口 `index.html` 已移到
 > `reference/retired/2026-11-10-online-b0/`。本仓库不再提供单机版运行/出包。
+
+## 从 Qwen4 工作区发布
+
+双击 `qwen4-workspace.cmd` 进入本仓库。Qwen4 负责审查改动、整理 `nextNotes` 和解读检查结果，发布脚本直接执行固定步骤。
+
+1. 运行 `scripts\release-online.cmd --dry-run --json`，检查 `targetVersion`、`notes`、`changedPaths` 和 `blockers`。正式发布会提交 `changedPaths` 中的未忽略改动。只为玩家可感知的改动补 `nextNotes`，已有发布记录保持原样。
+2. 运行 `scripts\release-online.cmd --check --expect-version <targetVersion> --json`。它连接 GitHub、发布服务器和配对 Mac 检查前置条件。确认 `ok=true` 后使用这份检查结果。
+3. 用户明确要求发布时运行 `scripts\release-online.cmd --publish --expect-version <targetVersion> --json`。指定实际版本号，如 `1.0.105`。发布包含测试、出包和上传，为 `run_command` 配置覆盖完整流程的超时时间。以进程退出码与 `ok=true`、`phase=complete` 判断完成。
+4. 失败后按 JSON 的 `phase`、`error` 和 `log` 定位。再次运行离线计划确认 `pending` 和 `targetVersion`，修复具体原因后用 `--resume --expect-version <targetVersion> --json` 续发该版本。
+
+`--json` 将结果写到标准输出，进度和诊断写到标准错误。离线计划也会报告缺少公告等阻塞原因。凭据和签名由发布脚本直接使用，排障时查发布日志里的阶段与错误。
 
 约定：`.cmd` 只放 **ASCII**（cmd.exe 读 UTF-8 中文会乱），中文与逻辑放 `.ps1`（必须带 UTF-8 BOM）或 `.js`；
 任何进程都**不要拿游戏目录当工作目录**（会让整个文件夹没法改名 / 移动，见 `sync/sync.js` 注释）。

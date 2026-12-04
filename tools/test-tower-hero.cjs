@@ -138,6 +138,15 @@ test('勇者只带所选的三个5级武技和外观，账号成长与消耗品�
   assert.equal(account(), before, '独立勇者战斗不能修改账号武技、装备、药剂或幻兽');
 });
 
+test('勇者目录不受角色学习等级限制，保留幸运一击和致命反击', () => {
+  const { c } = setup(), H = c.TowerHero;
+  const skills = H.catalog().filter((it) => it.kind === 'skill');
+  assert.deepEqual(plain(skills.slice(-2).map((it) => it.id)), [23, 24], '技能目录末尾必须保留幸运一击和致命反击');
+  const created = H.create({ picks: [{ kind: 'skill', id: 23 }, { kind: 'skill', id: 24 }, { kind: 'weapon', id: 1 }] });
+  assert.equal(created.ok, true, created.msg);
+  assert.deepEqual(plain(H.normalize(created.hero).skills), ['23:5', '24:5'], '读档规范化不能移除已掌握技能');
+});
+
 test('勇者普通升级失败每次增加3个百分点，成功清保底，真级维持固定概率', () => {
   const { c } = setup(), h = profile(c), H = c.TowerHero;
   // Exact boundary draws: 60% fails at .60, then the accumulated 63% succeeds at .629.

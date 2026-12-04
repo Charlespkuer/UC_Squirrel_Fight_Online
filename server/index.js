@@ -310,7 +310,7 @@ function staticPath(pathname) {
   const rel = normalized === '/' ? '/scripts/index-online.html'
     : normalized === '/index.html' ? '/scripts/index-online.html'
       : normalized === '/play' || normalized === '/play/' ? '/scripts/index-online.html'
-        : normalized === '/favicon.ico' ? '/images/ui/web/favicon.svg'
+        : normalized === '/favicon.ico' ? '/images/ui/characters/squirrel-classic.png'
           : normalized;
   const rootAbs = path.resolve(config.wwwRoot);
   const resolved = path.resolve(rootAbs, '.' + (rel.startsWith('/') ? rel : '/' + rel));
@@ -512,7 +512,7 @@ function redirectAsset(req, res, pathname) {
   if (!config.assetBase || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
   if (!/^\/(images|js|css|audio)\//.test(pathname)) return false;
   // manifest / favicon / PWA 图标必须同源，不能给 CDN。
-  if (/^\/images\/ui\/web\//.test(pathname)) return false;
+  if (/^\/images\/ui\/web\//.test(pathname) || pathname === '/images/ui/characters/squirrel-classic.png') return false;
   let base;
   try { base = new URL(config.assetBase); } catch (_) { return false; }
   if (!base || !/^https?:$/.test(base.protocol)) return false;

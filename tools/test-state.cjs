@@ -2234,14 +2234,21 @@ test('装备词条改变对应武器伤害与减伤，不只显示说明', () =>
   assert.equal(geared, plain * 3); assert.equal(reduced, Math.round(geared * 0.5));
 });
 
-test('敏捷减伤：1 敏（木桩）不生效，半程 15%，250 敏封顶 30%', () => {
+test('敏捷减伤：每 10 敏一档，0 敏与木桩不生效，300 敏封顶 30%', () => {
   const g = game(), S = g.Sim;
   const mk = (agility) => ({ agility, skills: {}, effects: {}, shellCount: 0, shellCharges: 0, mods: null, mech: [], side: 1 });
-  assert.equal(S.agilityDROf(mk(1)), 0);
-  assert.ok(Math.abs(S.agilityDROf(mk(126)) - 0.15) < 1e-3, '半程（126 敏）约 15%');
-  assert.equal(S.agilityDROf(mk(250)), S.rules.agiDrCap);
-  assert.equal(S.agilityDROf(mk(1000)), S.rules.agiDrCap);
-  assert.equal(S.dmgReduce(mk(126), 100, {}).dmg, 85);
+  assert.equal(S.agilityDROf(mk(0)), 0);
+  assert.equal(S.agilityDROf(mk(9)), 0);
+  assert.equal(S.agilityDROf(mk(10)), 0.01);
+  assert.equal(S.agilityDROf(mk(19)), 0.01);
+  assert.equal(S.agilityDROf(mk(20)), 0.02);
+  assert.equal(S.agilityDROf(mk(299)), 0.29);
+  assert.equal(S.agilityDROf(mk(300)), 0.30);
+  assert.equal(S.agilityDROf(mk(1000)), 0.30);
+  assert.equal(S.dmgReduce(mk(100), 100, {}).dmg, 90);
+  const wood = Object.assign(mk(150), { npcType: 'wood', practice: true });
+  assert.equal(S.agilityDROf(wood), 0);
+  assert.equal(S.dmgReduce(wood, 100, {}).dmg, 100);
 });
 
 test('徒手攻击的权重：基准 100，工具再多也让它的份额不低于 5%', () => {

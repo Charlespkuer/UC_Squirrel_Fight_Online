@@ -266,6 +266,26 @@ async function main() {
   let stale = null;
   try { await call('POST', '/api/action', { name: 'buyProp', args: [1, 1], rev: rev0 }, token); } catch (e) { stale = e; }
   ok('stale rev → 409', stale && stale.status === 409);
+  let shopRev = buy.rev;
+  for (let i = 0; i < 2; i++) {
+    const rest = await call('POST', '/api/action', { name: 'buyProp', args: [1, 1], rev: shopRev }, token);
+    shopRev = rest.rev;
+  }
+  const atShopLimit = await call('GET', '/api/state', undefined, token);
+  shopRev = atShopLimit.rev;
+  const rejectedBuys = [];
+  for (let i = 0; i < 4; i++) {
+    const rejected = await call('POST', '/api/action', { name: 'buyProp', args: [1, 1], rev: shopRev }, token);
+    shopRev = rejected.rev;
+    rejectedBuys.push(rejected);
+  }
+  const afterRejectedBuys = await call('GET', '/api/state', undefined, token);
+  ok('限购后继续连点不扣金松果、不加道具，也不累计购买数',
+    rejectedBuys.every((r) => r.result && r.result.ok === false && r.result.limited === true)
+    && afterRejectedBuys.save.goldPoint === atShopLimit.save.goldPoint
+    && afterRejectedBuys.save.props[1] === atShopLimit.save.props[1]
+    && afterRejectedBuys.save.shopPurchases[1] === atShopLimit.save.shopPurchases[1]
+    && atShopLimit.save.shopPurchases[1] === 3);
   const beforeGuide = await call('GET', '/api/state', undefined, token);
   await call('POST', '/api/action', {name:'setTutorialStep', args:[7], rev:beforeGuide.rev}, token);
   const savedGuide = await call('GET', '/api/state', undefined, token);

@@ -8,6 +8,7 @@ const db = require('../db');
 
 const QQ_GROUP = process.env.ENFORCEMENT_QQ_GROUP || '1128710765';
 const ENABLED = process.env.ENFORCEMENT_ENABLED !== '0';
+const IP_ALLOWLIST = new Set(String(process.env.ENFORCEMENT_IP_ALLOWLIST || '').split(',').map((ip) => ip.trim()).filter(Boolean));
 const DRY_RUN = process.env.ENFORCEMENT_DRY_RUN === '1';
 const GRACE_MS = Math.max(60 * 1000, Number(process.env.ENFORCEMENT_GRACE_MS) || 24 * 60 * 60 * 1000);
 const SCAN_MS = Math.max(30 * 1000, Number(process.env.ENFORCEMENT_SCAN_MS) || 5 * 60 * 1000);
@@ -130,7 +131,7 @@ function banAccount(accountId, risk, at) {
     db.run('DELETE FROM sessions WHERE account_id = ?', id);
     for (const row of ips) {
       const ip = String(row.ip || '');
-      if (!ip || ip === '127.0.0.1' || ip === '::1') continue;
+      if (!ip || ip === '127.0.0.1' || ip === '::1' || IP_ALLOWLIST.has(ip)) continue;
       db.run(`INSERT INTO banned_ips(ip,until,reason,account_id,created_at) VALUES (?,?,?,?,?)
               ON CONFLICT(ip) DO UPDATE SET until=excluded.until, reason=excluded.reason,
                 account_id=excluded.account_id, created_at=excluded.created_at`,
@@ -303,6 +304,7 @@ function escalateIps(at, dry, risks) {
     }
   }
   for (const [ip, info] of byIp) {
+    if (IP_ALLOWLIST.has(ip)) continue;
     const prior = db.get('SELECT until FROM banned_ips WHERE ip = ?', ip);
     if (prior && Number(prior.until) > at) continue; // 已经在封，不反复续期
     const newAccounts = [];
@@ -402,7 +404,7 @@ function statusFor(accountId) {
 }
 function ipBanFor(ip) {
   const value = String(ip || '');
-  if (!value) return null;
+  if (!value || IP_ALLOWLIST.has(value)) return null;
   const row = db.get('SELECT ip,until,reason FROM banned_ips WHERE ip = ? AND until > ?', value, now());
   return row ? { status: 'banned', ip: value, until: Number(row.until), reason: String(row.reason || ''), qq: QQ_GROUP } : null;
 }

@@ -134,7 +134,7 @@ test('升级自动分配属性，武技保留三选一', () => {  const s = fres
   assert.ok((selected.kind === 'weapon' ? s.weapons : s.skills).includes(selected.id + ':1'));
 });
 
-test('四项武技从 2 级起可由升级、天使果实和人机随机池取得', () => {
+test('四项武技无学习等级限制：升级、天使果实和人机随机池均可取得', () => {
   const { withSeed } = require('../server/game/battle');
   const unlocked = ['w16', 'w17', 's23', 's24'];
   const code = ({ kind, id }) => (kind === 'weapon' ? 'w' : 's') + id;

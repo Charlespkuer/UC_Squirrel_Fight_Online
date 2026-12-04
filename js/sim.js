@@ -47,10 +47,13 @@
     dodgeCap: 55,
     // 暴击率最终上限（百分点，隐藏规则）：溢出的暴击率按 1:1 加进暴击伤害。
     critCap: 70,
-    // 敏捷减伤：floor 以上才生效，capAt 点封顶 cap。
+    // 敏捷减伤：每 10 点一档，0–9 点为 0，300 点起封顶 30%。
     // 与闪避是两条独立曲线：闪避看双方敏捷差，减伤只看自己的敏捷。
-    // floor 留在 1 点：练功木桩与杂物的敏捷就是 1，让它们一口不吃减伤，取整/回放口径才稳定。
-    agiDrFloor: 1, agiDrCapAt: 250, agiDrCap: 0.30,
+    agiDrSteps: Object.freeze([
+      0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08, 0.09,
+      0.10, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17, 0.18, 0.19,
+      0.20, 0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27, 0.28, 0.29, 0.30,
+    ]),
     // 速度=行动条速率，而出手占比是零和的（你多一次=对手少一次）：线性速率会让 1 点速度
     // 值 2~3 点生命/力量。这里按幂律压缩 rate = 100×(速度/100)^speedExp，p=1 才是线性。
     speedExp: 0.36, apBase: 100,
@@ -688,10 +691,11 @@
     return out;
   }
   function agilityDR(def) {
+    if (def && (def.practice || def.npcType === 'wood')) return 0;
     // dmgReduce 会被工具用最小 fighter 直接调用（没有 baseStats / debuffs），此时按裸敏捷算。
     const a = (def && def.baseStats && def.debuffs) ? effAgility(def) : Math.max(0, Number(def && def.agility) || 0);
-    const span = Math.max(1, RULES.agiDrCapAt - RULES.agiDrFloor);
-    return clamp((a - RULES.agiDrFloor) / span, 0, 1) * RULES.agiDrCap;
+    const tier = Math.min(Math.floor(a / 10), RULES.agiDrSteps.length - 1);
+    return RULES.agiDrSteps[tier];
   }
   function dmgReduce(def, dmg, opts) {
     opts = opts || {};
@@ -1938,6 +1942,18 @@
       if (front.reason === 'fakeDie' || front.reason === 'resumeTurn') return true;
       return !!(ONLINE_COMBAT && !practice && front.reason === 'doubleThrow');
     };
+    // 装死协战可能再把对方打进装死；新先手先结算，当前主行动留作续段。
+    const deferForFakeDie = (actor, def, followup) => {
+      if (!pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def)) return false;
+      flushPetReactions(def, actor, pushRound);
+      if (A.hp <= 0 && godSave(A)) A.hp = 1;
+      if (B.hp <= 0 && godSave(B)) B.hp = 1;
+      if (A.hp > 0 && B.hp > 0) {
+        const resume = followup && followup.reason === 'doubleThrow' ? followup : null;
+        queueImmediate({ actor, reason: 'resumeTurn', resume });
+      }
+      return true;
+    };
     while (A.hp > 0 && B.hp > 0) {
       while (pendingImmediate.length && pendingImmediate[0].actor.hp <= 0) pendingImmediate.shift();
       // 一个窗口 = 60 手。窗口打满、双方都没死时：先把装死触发的幻兽协战补齐
@@ -2057,6 +2073,11 @@
       if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); tickOnlineStrips(); continue; }
 
 
+      if (deferForFakeDie(actor, def, followup)) {
+        tickRestrictions(actor);
+        tickOnlineStrips();
+        continue;
+      }
       if (petAssist(actor, def, pushRound)) {
         if (A.hp <= 0 || B.hp <= 0) {
           if (A.hp <= 0 && godSave(A)) A.hp = 1;
@@ -2065,9 +2086,7 @@
         }
         // 幻兽协战把对手打进装死：先让装死方行动，这一拍的主行动等它打完再补，
         // 否则 1 血的目标在「立即行动」之前就被主行动补刀，装死等于白触发。
-        if (pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def)) {
-          const resume = followup && followup.reason === 'doubleThrow' ? followup : null;
-          queueImmediate({ actor, reason: 'resumeTurn', resume });
+        if (deferForFakeDie(actor, def, followup)) {
           tickRestrictions(actor);
           tickOnlineStrips();
           continue;

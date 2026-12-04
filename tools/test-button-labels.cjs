@@ -2,7 +2,7 @@
 /* ============================================================
  * tools/test-button-labels.cjs — 按钮文案规范回归
  *
- * 规范见 docs/界面按钮文案规范.md（用户 2026-10 口径）：
+ * 规范（本文件即唯一真值）：
  *   · 动作按钮里的汉字 2~3 个为宜，最多 4 个；
  *   · 不得带中文/英文括号，也不要用省略号；
  *   · 数量、等级、价格、当前状态放在徽章、标题或说明文字里，不塞进动作标签。
@@ -83,7 +83,7 @@ for (const rel of FILES) {
 }
 
 if (problems.length) {
-  console.error('按钮文案不符合 docs/界面按钮文案规范.md：');
+  console.error('按钮文案不符合规范（见 tools/test-button-labels.cjs 头部）：');
   for (const p of problems) console.error('  ' + p);
   process.exit(1);
 }

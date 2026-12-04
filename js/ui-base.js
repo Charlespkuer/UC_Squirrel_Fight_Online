@@ -127,14 +127,14 @@
   }
 
 
-  // 站点图标只保留矢量：入口页已声明 favicon.svg，这里只给没有声明 icon 的旧壳补一次。
+  // 入口页已声明图标；旧壳缺少图标时复用同一张松鼠图片。
   function installFavicon() {
     try {
       if (document.querySelector('link[rel="icon"]')) return;
       const link = document.createElement('link');
       link.rel = 'icon';
-      link.type = 'image/svg+xml';
-      link.href = 'images/ui/web/favicon.svg';
+      link.type = 'image/png';
+      link.href = 'images/ui/characters/squirrel-classic.png';
       document.head.appendChild(link);
     } catch (e) {}
   }

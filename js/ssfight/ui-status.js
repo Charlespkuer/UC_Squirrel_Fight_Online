@@ -3251,9 +3251,38 @@
       return;
     }
     if (g.gem) {
-      const r = State.unsocketGem(key);
-      if (window.UI && UI.toast) UI.toast(r.msg);
-      refresh();
+      const text = '确定要卸下这颗宝石吗？卸下需要 5 金松果，宝石会放回背包。';
+      const remove = async () => {
+        let r;
+        try {
+          const callGem = window.StateCall || ((name, ...args) => Promise.resolve(State[name](...args)));
+          r = await callGem('unsocketGem', key);
+        } catch (e) {
+          if (window.UI && UI.toast) UI.toast('卸下失败：' + ((e && e.message) || e));
+          return;
+        }
+        if (window.UI && UI.toast) UI.toast((r && r.msg) || '卸下失败');
+        if (r && r.ok) refresh();
+      };
+      const fallback = () => {
+        if (C && C.modal) {
+          C.modal('卸下宝石', '<p>' + text + '</p>', [
+            { label: '取消', cls: 'muted' },
+            { label: '确定', cls: 'gold', run: remove },
+          ], { small: true });
+          return;
+        }
+        if (typeof window.confirm === 'function' && window.confirm(text)) void remove();
+      };
+      const originalConfirm = window.SfChallenge && SfChallenge.openOriginalConfirm;
+      if (originalConfirm && current && current.container) {
+        Promise.resolve(originalConfirm({
+          owner: current.container, label: '卸下宝石', text, accept: remove,
+          swapButtons: true, extraGap: 20,
+        })).then((view) => { if (!view) fallback(); }).catch(fallback);
+        return;
+      }
+      fallback();
       return;
     }
     // ⚠ 不能写 `const S = S() || {}`：局部 `S` 会遮住模块里的 `S()`，

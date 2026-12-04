@@ -2169,6 +2169,27 @@ async function checkClassicGearPage({ env, Node, body }) {
   assert.equal(detail.texts.baseExtra, ' +40%', '橙装带宝石 → 主属性加成（3 级 = 5*(9-3+2)）');
   assert.equal(detail.texts.baseOther, '投掷武器暴击伤害-10%');
   assert.equal(detail.texts.baseOtherExtra, '', 'extraStr 那一列复刻没有数据源 → 必须留空');
+  let gemConfirm = null, unsocketCalls = 0;
+  env.SfChallenge = env.SfChallenge || {};
+  const previousConfirm = env.SfChallenge.openOriginalConfirm;
+  const previousStateCall = env.StateCall;
+  env.SfChallenge.openOriginalConfirm = async (options) => { gemConfirm = options; return {}; };
+  env.StateCall = async (name, key) => {
+    assert.equal(name, 'unsocketGem');
+    assert.equal(key, 'g3');
+    unsocketCalls++;
+    return { ok: true, msg: '已卸下宝石' };
+  };
+  const gemButton = overlaySvg().querySelectorAll('g[sid="4589"]').find((n) => n.getAttribute('depth') === '1');
+  assert.ok(gemButton, '已镶嵌装备要有宝石按钮');
+  gemButton.dispatchEvent(new env.MouseEvent('click'));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(gemConfirm && gemConfirm.swapButtons === true, '卸下宝石先弹原版确认框，并交换成左取消、右确定');
+  assert.equal(unsocketCalls, 0, '只打开确认框、尚未确定时不能卸下');
+  await gemConfirm.accept();
+  assert.equal(unsocketCalls, 1, '确定后才调用卸下宝石');
+  env.SfChallenge.openOriginalConfirm = previousConfirm;
+  env.StateCall = previousStateCall;
   const back = overlaySvg().querySelectorAll('g[sid="3644"]').find((n) => n.getAttribute('depth') === '9');
   assert.ok(back, '详情页有返回键（3644 深度 9）');
   back.dispatchEvent(new env.MouseEvent('click'));

@@ -1,7 +1,7 @@
 """Windows entry point for an Online release. Run via release-online.cmd."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +35,10 @@ VERSIONS = {VERSION, TAURI, MANIFEST, "server/update.json", "js/online-notice.js
             "src-tauri/package.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock"}
 REMOTE_SCRIPT = ROOT / "server/deploy/release-online.sh"
 PUBLIC = ("server/", "js/", "shared/", "css/", "audio/", "images/")
+PRIVATE_PATH = re.compile(
+    r"(?:^|/)(?:credentials[^/]*|signing[^/]*|.*\.local\.json|.*\.(?:pem|key|p12|p8|jks|mobileprovision))$",
+    re.I,
+)
 CLIENT_MAINTENANCE_FILE = re.compile(
     r"^images/ssfight/ui/(?:[^/]+-manifest\.json|manifest\.json|elements\.json|symbol-index\.json|textfields-index\.json)$"
 )
@@ -53,9 +57,17 @@ def normalize_note(text):
 
 def run(*cmd, capture=False, env=None, stdin=None, check=True, timeout=None):
     try:
-        result = subprocess.run(cmd, cwd=ROOT, env=env, input=stdin,
-                                capture_output=capture, text=True, encoding="utf-8",
-                                errors="replace", check=False, timeout=timeout)
+        if capture or timeout is not None or stdin is not None:
+            result = subprocess.run(cmd, cwd=ROOT, env=env, input=stdin,
+                                    capture_output=capture, text=True, encoding="utf-8",
+                                    errors="replace", check=False, timeout=timeout)
+        else:
+            with subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding="utf-8", errors="replace") as child:
+                for line in child.stdout:
+                    print(redact_diagnostic(line, os.environ if env is None else env), end="", flush=True)
+                result = subprocess.CompletedProcess(cmd, child.wait())
     except subprocess.TimeoutExpired:
         if check:
             raise RuntimeError(f"{cmd[0]} {cmd[1]} 超时") from None
@@ -155,6 +167,19 @@ def changes():
     modified = run("git", "diff", "--name-only", "-z", "HEAD", capture=True).stdout
     untracked = run("git", "ls-files", "--others", "--exclude-standard", "-z", capture=True).stdout
     return set((modified + untracked).split("\0")) - {""}
+
+
+def release_blockers(paths):
+    risky = {path for path in paths if PRIVATE_PATH.search(path)}
+    added = run("git", "diff", "--cached", "--no-renames", "--diff-filter=A",
+                "--name-only", "-z", capture=True).stdout
+    if added:
+        ignored = run("git", "check-ignore", "--no-index", "-z", "--stdin",
+                      stdin=added, capture=True, check=False)
+        if ignored.returncode not in (0, 1):
+            raise RuntimeError("无法检查已暂存文件的忽略规则")
+        risky.update(set(ignored.stdout.split("\0")) - {""})
+    return ["本次发布将包含凭据、签名或被忽略的文件：" + ", ".join(sorted(risky))] if risky else []
 
 
 def bump(state):
@@ -516,6 +541,7 @@ def github(state, files, env, publish=False):
             if info["isDraft"]:
                 raise RuntimeError(f"GitHub 尚未确认 {tag} 已正式发布")
         print(info["url"], flush=True)
+        return info["url"]
 
 
 def ssh_client():
@@ -586,12 +612,13 @@ def deploy(state, files):
         remote(client, command, stream=True)
 
 
+@contextmanager
 def mirror_output():
-    """控制台输出同时写进 out/release-online/release.log：窗口关掉后仍能查失败原因。"""
     try:
         WORK.mkdir(parents=True, exist_ok=True)
         stream = (WORK / "release.log").open("a", encoding="utf-8")
     except OSError:
+        yield
         return
 
     class Tee:
@@ -615,45 +642,70 @@ def mirror_output():
             except (OSError, ValueError):
                 pass
 
-    stream.write("\n===== " + datetime.now().astimezone().isoformat(timespec="seconds") + " =====\n")
-    stream.flush()
-    sys.stdout = Tee(sys.stdout)
-    sys.stderr = Tee(sys.stderr)
+    with stream, redirect_stdout(Tee(sys.stdout)), redirect_stderr(Tee(sys.stderr)):
+        stream.write("\n===== " + datetime.now().astimezone().isoformat(timespec="seconds") + " =====\n")
+        stream.flush()
+        yield
 
 
 def main():
-    mirror_output()
     parser = argparse.ArgumentParser(description="构建并发布松鼠大战 Online 全平台版本")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="仅显示版本和计划，无网络请求")
     mode.add_argument("--check", action="store_true", help="只读检查 GitHub、服务器和 Mac 构建前置条件")
+    mode.add_argument("--publish", action="store_true", help="执行正式发布")
     mode.add_argument("--resume", action="store_true", help="继续未完成的同一版本")
+    parser.add_argument("--json", action="store_true", help="只在标准输出写一条 JSON 结果，进度写入标准错误")
+    parser.add_argument("--expect-version", help="仅在目标版本匹配时继续，例如 1.0.105")
     parser.add_argument("--peer", default="mac", help="iOS 构建对端名称")
     parser.add_argument("--notes-file", type=Path, help="指定 UTF-8 版本说明，覆盖 nextNotes")
     args = parser.parse_args()
 
-    if not (args.dry_run or args.check):
-        if os.name != "nt":
-            raise RuntimeError("请在 Windows 上运行正式发布")
-        import msvcrt
+    if args.json and not any((args.dry_run, args.check, args.publish, args.resume)):
+        parser.error("--json 需要明确指定 --dry-run、--check、--publish 或 --resume")
+    operation = "plan" if args.dry_run else "check" if args.check else "resume" if args.resume else "publish"
+    report = dict(operation=operation, ok=False, phase="local",
+                  log="out/release-online/release.log", stateFile="out/release-online/pending.json")
+    output = sys.stdout
+    with ExitStack() as stack:
+        if args.json:
+            stack.enter_context(redirect_stdout(sys.stderr))
+        if not args.dry_run:
+            stack.enter_context(mirror_output())
+        try:
+            if not (args.dry_run or args.check):
+                if os.name != "nt":
+                    raise RuntimeError("请在 Windows 上运行正式发布")
+                import msvcrt
 
-        WORK.mkdir(parents=True, exist_ok=True)
-        with (WORK / "release.lock").open("ab") as lock, ExitStack() as stack:
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError as exc:
-                raise RuntimeError("已有发布脚本在运行") from exc
-            execute(args, stack)
-    else:
-        with ExitStack() as stack:
-            execute(args, stack)
+                lock = stack.enter_context((WORK / "release.lock").open("ab"))
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                except OSError as exc:
+                    raise RuntimeError("已有发布脚本在运行") from exc
+            execute(args, stack, report)
+            report["ok"] = not report.get("blockers")
+        except (RuntimeError, OSError, ValueError, ImportError, KeyError) as exc:
+            report["error"] = redact_diagnostic(str(exc), os.environ)
+            print(report["error"], file=sys.stderr, flush=True)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False), file=output, flush=True)
+    return 0 if report["ok"] else 1
 
 
-def execute(args, stack):
-    if STATE.exists():
+def execute(args, stack, report):
+    def phase(name):
+        report["phase"] = name
+        print(f"[release] {name}", flush=True)
+
+    pending = STATE.exists()
+    blockers = []
+    if pending:
         state = read_json(STATE)
         if args.notes_file:
             raise RuntimeError("已开始的发布使用最初的公告，请去掉 --notes-file")
+        if args.publish:
+            raise RuntimeError(f"已有未完成的 {state['version']}，请用 --resume --expect-version {state['version']} 续发")
         if not (args.resume or args.dry_run or args.check):
             print("检测到未完成的发布，继续原版本。", flush=True)
     elif args.resume:
@@ -665,42 +717,57 @@ def execute(args, stack):
             raise RuntimeError("Tauri 与网页版本不一致")
         version = next_version(old)
         date = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-        note = release_note(manifest, args.notes_file)
+        try:
+            note = release_note(manifest, args.notes_file)
+        except RuntimeError as exc:
+            if not args.dry_run:
+                raise
+            note = None
+            blockers.append(str(exc))
         state = dict(old=old, version=version, date=date, note=note,
                      base=git("rev-parse", "HEAD"), peer=args.peer)
 
     version = state["version"]
     tag = "v" + version
-    print(f"{state['old']} -> {version} | EXE / APK arm64 + x86_64 / IPA modern + legacy / Web", flush=True)
+    dirty = changes()
+    branch = git("branch", "--show-current")
+    report.update(currentVersion=state["old"], targetVersion=version, tag=tag,
+                  branch=branch, baseCommit=state["base"], peer=state["peer"], notes=state["note"],
+                  artifacts=names(version), pending=pending, releaseCommit=state.get("commit"),
+                  deployed=bool(state.get("deployed")), changedPaths=sorted(dirty))
+    if args.expect_version and args.expect_version != version:
+        raise RuntimeError(f"预期发布 {args.expect_version}，当前目标为 {version}。请重新核对计划。")
+    if not pending:
+        blockers.extend(release_blockers(dirty))
+    report["blockers"] = blockers
     if args.dry_run:
-        for name in names(version):
-            print(name)
-        print(f"Mac: {state['peer']} | 服务器部署及验证 | GitHub {REPO} {tag}（五个安装包）")
-        print("更新公告：\n" + state["note"])
-        if changes():
-            print("正式发布时会自动提交工作树中未忽略的改动。")
+        if not args.json:
+            print(f"{state['old']} -> {version} | EXE / APK arm64 + x86_64 / IPA modern + legacy / Web")
+            for name in report["artifacts"]:
+                print(name)
+            print(f"Mac: {state['peer']} | 服务器部署及验证 | GitHub {REPO} {tag}（五个安装包）")
+            if state["note"]:
+                print("更新公告：\n" + state["note"])
+            for blocker in blockers:
+                print(blocker, file=sys.stderr)
+            if dirty:
+                print("正式发布时会自动提交工作树中未忽略的改动。")
         return
-    if os.name != "nt" or git("branch", "--show-current") != "main":
+    if blockers:
+        raise RuntimeError("；".join(blockers))
+    print(f"{state['old']} -> {version} | EXE / APK arm64 + x86_64 / IPA modern + legacy / Web", flush=True)
+    if os.name != "nt" or branch != "main":
         raise RuntimeError("请从 Windows 上的 main 分支运行发布")
     for option in ("", "--push"):
         origin = git("remote", "get-url", *([option] if option else []), "origin")
         if origin.rstrip("/").removesuffix(".git") not in (
                 f"https://github.com/{REPO}", f"git@github.com:{REPO}", f"ssh://git@github.com/{REPO}"):
             raise RuntimeError("origin 不是预期的发布仓库")
-    pending = STATE.exists()
     resume_tool_changes = {"scripts/release-online.cmd", "scripts/release-online.py"}
-    if pending and changes() - (VERSIONS if not state.get("commit") else resume_tool_changes):
+    if pending and dirty - (VERSIONS if not state.get("commit") else resume_tool_changes):
         raise RuntimeError("发布开始后工作树发生变化，请先处理这些改动，再继续原版本")
-    if not pending and changes():
+    if not pending and dirty:
         print("当前未忽略的改动会自动提交并加入本次发布。", flush=True)
-        staged = run("git", "diff", "--cached", "--name-only", "-z", capture=True).stdout.split("\0")
-        ignored = run("git", "ls-files", "--others", "--ignored", "--exclude-standard", "-z",
-                      capture=True).stdout.split("\0")
-        risky = [p for p in staged if p and (p in ignored or re.search(
-            r"(?:^|/)(?:credentials[^/]*|signing[^/]*|.*\.local\.json|.*\.(?:pem|key|p12|p8|jks|mobileprovision))$",
-            p, re.I))]
-        if risky:
-            raise RuntimeError("暂存区包含凭据或签名文件，请先移出暂存区：" + ", ".join(risky))
     head = git("rev-parse", "HEAD")
     if head != state["base"] and head != state.get("commit"):
         fixed_before_release = (pending and not state.get("commit") and not changes() - VERSIONS and
@@ -708,6 +775,7 @@ def execute(args, stack):
                                     check=False, capture=True).returncode == 0)
         if fixed_before_release:
             state["base"] = head
+            report["baseCommit"] = head
         # Recover if Git committed successfully just before the state file was saved.
         elif (not pending or state.get("commit") or changes() or
                 git("log", "-1", "--format=%P") != state["base"] or
@@ -715,10 +783,12 @@ def execute(args, stack):
             raise RuntimeError("发布期间 HEAD 已改变")
         else:
             state["commit"] = head
+            report["releaseCommit"] = head
 
     for rel in ("src-tauri/keys/online-release.jks", "src-tauri/keys/signing.local.json"):
         if not (ROOT / rel).is_file():
             raise RuntimeError("缺少现有 Android 发布签名文件 " + rel)
+    phase("check-github")
     network_env, env, refs = check_github(tag, stack)
     remote_head = refs.get("refs/heads/main")
     if not remote_head or run("git", "merge-base", "--is-ancestor", remote_head, "HEAD",
@@ -730,6 +800,7 @@ def execute(args, stack):
         raise RuntimeError(f"远端标签 {tag} 已存在")
     if local_tag and git("rev-parse", tag) != state.get("commit"):
         raise RuntimeError(f"本地标签 {tag} 已存在")
+    phase("check-server")
     with ssh_client() as client:
         current = live_version(client)
         if current != state["old"] and not (state.get("commit") and current == version):
@@ -742,23 +813,31 @@ def execute(args, stack):
                 raise RuntimeError("反作弊源码与服务器验签版本不同，请先同步验签配置")
         if state.get("deployed") and current != version:
             state.pop("deployed")
+            report["deployed"] = False
     if not state.get("commit"):
+        phase("check-mac")
         run("node", "tools/build-online-ios.cjs", "--check", "--peer", state["peer"])
     if args.check:
         print("发布前置检查通过")
+        phase("checked")
         return
 
+    phase("prepare")
     if not pending and changes():
         run("git", "add", "-A")
         run("git", "commit", "-m", f"准备发布 {tag}")
         state["base"] = git("rev-parse", "HEAD")
+        report["baseCommit"] = state["base"]
     WORK.mkdir(parents=True, exist_ok=True)
     write_json(STATE, state)
+    report["pending"] = True
     (WORK / "notes.md").write_text(state["note"] + "\n", encoding="utf-8")
     if not state.get("commit"):
         bump(state)
         verify_notice("js/online-notice.js")
+        phase("test")
         run("node", "tools/run-tests.cjs", "--jobs", "4")
+        phase("build")
         build(state, state["peer"])
         state["files"] = {name: fingerprint(DIST / name) for name in names(version)}
         write_json(STATE, state)
@@ -768,27 +847,33 @@ def execute(args, stack):
         run("git", "commit", "-m", f"release: {tag}", "--", *sorted(VERSIONS))
         state["commit"] = git("rev-parse", "HEAD")
         write_json(STATE, state)
+        report["releaseCommit"] = state["commit"]
     else:
         if any(fingerprint(DIST / name) != state["files"][name] for name in names(version)):
             raise RuntimeError("已有发布包与构建记录不一致")
     if changes() - resume_tool_changes:
         raise RuntimeError("打包前工作树已变化")
+    phase("package")
     package_server()
     if not local_tag:
         run("git", "tag", tag, state["commit"])
+    phase("push")
     push_release(state["commit"], tag, refs, network_env)
+    phase("github-draft")
     github(state, state["files"], env)
     if not state.get("deployed"):
+        phase("deploy")
         deploy(state, state["files"])
         state["deployed"] = True
         write_json(STATE, state)
-    github(state, state["files"], env, publish=True)
+        report["deployed"] = True
+    phase("github-publish")
+    report["releaseUrl"] = github(state, state["files"], env, publish=True)
     STATE.unlink()
+    report["pending"] = False
+    phase("complete")
     print(f"{tag} 发布完成", flush=True)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (RuntimeError, OSError, ValueError) as exc:
-        raise SystemExit(str(exc)) from None
+    raise SystemExit(main())

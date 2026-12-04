@@ -9,6 +9,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const DATA = fs.mkdtempSync(path.join(OUT, '_enforcement-'));
 process.env.DATA_DIR = DATA;
 process.env.GAME_ROOT = path.resolve(__dirname, '..');
+process.env.ENFORCEMENT_IP_ALLOWLIST = '203.0.113.250';
 
 const db = require('../server/db');
 db.open({ dir: DATA });
@@ -103,7 +104,24 @@ try {
   assert.match(fpWatch.ban_reason, /supportPromptTake/);
   assert.match(fpWatch.ban_reason, /7 天内已有警告记录/);
 
-  console.log('PASS enforcement warn / observe / repeat ban / UA / fingerprint / IP ban / health');
+  const protectedIp = '203.0.113.250';
+  db.run('INSERT INTO banned_ips(ip,until,reason,account_id,created_at) VALUES (?,?,?,?,?)',
+    protectedIp, now + 3600000, 'old ban', 0, now);
+  assert.equal(enforcement.ipBanFor(protectedIp), null, 'allowlist bypasses existing IP bans');
+  db.run('DELETE FROM banned_ips WHERE ip = ?', protectedIp);
+  db.run(`INSERT INTO accounts(name,tag,pass_hash,pass_salt,recovery_hash,created_at,last_seen,ip)
+          VALUES (?,?,?,?,?,?,?,?)`, 'QA-ALLOW-IP', '5', 'h', 's', 'r', now, now, protectedIp);
+  db.run('INSERT INTO account_ips(account_id,ip,first_seen,last_seen,logins) VALUES (?,?,?,?,?)',
+    5, protectedIp, now, now, 1);
+  enforcement.banAccount(5, { reasons: ['test'], evidence: {} }, now);
+  assert.equal(db.get('SELECT ip FROM banned_ips WHERE ip = ?', protectedIp), undefined, 'account bans do not ban allowlisted IPs');
+  db.run(`INSERT INTO accounts(name,tag,pass_hash,pass_salt,recovery_hash,created_at,last_seen,ip)
+          VALUES (?,?,?,?,?,?,?,?)`, 'QA-ALLOW-ESCALATE', '6', 'h', 's', 'r', now + 1, now + 1, protectedIp);
+  const escalation = enforcement.escalateIps(now + 2, false, [{ accountId: 6 }]);
+  assert.equal(escalation.some((entry) => entry.ip === protectedIp), false, 'escalation skips allowlisted IPs');
+  assert.equal(db.get('SELECT ip FROM banned_ips WHERE ip = ?', protectedIp), undefined);
+
+  console.log('PASS enforcement warn / observe / repeat ban / UA / fingerprint / IP ban / allowlist / health');
 } finally {
   cleanup();
 }

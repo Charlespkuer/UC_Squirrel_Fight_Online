@@ -13,7 +13,7 @@
 |---|---|
 | 主机 / 账号 / **密码** / 端口 | `server/deploy/credentials.local.json`（**已 gitignore**） |
 | 机器规格、部署形态、安全善后 | `docs/服务器与部署.md` |
-| 联机协议与架构决策 | `docs/联机实现方案.md`（§11 起为准） |
+| 联机协议与架构决策 | `server/` 代码与 `shared/actions.json`（方案文档已删除，以代码为准） |
 | 经济口径（该删/该降的奖励渠道） | `docs/奖励与经济.md` |
 | **GitHub 远端 / Release** | `https://github.com/Charlespkuer/UC_Squirrel_Fight_Online`（`origin`，分支 `main`；发版打 `v<版本>` tag，Release 附五个安装包） |
 
@@ -23,6 +23,7 @@
 
 - **未经用户明确要求，不要部署线上**：用户没说「部署 / 上线 / 发布到线上 / 更新服务器」时，只改代码、跑本地测试、出本地包；不要上传服务器、不要重启 `ssdz-online`、不要替换 `/var/lib/ssdz/downloads`、不要改线上版本清单。
 - 每次线上发版都会让所有玩家收到更新提示并拉包：消耗服务器流量，也会打断玩家。频繁发版等于反复拉取玩家的更新需求；把改动攒到一个明确的发布点再一次部署。
+- 从本机 Qwen4 工作区发版时，先读 `scripts/AGENTS.md` 的发布流程。用 `scripts\release-online.cmd --dry-run --json` 核对目标版本、待发公告和改动清单。只有用户明确要求发布时，才使用带目标版本的 `--publish` 或 `--resume`。
 - 用户明确要求发布时，按 `docs/服务器与部署.md` §3 执行，并一次完成版本号 / 客户端包 / 服务端包；发布后验证 `/api/health`、`/api/update` 和下载页。
 - 自动更新提示只负责通知，**只有设置页**允许从服务器下载整包；不要在启动弹窗或后台检查里直接下载/替换客户端。
 

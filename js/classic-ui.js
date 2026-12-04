@@ -3097,7 +3097,13 @@
       const idx=State.gearsInDisplayOrder().findIndex(x=>x.key===key);
       openGears();}}];
     // 不再依赖 orange 标记（橙色与黑色装备都可镶嵌，这里只是把它做得更稳、更好找）。
-    if(g.gem)buttons.push({label:'卸下宝石',run:()=>{const r=State.unsocketGem(key);toast(r.msg);openGear(key);}});
+    if(g.gem)buttons.push({label:'卸下宝石',run:()=>{
+      const remove=async()=>{try{const r=await StateCall('unsocketGem',key);toast(r.msg);}catch(e){toast('卸下失败：'+((e&&e.message)||'网络异常'));}openGear(key);};
+      modal('卸下宝石','<p>确定要卸下这颗宝石吗？卸下需要 5 金松果，宝石会放回背包。</p>',[
+        {label:'取消',cls:'muted',run:()=>openGear(key)},
+        {label:'确定',cls:'gold',run:remove}
+      ],{small:true});
+    }});
     else if(socketable)buttons.push({label:'镶嵌宝石',cls:'gold',run:()=>socketGemDialog(key)});
     buttons.push({label:'出售',cls:'muted',run:()=>notice('将以 '+(State.gearSellRange(State.gearQuality(g))[0])+'~'+(State.gearSellRange(State.gearQuality(g))[1])+' 金松果随机出售【'+g.name+'】吗？',[{label:'出售',run:async()=>{try{const got=await StateCall('sellGear',key,true);if(got>0)toast('卖出【'+g.name+'】，获得 '+got+' 金松果');else toast('这件装备已不在背包里');}catch(e){toast('出售失败：'+((e&&e.message)||'网络异常'));}openGears();}},{label:'返回',cls:'muted'}])});
     buttons.push({label:'返回',cls:'muted'});

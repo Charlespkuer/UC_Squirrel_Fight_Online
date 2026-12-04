@@ -88,7 +88,6 @@ reference/              本机参考资料（不进仓库）；retired/ 存已�
 ## 文档
 
 - [AGENTS.md](AGENTS.md)：项目入口、模块地图、验证与部署要点
-- [docs/联机实现方案.md](docs/联机实现方案.md)：协议与架构决策（§11 起为准）
 - [docs/服务器与部署.md](docs/服务器与部署.md)：部署、安全与排障
 - [docs/奖励与经济.md](docs/奖励与经济.md)：经济口径
 - [docs/更新记录.md](docs/更新记录.md)：唯一的变更日志
