@@ -81,7 +81,7 @@ module.exports = {
 
   act(ctx) {
     const accountId = ctx.account.id;
-    rateLimit('action:' + accountId, config.actionRatePerMin, 60 * 1000);
+    rateLimit('action:' + accountId);
     const name = String(ctx.body.name || '');
     const def = actions.actionDef(name);
     // 服务端连点闸门：买/升级/使用道具这类 async 动作，同一账号两次至少间隔
@@ -114,6 +114,7 @@ module.exports = {
 
   // 客户端主动上报一次「我现在这个面板」——用于同级换装后立刻刷新防守阵容。
   syncSnapshot(ctx) {
+    // 空回调只运行存档整理；整理产生变化时才持久化并刷新快照，否则沿用现有快照。
     const out = store.runOnSave(ctx.account.id, () => null, { snapshotSource: 'client-sync' });
     return { ok: true, rev: out.rev, snapshot: mySnapshot(ctx.account.id) };
   },

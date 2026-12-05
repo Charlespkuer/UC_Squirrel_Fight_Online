@@ -914,6 +914,11 @@ ul.settle-calc li.total b { font-size: 22px; }
 
 .tower-page.tower-fade-in .tower-main { animation: towerPageIn .19s ease-out both; }
 @keyframes towerPageIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* 触屏上整块增益集锦做位移会逐帧重绘；只淡入，观感接近且不卡。 */
+@media (hover: none) {
+  .tower-page.tower-fade-in .tower-main { animation-name: towerPageInTouch; }
+  @keyframes towerPageInTouch { from { opacity: 0; } to { opacity: 1; } }
+}
 
 .tower-page > .endless-mode-toggle { position: absolute; left: 8px; bottom: 4px; }
 .tower-page > .endless-mode-toggle .uc-button { min-height: 44px; font-size: 21px; padding: 3px 18px; }

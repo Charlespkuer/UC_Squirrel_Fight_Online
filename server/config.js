@@ -213,6 +213,27 @@ const config = {
   dev: bool(process.env.DEV, false),
 };
 
+// Policy names normally match the bucket prefix; forum prune shares the admin bucket.
+const perMinute = (max) => ({ max, windowMs: 60000 });
+config.rateLimits = {
+  read: perMinute(config.readRatePerMin), action: perMinute(config.actionRatePerMin),
+  fight: perMinute(config.fightRatePerMin), opponents: perMinute(config.opponentsRatePerMin),
+  register: { max: 6, windowMs: 3600000 }, login: perMinute(30),
+  recover: { max: 10, windowMs: 3600000 },
+  'friend-ai': perMinute(20), friend: perMinute(30), fmsg: perMinute(20),
+  'apprentice-candidates': perMinute(60), 'apprentice-master': perMinute(20),
+  'apprentice-refresh': perMinute(60), 'apprentice-recruit': perMinute(20),
+  'apprentice-kick': perMinute(20), 'apprentice-leave': perMinute(20),
+  'apprentice-tribute': perMinute(30), 'apprentice-cheer': perMinute(10),
+  'delete-account': perMinute(5), 'change-password': perMinute(10), 'change-name': perMinute(5),
+  chest: perMinute(60), arena: perMinute(30), cqueue: perMinute(30), crandom: perMinute(30),
+  'forum-like': perMinute(60), 'forum-post': perMinute(5),
+  'forum-all-post': perMinute(Number(config.forumGlobalPostsPerMin) || 60),
+  'forum-reply': perMinute(20),
+  'forum-all-reply': perMinute(Number(config.forumGlobalRepliesPerMin) || 300),
+  'forum-admin': perMinute(30), 'forum-admin-prune': perMinute(10),
+};
+
 config.backupDir = process.env.BACKUP_DIR
   ? path.resolve(process.env.BACKUP_DIR)
   : path.join(config.dataDir, 'backup', 'auto');

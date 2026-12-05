@@ -81,7 +81,7 @@ function authenticate(ctx, event, fn) {
     if (event === 'register') quota.assertAllowed(ip, 'register');
 
     if (!(device.creator && event === 'register')) {
-      rateLimit(event + ':' + ip, event === 'register' ? 6 : event === 'recover' ? 10 : 30, event === 'login' ? 60000 : 3600000);
+      rateLimit(event + ':' + ip);
     }
     return db.tx(() => {
       const out = fn({ ip, device }), account = out.account;
@@ -151,7 +151,7 @@ module.exports = {
   },
 
   deleteAccount(ctx) {
-    rateLimit('delete-account:' + ctx.account.id, 5, 60 * 1000);
+    rateLimit('delete-account:' + ctx.account.id);
     // 同一 IP 每天最多注销 5 次。密码错 / 账号不存在时事务回滚，
     const ip = clientIp(ctx.req);
     try {
@@ -169,7 +169,7 @@ module.exports = {
 
 
   changePassword(ctx) {
-    rateLimit('change-password:' + ctx.account.id, 10, 60 * 1000);
+    rateLimit('change-password:' + ctx.account.id);
     const keepToken = ctx.auth && ctx.auth.token ? String(ctx.auth.token) : '';
     return auth.changePassword(ctx.account.id, ctx.body.password, ctx.body.newPassword, keepToken);
   },
@@ -177,7 +177,7 @@ module.exports = {
   // 设置页「修改昵称」：全服唯一；同时改存档显示名与当前防守快照。
   // 返回 patch/rev/summary，客户端沿用动作流水线更新镜像。
   changeName(ctx) {
-    rateLimit('change-name:' + ctx.account.id, 5, 60 * 1000);
+    rateLimit('change-name:' + ctx.account.id);
     const out = auth.changeName(ctx.account.id, ctx.body && ctx.body.name);
     const save = out.save || {};
     return {

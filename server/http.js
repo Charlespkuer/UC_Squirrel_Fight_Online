@@ -129,7 +129,9 @@ async function readJson(req, limit) {
 const buckets = new Map();
 const paces = new Map();
 
-function rateLimit(key, max, windowMs) {
+function rateLimit(key, policyName = String(key).split(':', 1)[0]) {
+  if (!Object.hasOwn(config.rateLimits, policyName)) throw new Error('Unknown rate limit policy: ' + policyName);
+  const { max, windowMs } = config.rateLimits[policyName];
   const now = Date.now();
   const list = buckets.get(key) || [];
   let expired = 0;

@@ -326,6 +326,22 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
     '竞技对局弹窗不再写「本轮进度已保留 / 第二场不扣体力」');
   console.log('PASS arena battles show the original result page with exp, floating prizes and shard/hatch notes');
 
+  // 好友和师徒请求必须同时发起；师徒失败仍可显示好友。
+  const rosterCalls=[]; let resolveFriends;
+  const rosterEnv={console,Promise,OnlineUI:{_:{O:{get:url=>{
+    rosterCalls.push(url);
+    if (url==='/api/friends') return new Promise(resolve=>{resolveFriends=resolve;});
+    return Promise.reject(new Error('apprentice unavailable'));
+  }}}}};
+  rosterEnv.window=rosterEnv;vm.createContext(rosterEnv);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../js/online-social.js'),'utf8'),rosterEnv);
+  const rosterPending=rosterEnv.OnlineUI.roster('friends');
+  assert.deepEqual(rosterCalls,['/api/apprentice','/api/friends']);
+  resolveFriends({ok:true,friends:[{name:'friend',fighter:{hp:12}}]});
+  const rosterResult=await rosterPending;
+  assert.equal(rosterResult.opponents[0].name,'friend');
+  assert.equal(rosterResult.kin,undefined);
+
   // Campaign cards are renderer MovieClips; their confirmation owns the campaign page.
   const mkClip=(frames=1)=>({g:{style:{},isConnected:true},frame:0,frames,playing:true,
     gotoAndStop(n){this.frame=Math.max(0,(n|0)-1);this.playing=false;},
@@ -466,7 +482,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
     && /function renameDialog/.test(uiSrc) && /\/api\/account\/name/.test(uiSrc)
     && /button\('修改昵称', 'rename'\)/.test(uiSrc)
     && !/button\('连点保护', 'anti-click'/.test(uiSrc) && !/antiClick/.test(guardSrc)
-    && /rateLimit\('action:' \+ accountId, config\.actionRatePerMin/.test(stateApiSrc)
+    && /rateLimit\('action:' \+ accountId\)/.test(stateApiSrc)
     && /pace\('action:' \+ accountId, config\.actionIntervalMs\)/.test(stateApiSrc)
     && /actionIntervalMs: int\(process\.env\.ACTION_INTERVAL_MS/.test(cfgSrc),
   '设置页要显示设备已创建账号 x/y；登录顶掉旧设备时要有提示；联机账号栏要有修改昵称；连点保护固定开启、由服务端闸门兜底');

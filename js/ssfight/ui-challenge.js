@@ -2001,7 +2001,6 @@
       onFire: openAddFriendPage,
     });
     if (!all.length) setText(clipOf(view, 'page'), '1/1');
-    showUserPic(view, slice[current.sel || 0] || null);
     onlineHint(view, all.length ? '玩家为异步快照；AI 好友可免费切磋。' : '还没有好友，可输入玩家 ID 或随机添加 AI。');
   }
   function showFriends() {
@@ -2940,7 +2939,8 @@
     try { await SfRender.loadExtra('tags-gear.json'); } catch (e) {}
     await loadGearTables();
     if (mine !== seq || host.isConnected === false) { openTrace = 'stale'; return false; }
-    const view = await SfRender.mountSymbol(host, '7638', { frame: PAGE.random, label: '挑战' });
+    // 直接构建目标页，避免从好友等入口先建随机页再切帧重建。
+    const view = await SfRender.mountSymbol(host, '7638', { frame: PAGE[pendingTab] || PAGE.random, label: '挑战' });
     if (mine !== seq || host.isConnected === false) {
       try { view.destroy(); } catch (e) {}
       return false;
@@ -2983,7 +2983,7 @@
     seq++;
     destroyView();
     const statusOpen = !!(window.SfStatus && SfStatus.current && SfStatus.current());
-    if (!statusOpen && window.SfRender && SfRender.releaseExtra) SfRender.releaseExtra('tags-challenge.json');
+    if (!statusOpen && window.SfRender && SfRender.queueExtraRelease) SfRender.queueExtraRelease('tags-challenge.json', 30000);
   }
 
   window.SfChallenge = Object.freeze({

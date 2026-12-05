@@ -16,13 +16,14 @@
         player ? '玩家战斗快照，异步挑战，不代表此刻在线。' : '对手来源尚未确认。' };
   }
   async function roster(kind) {
+    // 好友和师徒数据互不依赖，同时发起，避免多等一次网络往返。
+    const kinRequest = kind === 'friends' ? O.get('/api/apprentice').catch(() => null) : null;
     const data = kind === 'friends' ? await O.get('/api/friends') : await O.battle.opponents({ kind: kind || 'rank' });
     const entries = kind === 'friends' ? data.friends || [] : data.opponents || [];
     // 服务端已经把战斗体塞在列表里了（原版 `randomfriends.do` 也是这么做的）：
     // 一页最多 3 个对手（天梯现在只抽 1 个）= 1 次请求。只有老服务端/超出预算的好友才回落到 `/api/fighter`。
     // 师徒行的装备/属性/武技在服务端是当前快照，存档里的 `master` / `prentices` 只是拜师/收徒
     // 当时的镜像；好友页把师徒行也画在同一份名单里，所以这里一并取最新的。
-    const kinRequest = kind === 'friends' ? O.get('/api/apprentice').catch(() => null) : null;
     const opponents = await Promise.all(entries.map(async entry => {
       const isBot = entry && (entry.source === 'bot' || entry.bot === true);
       const row = Object.assign({}, entry, kind === 'friends' ? { source: isBot ? 'bot' : 'player', player: !isBot, kind: 'friend', friend: true } : {});

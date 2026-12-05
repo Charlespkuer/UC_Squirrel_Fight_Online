@@ -38,14 +38,14 @@ module.exports = {
 
   // 真人匹配：后台等最多 5 分钟，4 人齐直接结算；超时不扣票。
   joinQueue(ctx) {
-    rateLimit('cqueue:' + ctx.account.id, 30, 60 * 1000);
+    rateLimit('cqueue:' + ctx.account.id);
     if (!ctx.body.bossId) throw fail('BAD_REQUEST', '缺少 bossId');
     return campaign.enqueue({ accountId: ctx.account.id, bossId: ctx.body.bossId });
   },
 
   // 随机匹配：立刻抽 3 个等级相近的玩家快照/人机助战并结算（抽签同随机挑战）。
   randomMatch(ctx) {
-    rateLimit('crandom:' + ctx.account.id, 30, 60 * 1000);
+    rateLimit('crandom:' + ctx.account.id);
     if (!ctx.body.bossId) throw fail('BAD_REQUEST', '缺少 bossId');
     return campaign.randomMatch({ accountId: ctx.account.id, bossId: ctx.body.bossId });
   },

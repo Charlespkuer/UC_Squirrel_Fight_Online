@@ -814,7 +814,8 @@
       return false;
     }
     openTrace = 'mounted';
-    const all = (window.State && State.battleHistory) ? (State.battleHistory() || []) : [];
+    // 首屏也按时间排序：不能依赖稍后的服务器消息请求成功才能修正旧存档顺序。
+    const all = ((window.State && State.battleHistory) ? (State.battleHistory() || []) : []).slice().sort(sortMessages);
     current = { view: view, host: host, tab: key, page: wantPage, pages: 1, all: all, localAll: all, list: [], rows: [], fresh: freshDots(all),
       mode: 'normal', requests: [], requestCount: 0, qualifyLoading: false, qualifyBusy: false };
     current.forumNew = mountForumNew(view);

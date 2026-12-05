@@ -97,6 +97,21 @@
 
   // 上一次真正落地的缩放参数：新平台（Android 16 / 折叠屏 / 分屏）会连续补发多拍
   let fitSignature = '';
+  // 上次做过「SVG 文本重排」的缩放值。切页只改 `#ui` 高度、缩放不变时不能再整页重排：
+  // 一次要量 3 遍全部 SVG；这是页面切换主线程尖峰的主要来源（弱机 4× 降速约 100~180ms）。
+  let textScaleSignature = '';
+  // 视口尺寸缓存：`clientWidth/Height` 会强制布局。页面刚挂完就量，等于把整页的首次
+  // 布局拉进点击处理里（弱机 4× 降速可到 100ms+）。尺寸只在 resize / 全屏 / 系统栏变化时重取。
+  let viewportCache = { w: 0, h: 0 };
+  function invalidateViewport() { viewportCache.w = 0; viewportCache.h = 0; }
+  function viewportSize() {
+    if (!viewportCache.w || !viewportCache.h) {
+      const de = document.documentElement || {};
+      viewportCache.w = Math.max(1, de.clientWidth || window.innerWidth || W);
+      viewportCache.h = Math.max(1, de.clientHeight || window.innerHeight || H);
+    }
+    return viewportCache;
+  }
   // `#ui` 的 CSS transform 变化后，Android WebView 会把 SVG 文本留在旧缩放的布局里
   // （裁剪框/字号不跟随），表现为文字截断、旧值残影。对每个 SVG 根做一次字号样式抖动，
   // 强制文本重新布局；合并到下一帧只做一次。
@@ -119,9 +134,9 @@
 // 而 window.innerWidth/Height 含。Windows 的滚动条占位会让 innerWidth 在
 // 「弹窗出现/消失」时变化，导致整屏缩放跳一下；macOS 的覆盖式滚动条不占位，
 // 所以在 mac 上看不出来 —— 这里统一按不含滚动条的尺寸算，两个平台就一致了。
-    const de = document.documentElement || {};
-    const vw = Math.max(1, de.clientWidth || window.innerWidth || W);
-    const vh = Math.max(1, de.clientHeight || window.innerHeight || layoutHeight);
+    const size = viewportSize();
+    const vw = size.w;
+    const vh = size.h;
     const st = settingsSnapshot();
 
     const tightHome = !!(window.SfUiMain && document.querySelector('.ssfight-home:not([data-sf-battle-hold])'));
@@ -138,6 +153,9 @@
       st.fullscreen === true, st.resolution || 'auto'].join('|');
     if (!force && signature === fitSignature) return;
     fitSignature = signature;
+    const scaleSignature = sx.toFixed(6) + '|' + sy.toFixed(6);
+    const retype = !!force || scaleSignature !== textScaleSignature;
+    textScaleSignature = scaleSignature;
     canvas.style.width = W * sx + 'px';
     canvas.style.height = H * sy + 'px';
     const ui = $('#ui');
@@ -147,7 +165,7 @@
     ui.style.setProperty('--uiscale', Math.min(sx, sy));
     ui.style.fontSize = (16 * Math.min(sx, sy)) + 'px';
     if (window.UI && UI.renderNumbers) UI.renderNumbers();
-    invalidateSvgTextLayout(ui);
+    if (retype) invalidateSvgTextLayout(ui);
     if (mode === 'title') { try { drawHomeBg(ctx, homeBgBlur()); } catch (e) {} }
   }
   // 窗口拖动/分屏会连发多拍 resize；每拍都量布局+重画数字会把主线程占满。
@@ -157,7 +175,11 @@
     const raf = window.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
     fitFrame = raf(() => { fitFrame = 0; try { fitCanvas(); } catch (e) {} });
   }
-  window.addEventListener('resize', scheduleFit);
+  window.addEventListener('resize', () => { invalidateViewport(); scheduleFit(); });
+  window.addEventListener('orientationchange', () => { invalidateViewport(); scheduleFit(); });
+  if (window.visualViewport && window.visualViewport.addEventListener) {
+    window.visualViewport.addEventListener('resize', () => { invalidateViewport(); scheduleFit(); });
+  }
 
   // 存档里的本机偏好（音量/静音/分辨率/全面屏）；存档还没载入时用 localStorage 兜底。
   function settingsSnapshot() {
@@ -190,6 +212,8 @@
       const bridge = window.SSDZAndroid;
       if (bridge && typeof bridge.setSystemBarsHidden === 'function') {
         bridge.setSystemBarsHidden(hide ? '1' : '0');
+        // 系统栏隐藏/恢复会改可视高度，但不一定补发 resize。
+        setTimeout(() => { invalidateViewport(); scheduleFit(); }, 60);
       }
     } catch (e) {}
     return hide;
@@ -284,7 +308,7 @@
     return String(key);
   }
 // 进出系统全屏（含按 Esc）后重新算一次缩放；精简 DOM 环境（自检脚本）里没有这个 API
-  if (document.addEventListener) document.addEventListener('fullscreenchange', () => fitCanvas());
+  if (document.addEventListener) document.addEventListener('fullscreenchange', () => { invalidateViewport(); fitCanvas(); });
 
 
   const BASE_VOLUME = 0.35;

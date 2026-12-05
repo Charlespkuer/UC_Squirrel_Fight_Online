@@ -193,12 +193,7 @@ function execute({ accountId, name, args, rev, ip }) {
     throw e;
   }
   const revBefore = Number(row.revision);
-  if (rev !== revBefore) {
-    const e = new Error('存档版本不一致（可能另开了一个窗口）');
-    e.code = 'CONFLICT';
-    e.extra = { rev: revBefore };
-    throw e;
-  }
+  // expectRev 由 store.runOnSave 统一校验（与 fight/apprentice 等调用方同一口径），此处不重复比对。
   let out;
   try {
     out = store.runOnSave(accountId, ({ api, save }) => {

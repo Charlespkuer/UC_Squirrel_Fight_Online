@@ -216,8 +216,8 @@ module.exports = {
     const since = Number(ctx.query.since) || 0;
     const limit = Math.max(1, Math.min(50, Number(ctx.query.limit) || 20));
     const rows = since > 0
-      ? db.all(`SELECT * FROM messages WHERE account_id = ? AND (created_at > ? OR ${PIN_SQL}) ORDER BY ${PIN_ORDER}, created_at DESC LIMIT ?`, me, since, limit)
-      : db.all(`SELECT * FROM messages WHERE account_id = ? ORDER BY ${PIN_ORDER}, created_at DESC LIMIT ?`, me, limit);
+      ? db.all(`SELECT * FROM messages WHERE account_id = ? AND (created_at > ? OR ${PIN_SQL}) ORDER BY ${PIN_ORDER}, created_at DESC, rowid DESC LIMIT ?`, me, since, limit)
+      : db.all(`SELECT * FROM messages WHERE account_id = ? ORDER BY ${PIN_ORDER}, created_at DESC, rowid DESC LIMIT ?`, me, limit);
     const unread = db.get('SELECT COUNT(*) AS c FROM messages WHERE account_id = ? AND read_at IS NULL', me);
     return { ok: true, messages: rows.map(row => messageRow(row, me)), unread: Number(unread.c || 0), serverTime: Date.now() };
   },
@@ -373,7 +373,7 @@ module.exports = {
     if (!/^[A-Za-z0-9_-]{16,80}$/.test(key)) throw fail('BAD_REQUEST', '请求标识无效');
     const existing = db.get('SELECT id,fighter FROM ai_friends WHERE account_id=? AND request_key=?', owner, key);
     if (existing) return { ok: true, friend: { snapshotId: existing.id, fighter: JSON.parse(existing.fighter) } };
-    rateLimit('friend-ai:' + owner, 20, 60000);
+    rateLimit('friend-ai:' + owner);
     let friend;
     db.tx(() => {
       if (Number(db.get('SELECT COUNT(*) AS n FROM ai_friends WHERE account_id=?', owner).n) >= 10)
@@ -395,7 +395,7 @@ module.exports = {
 
   addFriend(ctx) {
     oneWay.ensure();
-    rateLimit('friend:' + ctx.account.id, 30, 60 * 1000);
+    rateLimit('friend:' + ctx.account.id);
     const me = Number(ctx.account.id);
     const internalId = Number(ctx.body.accountId) || 0;
     const target = internalId ? db.get('SELECT * FROM accounts WHERE id=?', internalId) : auth.findAccountStrict(ctx.body.target);
@@ -564,7 +564,7 @@ module.exports = {
   },
 
   leaveFriendMessage(ctx) {
-    rateLimit('fmsg:' + ctx.account.id, 20, 60 * 1000);
+    rateLimit('fmsg:' + ctx.account.id);
     const toId = Number(ctx.body.toId) || 0;
     const text = String(ctx.body.text || '').slice(0, 200).trim();
     if (!toId) throw fail('BAD_REQUEST', '缺少收件人');

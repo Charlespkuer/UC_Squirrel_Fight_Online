@@ -10,7 +10,10 @@ const { config } = require('./config');
 const SCHEMA_VERSION = 24;
 
 let db = null;
+// stmtCache 只收静态 SQL；动态拼接（IN (${marks}) 等）不进缓存，否则无界增长。
 const stmtCache = new Map();
+const STMT_CACHE_MAX = 512;
+const DYNAMIC_SQL = /\$\{|IN \(\?|IN \(,|IN \(\s*\)/;
 
 const SCHEMA = [
   `PRAGMA journal_mode = WAL`,
@@ -569,6 +572,11 @@ function open(opts) {
   fs.mkdirSync(dir, { recursive: true });
   const file = (opts && opts.file) || path.join(dir, 'ssdz.db');
   db = new DatabaseSync(file);
+  // 性能 PRAGMA：page cache / mmap / 忙等 / 临时表落内存。WAL 与 synchronous 在 SCHEMA 里。
+  db.exec('PRAGMA cache_size = -64000');   // 64 MB page cache
+  db.exec('PRAGMA mmap_size = 268435456'); // 256 MB mmap
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA temp_store = MEMORY');
   for (const sql of SCHEMA) db.exec(sql);
   migrate();
   return db;
@@ -847,12 +855,19 @@ function handle() {
   return db;
 }
 function prepare(sql) {
-  let st = stmtCache.get(sql);
-  if (!st) {
+  const cacheable = !DYNAMIC_SQL.test(sql);
+  if (cacheable) {
+    let st = stmtCache.get(sql);
+    if (st) return st;
     st = handle().prepare(sql);
+    if (stmtCache.size >= STMT_CACHE_MAX) {
+      const oldest = stmtCache.keys().next().value;
+      stmtCache.delete(oldest);
+    }
     stmtCache.set(sql, st);
+    return st;
   }
-  return st;
+  return handle().prepare(sql);
 }
 
 function get(sql, ...params) { return prepare(sql).get(...params); }

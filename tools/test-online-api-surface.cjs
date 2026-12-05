@@ -107,4 +107,10 @@ for (const file of loaded) {
 }
 assert.equal(missingCalls.length, 0, '加载链调用了不存在的 StateCall 动作：\n  ' + missingCalls.join('\n  '));
 
+// 管理员一般操作和清理操作沿用同一桶，清理限制更严格。
+const { rateLimit } = require('../server/http');
+for (let i = 0; i < 10; i++) rateLimit('forum-admin:surface-test');
+assert.throws(() => rateLimit('forum-admin:surface-test', 'forum-admin-prune'), (e) => e.code === 'RATE_LIMIT');
+rateLimit('forum-admin:surface-test');
+
 console.log('PASS State 接口面：' + loaded.length + ' 个脚本、' + exported.size + ' 个导出，gearAttrText / fusionCostOf 口径正确');

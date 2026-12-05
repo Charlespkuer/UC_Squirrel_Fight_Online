@@ -20,23 +20,23 @@ module.exports = {
   },
 
   candidates(ctx) {
-    rateLimit('apprentice-candidates:' + ctx.account.id, 60, 60 * 1000);
+    rateLimit('apprentice-candidates:' + ctx.account.id);
     return apprentice.candidates(ctx.account.id);
   },
 
   master(ctx) {
-    rateLimit('apprentice-master:' + ctx.account.id, 20, 60 * 1000);
+    rateLimit('apprentice-master:' + ctx.account.id);
     return apprentice.setBotMaster(ctx.account.id, Number(ctx.body && ctx.body.index) || 0, needRev(ctx));
   },
 
   // 战斗前由徒弟客户端调用：把存档里的师父等级对齐到师父当前等级。
   refresh(ctx) {
-    rateLimit('apprentice-refresh:' + ctx.account.id, 60, 60 * 1000);
+    rateLimit('apprentice-refresh:' + ctx.account.id);
     return apprentice.refreshMasterLevel(ctx.account.id);
   },
 
   recruit(ctx) {
-    rateLimit('apprentice-recruit:' + ctx.account.id, 20, 60 * 1000);
+    rateLimit('apprentice-recruit:' + ctx.account.id);
     const rev = needRev(ctx);
     const targetAccountId = Number(ctx.body && ctx.body.targetAccountId) || 0;
     const idemKey = String(ctx.headers['idempotency-key'] || (ctx.body && ctx.body.idemKey) || '').slice(0, 120);
@@ -44,7 +44,7 @@ module.exports = {
   },
 
   kick(ctx) {
-    rateLimit('apprentice-kick:' + ctx.account.id, 20, 60 * 1000);
+    rateLimit('apprentice-kick:' + ctx.account.id);
     const rev = needRev(ctx);
     const targetAccountId = Number(ctx.body && ctx.body.targetAccountId) || 0;
     if (!targetAccountId) throw fail('BAD_REQUEST', '缺少徒弟账号');
@@ -52,17 +52,17 @@ module.exports = {
   },
 
   leave(ctx) {
-    rateLimit('apprentice-leave:' + ctx.account.id, 20, 60 * 1000);
+    rateLimit('apprentice-leave:' + ctx.account.id);
     return apprentice.leaveMaster(ctx.account.id, needRev(ctx));
   },
 
   tribute(ctx) {
-    rateLimit('apprentice-tribute:' + ctx.account.id, 30, 60 * 1000);
+    rateLimit('apprentice-tribute:' + ctx.account.id);
     return apprentice.claimTribute(ctx.account.id, needRev(ctx));
   },
 
   cheer(ctx) {
-    rateLimit('apprentice-cheer:' + ctx.account.id, 10, 60 * 1000);
+    rateLimit('apprentice-cheer:' + ctx.account.id);
     return apprentice.cheerMaster(ctx.account.id);
   },
 };

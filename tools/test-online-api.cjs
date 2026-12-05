@@ -1559,6 +1559,18 @@ async function main() {
   const capToken = capWon && capWon.value.token;
   const capAccountId = capWon && capWon.value.profile.account.accountId;
 
+  // 同一毫秒生成的消息按入库先后稳定倒序，增量读取也应一致。
+  const tieTime = Date.now() + 1000;
+  const insertTie = (id) => db.run('INSERT INTO messages(id,account_id,kind,text,created_at) VALUES(?,?,?,?,?)',
+    id, A.profile.account.accountId, 'defense_win', '排序测试', tieTime);
+  insertTie('qa-order-first'); insertTie('qa-order-second');
+  const fullOrder = await call('GET', '/api/messages?limit=50', undefined, token);
+  const sinceOrder = await call('GET', '/api/messages?limit=50&since=' + (tieTime - 1), undefined, token);
+  const tieIds = (out) => out.messages.filter((m) => m.id.startsWith('qa-order-')).map((m) => m.id);
+  ok('同时间消息按入库先后倒序', JSON.stringify(tieIds(fullOrder)) === JSON.stringify(['qa-order-second', 'qa-order-first'])
+    && JSON.stringify(tieIds(sinceOrder)) === JSON.stringify(['qa-order-second', 'qa-order-first']));
+  db.run("DELETE FROM messages WHERE id IN ('qa-order-first','qa-order-second')");
+
   const broadcast = require('../server/admin-broadcast').broadcast;
   const beforeGift = await call('GET', '/api/state', undefined, token);
   const gift = { id: 'test-gift-2026', text: '测试公告', gold: 17, cup: 4, props: { 23: 2, 36: 1 } };

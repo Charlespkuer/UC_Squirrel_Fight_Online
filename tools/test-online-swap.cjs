@@ -121,6 +121,17 @@ run('main.js 把服务端 result 传给播放器（否则客户端会自己重�
   assert.ok(/缺少服务端录像/.test(ob), 'online-battle 必须拒绝没有 result 的响应，而不是播一场本地自算的比赛');
 });
 
+run('固定种子和战斗快照可以重算出相同录像及哈希', () => {
+  const me = randomFighter('甲', 50);
+  const foe = randomFighter('乙', 50);
+  for (const seed of [0, 1, 20261205, 0x7fffffff]) {
+    const first = battle.simulate(seed, me, foe);
+    const replay = battle.simulate(seed, me, foe);
+    assert.deepStrictEqual(replay, first);
+    assert.strictEqual(battle.hashResult(replay), battle.hashResult(first));
+  }
+});
+
 console.log('');
 if (fails) { console.log(fails + ' 条失败'); process.exit(1); }
-console.log('5/5 passed');
+console.log('6/6 passed');

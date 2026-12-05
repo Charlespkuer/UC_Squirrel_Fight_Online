@@ -2460,6 +2460,36 @@ function checkClassicArenaPicker() {
     '竞技决赛战果要回到有「开始竞技」的规则页（7638 第 4 帧），不能回竞技场首屏');
 }
 
+async function checkMessageOrdering(fixture) {
+  const { env, Node, body } = fixture;
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-message.js'), 'utf8'), env);
+  const originalHistory = env.State.battleHistory;
+  const originalOnline = env.Online, originalFlag = env.__SSDZ_ONLINE__;
+  const history = [
+    { id: 'old', kind: 'rank', winner: 0, createdAt: 1000, foe: { name: '旧' } },
+    { id: 'new', kind: 'rank', winner: 0, createdAt: 3000, foe: { name: '新' } },
+    { id: 'middle', kind: 'rank', winner: 0, createdAt: 2000, foe: { name: '中' } },
+  ];
+  let finishInbox;
+  env.State.battleHistory = () => history;
+  env.__SSDZ_ONLINE__ = true;
+  env.Online = { ready: true, get: (url) => url.startsWith('/api/messages?')
+    ? new Promise((resolve) => { finishInbox = resolve; }) : Promise.resolve({ requests: [] }) };
+  const host = body.appendChild(new Node('section'));
+  try {
+    assert.equal(await env.SfMessage.open(host, 'ranklog'), true);
+    assert.deepEqual(Array.from(env.SfMessage.debug().rows, (row) => row.id), ['new', 'middle'], '首屏排序不依赖消息请求');
+    assert.deepEqual(history.map((row) => row.id), ['old', 'new', 'middle'], '显示排序不修改原始存档数组');
+    finishInbox({ messages: [{ id: 'server', kind: 'rank_loss', createdAt: 2500, payload: {} }] });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(Array.from(env.SfMessage.debug().rows, (row) => row.id), ['new', 'server'], '合并服务器消息后仍按时间排序');
+  } finally {
+    env.SfMessage.destroy(); host.remove();
+    env.State.battleHistory = originalHistory;
+    env.Online = originalOnline; env.__SSDZ_ONLINE__ = originalFlag;
+  }
+}
+
 async function checkArenaSeats(fixture) {
   const { env, Node, body } = fixture;
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-challenge.js'), 'utf8'), env);
@@ -2470,6 +2500,12 @@ async function checkArenaSeats(fixture) {
   };
   env.ClassicExtras = { arenaRun: () => run };
   const host = body.appendChild(new Node('section'));
+  const mountSymbol = env.SfRender.mountSymbol;
+  const mountedFrames = [];
+  env.SfRender.mountSymbol = async (container, id, opts) => {
+    if (id === '7638') mountedFrames.push(opts.frame);
+    return mountSymbol(container, id, opts);
+  };
   try {
     env.SfChallenge.openAt('arena');
     assert.equal(await env.SfChallenge.open(host), true);
@@ -2484,7 +2520,15 @@ async function checkArenaSeats(fixture) {
       assert.deepEqual(names, [env.State.state().name, run.foe.name, run.finalist.name, run.consolation.name],
         `${phase} 阶段的四个席位必须各显示同一批参赛者一次`);
     }
+    env.SfChallenge.destroy();
+    env.SfChallenge.openAt('friends');
+    assert.equal(await env.SfChallenge.open(host), true);
+    assert.deepEqual(mountedFrames, [6, 1], '直接挂载请求的竞技场和好友页面');
+    env.SfChallenge.showTab('random');
+    env.SfChallenge.showTab('friends');
+    assert.equal(env.SfChallenge.view().frame, 0, '快速切换后停留在好友页');
   } finally {
+    env.SfRender.mountSymbol = mountSymbol;
     env.SfChallenge.destroy();
     delete env.ClassicExtras;
     delete env.SfChallenge;
@@ -3947,6 +3991,7 @@ function checkPendingWsChoicePersistence() {
   await checkFightResults(fixture);
   await checkClassicFight();
   await checkClassicGearPage(fixture);
+  await checkMessageOrdering(fixture);
   checkClassicArenaPicker();
   await checkArenaSeats(fixture);
   checkClassicComposeFlow();

@@ -1010,22 +1010,36 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // CONTRACT: 热区与 addHitArea 共用 {x,y,w,h}，按常态帧缓存，避免悬停时改变尺寸。
-  function measureArtwork(clip) {
+  function measureArtwork(clip, alreadyHidden) {
     const host = clip.getContentHost ? clip.getContentHost() : clip.g;
+    if (alreadyHidden) {
+      try { return host.getBBox(); } catch (e) { return null; }
+    }
     const hits = Array.from(host.querySelectorAll('rect[data-hit]'));
     const displays = hits.map((hit) => hit.style.display);
     for (const hit of hits) hit.style.display = 'none';
     try { return host.getBBox(); }
     finally { hits.forEach((hit, i) => { hit.style.display = displays[i]; }); }
   }
+  // 无文本元件的画稿包围盒只跟「元件号 + 帧」有关（槽位/卡片底板固定，挂进去的图标
+  // 被缩放在底板内）。同一颗元件会在状态 / 装备 / 挑战页反复出现，重测一次 2~15ms；
+  // 带文本的元件不缓存：名字长度会改变框宽，热区必须按当前实例量。
+  const artworkBoxCache = new Map();
   function measureHitBox(clip) {
 
     if (clip.__hitBox && clip.__hitBoxFrame === clip.__shownFrame) return clip.__hitBox;
+    const tagId = clip && clip.tag && clip.tag.id ? String(clip.tag.id) : '';
+    const key = tagId ? tagId + '@' + (clip.__shownFrame == null ? '' : clip.__shownFrame) : '';
+    const cached = key ? artworkBoxCache.get(key) : null;
+    if (cached) { clip.__hitBox = cached; clip.__hitBoxFrame = clip.__shownFrame; return cached; }
     try {
+      const host = clip.getContentHost ? clip.getContentHost() : clip.g;
+      const hasText = !!(host && host.querySelector && host.querySelector('text'));
       const b = measureArtwork(clip);
       if (b && b.width && b.height) {
         clip.__hitBox = { x: b.x, y: b.y, w: b.width, h: b.height };
         clip.__hitBoxFrame = clip.__shownFrame;
+        if (key && !hasText) artworkBoxCache.set(key, clip.__hitBox);
       }
     } catch (e) {}
     return clip.__hitBox || null;
@@ -1095,51 +1109,109 @@
     } catch (e) {  }
   }
 
-  function addHitArea(clip, animate) {
-    try {
-      let box = null;
-      const merge = (b) => {
-        if (!b || !b.width || !b.height) return;
-        if (!box) { box = { x: b.x, y: b.y, w: b.width, h: b.height }; return; }
-        const x = Math.min(box.x, b.x), y = Math.min(box.y, b.y);
-        const x2 = Math.max(box.x + box.w, b.x + b.width), y2 = Math.max(box.y + box.h, b.y + b.height);
-        box = { x: x, y: y, w: x2 - x, h: y2 - y };
-      };
-
-      const fixed = clip.__fixedHit;
-      if (fixed) box = { x: fixed.x, y: fixed.y, w: fixed.w, h: fixed.h };
+  // 一批热区共用一次布局：`popWrap()` 每次都会搬动子树，紧接着 `getBBox()` 会强制
+  // 重排整页；村庄页十几栋建筑逐个量，就是每次进村 200ms+ 的主线程尖峰。
+  // 调用方在批量 `popWrap()` 前后包 `beginHitBatch()` / `endHitBatch()`。
+  let hitBatch = null;
+  function beginHitBatch() { if (!hitBatch) hitBatch = []; }
+  function endHitBatch() {
+    const list = hitBatch;
+    hitBatch = null;
+    if (!list || !list.length) return;
+    const restores = [];
+    for (const item of list) {
+      const host = item.clip.getContentHost ? item.clip.getContentHost() : item.clip.g;
+      if (!host || !host.querySelectorAll) continue;
+      for (const hit of host.querySelectorAll('rect[data-hit]')) {
+        restores.push([hit, hit.style.display]);
+        hit.style.display = 'none';
+      }
+    }
+    for (const item of list) {
+      const clip = item.clip;
+      let base = null;
+      if (clip.__hitBox && clip.__hitBoxFrame === clip.__shownFrame) base = clip.__hitBox;
       else {
-        const base = measureHitBox(clip);
-        if (base) merge({ x: base.x, y: base.y, width: base.w, height: base.h });
-
-        else { try { merge(measureArtwork(clip)); } catch (e) {} }
-        if (animate && clip.frames && clip.frames.length > 1) {
-          const keep = clip.frame;
-          const union = (clip.__frameBoxes) || (clip.__frameBoxes = measureFrameBoxes(clip));
-          for (const b of union) merge(b);
-          if (clip.frame !== keep) { clip.frame = keep; try { clip.showFrame(); } catch (e) {} }
+        const tagId = clip && clip.tag && clip.tag.id ? String(clip.tag.id) : '';
+        const key = tagId ? tagId + '@' + (clip.__shownFrame == null ? '' : clip.__shownFrame) : '';
+        if (key) base = artworkBoxCache.get(key) || null;
+        if (!base) {
+          const host = clip.getContentHost ? clip.getContentHost() : clip.g;
+          const hasText = !!(host && host.querySelector && host.querySelector('text'));
+          const b = measureArtwork(clip, true);
+          if (b && b.width && b.height) {
+            base = { x: b.x, y: b.y, w: b.width, h: b.height };
+            if (key && !hasText) artworkBoxCache.set(key, base);
+          }
+        }
+        if (base) {
+          clip.__hitBox = base;
+          clip.__hitBoxFrame = clip.__shownFrame;
         }
       }
-      if (!box || !box.w || !box.h) return;
+      item.base = base;
+    }
+    for (const [hit, display] of restores) hit.style.display = display;
+    for (const item of list) commitHitArea(item.clip, item.animate, item.base, false);
+  }
 
-      const padX = fixed ? 0 : Math.max(box.w * HIT_PAD, HIT_PAD_MIN);
-      const padY = fixed ? 0 : Math.max(box.h * HIT_PAD, HIT_PAD_MIN);
-      let r = clip.__hitArea;
-      if (r && !r.parentNode) r = null;
-      if (!r) {
-        r = document.createElementNS(SVG_NS, 'rect');
-        r.setAttribute('fill', 'transparent');
-        r.setAttribute('pointer-events', 'all');
-        r.setAttribute('data-hit', '1');
-        clip.__hitArea = r;
-        clip.g.appendChild(r);
+  function addHitArea(clip, animate) {
+    try {
+      const fixed = clip.__fixedHit;
+      if (!fixed && hitBatch) { hitBatch.push({ clip: clip, animate: animate }); return; }
+      let base = null;
+      if (fixed) base = { x: fixed.x, y: fixed.y, w: fixed.w, h: fixed.h };
+      else {
+        base = measureHitBox(clip);
+        if (!base) {
+          try {
+            const b = measureArtwork(clip);
+            if (b && b.width && b.height) base = { x: b.x, y: b.y, w: b.width, h: b.height };
+          } catch (e) {}
+        }
       }
-      r.setAttribute('x', box.x - padX); r.setAttribute('y', box.y - padY);
-      r.setAttribute('width', box.w + padX * 2); r.setAttribute('height', box.h + padY * 2);
-      // 铺完就把这颗元件登记进"点击路由"（见上面那一大段注释）：热区只当尺子，
-      // 真正判定归属的是路由器 —— 否则相邻元件重叠的热区会互相抢，谁画得晚谁赢。
-      registerHit(clip, animate);
+      commitHitArea(clip, animate, base, !!fixed);
     } catch (e) {  }
+  }
+
+  function commitHitArea(clip, animate, base, fixed) {
+    let box = null;
+    const merge = (b) => {
+      if (!b || !b.width || !b.height) return;
+      if (!box) { box = { x: b.x, y: b.y, w: b.width, h: b.height }; return; }
+      const x = Math.min(box.x, b.x), y = Math.min(box.y, b.y);
+      const x2 = Math.max(box.x + box.w, b.x + b.width), y2 = Math.max(box.y + box.h, b.y + b.height);
+      box = { x: x, y: y, w: x2 - x, h: y2 - y };
+    };
+    if (fixed) box = { x: base.x, y: base.y, w: base.w, h: base.h };
+    else {
+      if (base) merge({ x: base.x, y: base.y, width: base.w, height: base.h });
+      if (animate && clip.frames && clip.frames.length > 1) {
+        // 同一元件号/帧数的并集是静态几何，跨页面重挂也复用（见 measureFrameUnion）；
+        // 逐实例重测会在村庄/状态页每次进入时多烧几十毫秒。
+        const union = clip.__frameUnion || (clip.__frameUnion = measureFrameUnion(clip));
+        if (union) merge({ x: union.x, y: union.y, width: union.w, height: union.h });
+      }
+    }
+    if (!box || !box.w || !box.h) return;
+
+    const padX = fixed ? 0 : Math.max(box.w * HIT_PAD, HIT_PAD_MIN);
+    const padY = fixed ? 0 : Math.max(box.h * HIT_PAD, HIT_PAD_MIN);
+    let r = clip.__hitArea;
+    if (r && !r.parentNode) r = null;
+    if (!r) {
+      r = document.createElementNS(SVG_NS, 'rect');
+      r.setAttribute('fill', 'transparent');
+      r.setAttribute('pointer-events', 'all');
+      r.setAttribute('data-hit', '1');
+      clip.__hitArea = r;
+      clip.g.appendChild(r);
+    }
+    r.setAttribute('x', box.x - padX); r.setAttribute('y', box.y - padY);
+    r.setAttribute('width', box.w + padX * 2); r.setAttribute('height', box.h + padY * 2);
+    // 铺完就把这颗元件登记进"点击路由"（见上面那一大段注释）：热区只当尺子，
+    // 真正判定归属的是路由器 —— 否则相邻元件重叠的热区会互相抢，谁画得晚谁赢。
+    registerHit(clip, animate);
   }
   // 把一个多帧元件每一帧的包围盒量出来（只量一次，结果缓存在 `__frameBoxes` 上）。
   function measureFrameBoxes(clip) {
@@ -2231,10 +2303,14 @@
         if (!c || villagePlaying.has(c)) continue;
         pinFrame(c, villageFrameOf(name));
       }
-      for (const name in VILLAGE_POP_TARGETS) {
-        const c = rel(name);
-        if (c) popWrap(c, !!VILLAGE_MC_ACTIONS[name]);
-      }
+      // 十几栋建筑一起搬壳、一起量：逐个 popWrap 会在每次 getBBox 前重排整页。
+      beginHitBatch();
+      try {
+        for (const name in VILLAGE_POP_TARGETS) {
+          const c = rel(name);
+          if (c) popWrap(c, !!VILLAGE_MC_ACTIONS[name]);
+        }
+      } finally { endHitBatch(); }
     };
 
     const buildingOf = (name) => {

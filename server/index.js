@@ -765,7 +765,7 @@ async function handle(req, res) {
       e.extra = enforcement.banExtra({ status: 'banned', reason: session.account.ban_reason || '违规' });
       throw e;
     }
-    if (req.method === 'GET') rateLimit('read:' + session.account.id, config.readRatePerMin, 60000);
+    if (req.method === 'GET') rateLimit('read:' + session.account.id);
   }
 
   // 赛区名次是纯展示数据：同一请求里 profile / 领奖 / 榜单会重复算整赛区。

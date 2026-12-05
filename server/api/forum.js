@@ -113,7 +113,7 @@ function setLike(kind, ctx) {
   if (!db.get('SELECT 1 AS x FROM ' + target.owner + ' WHERE id=?', id)) {
     throw fail('NOT_FOUND', target.label + '不存在或已删除');
   }
-  rateLimit('forum-like:' + actor, 60, 60000);
+  rateLimit('forum-like:' + actor);
   if (ctx.body.liked) {
     db.run('INSERT OR IGNORE INTO ' + target.table + ' (' + target.column + ',account_id,created_at) VALUES (?,?,?)',
       id, actor, Date.now());
@@ -157,8 +157,8 @@ module.exports = {
     }
     const hits = forum.checkContent(title, body);
     if (hits.length) throw fail('BAD_REQUEST', '内容包含违禁词：' + hits.join('、'), { words: hits });
-    rateLimit('forum-post:' + author, 5, 60000);
-    rateLimit('forum-all-post', Number(config.forumGlobalPostsPerMin) || 60, 60000);
+    rateLimit('forum-post:' + author);
+    rateLimit('forum-all-post');
     forum.assertWritable('post');
     let out;
     db.tx(() => {
@@ -200,8 +200,8 @@ module.exports = {
     }
     const hits = forum.checkContent(body);
     if (hits.length) throw fail('BAD_REQUEST', '内容包含违禁词：' + hits.join('、'), { words: hits });
-    rateLimit('forum-reply:' + author, 20, 60000);
-    rateLimit('forum-all-reply', Number(config.forumGlobalRepliesPerMin) || 300, 60000);
+    rateLimit('forum-reply:' + author);
+    rateLimit('forum-all-reply');
     let out;
     db.tx(() => {
       const post = getPost(postId);
@@ -268,21 +268,21 @@ module.exports = {
 
   addWord(ctx) {
     const actor = requireAdmin(ctx);
-    rateLimit('forum-admin:' + actor, 30, 60000);
+    rateLimit('forum-admin:' + actor);
     const words = forum.addWord(actor, ctx.body.word, ctx.body.category, ctx.body.note);
     return { ok: true, words };
   },
 
   removeWord(ctx) {
     const actor = requireAdmin(ctx);
-    rateLimit('forum-admin:' + actor, 30, 60000);
+    rateLimit('forum-admin:' + actor);
     const words = forum.removeWord(actor, ctx.body.word);
     return { ok: true, words };
   },
 
   grantAdmin(ctx) {
     const actor = requireAdmin(ctx);
-    rateLimit('forum-admin:' + actor, 30, 60000);
+    rateLimit('forum-admin:' + actor);
     const key = String(ctx.body.account == null ? '' : ctx.body.account).trim();
     if (!key) throw fail('BAD_REQUEST', '请填写玩家编号或昵称');
     const target = auth.findAccountStrict(key);
@@ -293,7 +293,7 @@ module.exports = {
 
   revokeAdmin(ctx) {
     const actor = requireAdmin(ctx);
-    rateLimit('forum-admin:' + actor, 30, 60000);
+    rateLimit('forum-admin:' + actor);
     let targetId = 0;
     if (ctx.body.accountId != null) targetId = Number(ctx.body.accountId);
     else if (ctx.body.account != null) {
@@ -307,7 +307,7 @@ module.exports = {
 
   prune(ctx) {
     const actor = requireAdmin(ctx);
-    rateLimit('forum-admin:' + actor, 10, 60000);
+    rateLimit('forum-admin:' + actor, 'forum-admin-prune');
     return Object.assign({ ok: true }, forum.prune(ctx.body.days, actor), { capacity: forum.stats(true) });
   },
 };

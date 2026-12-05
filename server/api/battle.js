@@ -57,14 +57,14 @@ module.exports = {
   pendingChests(ctx) { return chests.pending(ctx.account.id); },
 
   claimChest(ctx) {
-    rateLimit('chest:' + ctx.account.id, 60, 60 * 1000);
+    rateLimit('chest:' + ctx.account.id);
     return chests.claim(ctx.account.id, ctx.body.combatId, ctx.body.index);
   },
 
 
   battle(ctx) {
     const accountId = ctx.account.id;
-    rateLimit('fight:' + accountId, config.fightRatePerMin, 60 * 1000);
+    rateLimit('fight:' + accountId);
     const kind = String(ctx.body.kind || '');
     if (!KINDS.has(kind)) throw fail('BAD_REQUEST', '未知的战斗类型：' + kind);
     if (!Number.isSafeInteger(ctx.body.rev) || ctx.body.rev < 1) throw fail('BAD_REQUEST', '战斗需要有效的存档版本，请先同步');
@@ -88,7 +88,7 @@ module.exports = {
 
   arenaJoin(ctx) {
     const accountId = ctx.account.id;
-    rateLimit('arena:' + accountId, 30, 60 * 1000);
+    rateLimit('arena:' + accountId);
     if (!Number.isSafeInteger(ctx.body.rev) || ctx.body.rev < 1) throw fail('BAD_REQUEST', '报名需要有效的存档版本，请先同步');
     return fight.arenaJoin({ accountId, kind: Number(ctx.body.kind) || 0, rev: ctx.body.rev });
   },
@@ -106,7 +106,7 @@ module.exports = {
     const q = ctx.query;
     const kind = String(q.kind || 'rank');
     if (kind !== 'random' && kind !== 'rank') throw fail('BAD_REQUEST', '未知的对手用途');
-    rateLimit('opponents:' + accountId, config.opponentsRatePerMin, 60 * 1000);
+    rateLimit('opponents:' + accountId);
     const week = settlement.weekKey();
     const myScore = settlement.ratingOf(accountId, week);
     const save = store.peek(accountId);
