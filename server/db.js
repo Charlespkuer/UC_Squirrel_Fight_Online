@@ -572,9 +572,9 @@ function open(opts) {
   fs.mkdirSync(dir, { recursive: true });
   const file = (opts && opts.file) || path.join(dir, 'ssdz.db');
   db = new DatabaseSync(file);
-  // 性能 PRAGMA：page cache / mmap / 忙等 / 临时表落内存。WAL 与 synchronous 在 SCHEMA 里。
-  db.exec('PRAGMA cache_size = -64000');   // 64 MB page cache
-  db.exec('PRAGMA mmap_size = 268435456'); // 256 MB mmap
+  // 小内存主机只保留 16 MB 页缓存；禁用 mmap，避免数据库映射触发服务内存回收。
+  db.exec('PRAGMA cache_size = -16000');
+  db.exec('PRAGMA mmap_size = 0');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA temp_store = MEMORY');
   for (const sql of SCHEMA) db.exec(sql);

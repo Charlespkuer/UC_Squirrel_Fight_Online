@@ -71,6 +71,12 @@ async function main() {
   /* 1. 健康检查 / meta */
   const health = await call('GET', '/api/health');
   ok('health ok', health.ok === true && health.db === 'ok');
+  const pragma = {
+    cache: db.get('PRAGMA cache_size').cache_size,
+    mmap: db.get('PRAGMA mmap_size').mmap_size,
+    busy: db.get('PRAGMA busy_timeout').timeout,
+  };
+  ok('SQLite 缓存不挤占服务内存', Number(pragma.cache) === -16000 && Number(pragma.mmap) === 0 && Number(pragma.busy) === 5000, pragma);
   const meta = await call('GET', '/api/meta');
   ok('meta has actions', meta.ok && meta.actions && meta.actions.doUpgrade && meta.actions.doUpgrade.mode === 'async');
   ok('meta socketGem async', meta.ok && meta.actions && meta.actions.socketGem && meta.actions.socketGem.mode === 'async');
