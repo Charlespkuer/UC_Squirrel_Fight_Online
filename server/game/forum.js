@@ -218,6 +218,24 @@ function weeklyReportBody(week, report) {
     const top = players.top || [];
     if (!top.length) lines.push('暂无。');
     for (const row of top) lines.push(row.rank + '. ' + row.name + ' ' + row.level + ' 级');
+    const battle = players.battle;
+    lines.push('', '本周战斗次数最多：');
+    if (!battle || !battle.most || !battle.most.length) lines.push('暂无数据。');
+    else for (const row of battle.most) lines.push(row.rank + '. ' + row.name + ' ' + row.battles + ' 场');
+    lines.push('', '本周胜率最高（大于 20 级，至少 ' + ((battle && battle.minBattles) || 20) + ' 场）：');
+    if (!battle || !battle.rate || !battle.rate.length) lines.push('暂无数据。');
+    else for (const row of battle.rate) {
+      const pct = (Math.max(0, Math.min(1, Number(row.rate) || 0)) * 100).toFixed(1);
+      lines.push(row.rank + '. ' + row.name + ' ' + pct + '%（' + row.wins + ' 胜 / ' + row.battles + ' 场）');
+    }
+    lines.push('', '本周每日抽奖次数最多：');
+    const lottery = players.lottery || [];
+    if (!lottery.length) lines.push('暂无数据。');
+    else for (const row of lottery) lines.push(row.rank + '. ' + row.name + ' ' + row.draws + ' 次');
+    lines.push('', '无尽塔历史最高层数：');
+    const tower = players.tower || [];
+    if (!tower.length) lines.push('暂无数据。');
+    else for (const row of tower) lines.push(row.rank + '. ' + row.name + ' ' + row.bestLayer + ' 层');
   }
   if (players) {
     const banned = Math.max(0, Number(players.bannedScriptAccounts) || 0);

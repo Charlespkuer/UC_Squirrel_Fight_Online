@@ -6,6 +6,7 @@
 const db = require('../db');
 const visibility = require('./visibility');
 const forum = require('./forum');
+const json = require('./json');
 const { config, localDate } = require('../config');
 
 const DIVISIONS = Object.freeze((config.rankDivisions || []).map((d) => Object.freeze({
@@ -79,6 +80,13 @@ function previousWeekKey(week) {
   const t = Date.parse(String(week || '') + 'T00:00:00Z');
   if (!Number.isFinite(t)) return '';
   return new Date(t - 7 * 86400000).toISOString().slice(0, 10);
+}
+
+// 周报的日期范围是周一到周日；daily_counts 按 localDate 存，直接按日期串比较。
+function weekEndKey(week) {
+  const t = Date.parse(String(week || '') + 'T00:00:00Z');
+  if (!Number.isFinite(t)) return '';
+  return new Date(t + 6 * 86400000).toISOString().slice(0, 10);
 }
 
 // 换周前按旧周实时数据算一份“周日 23:59 的最终名次”；不能复用 `divisionRows()`，
@@ -174,6 +182,8 @@ function weekResetScore(score, weeks) {
 }
 
 const TOP_PER_DIVISION = 10;
+// 周报胜率榜的最少场次：避免 1 胜 0 负的账号占据前三。
+const WEEK_RATE_MIN_BATTLES = 20;
 
 // 换周前抓「每段前 10」：只算真人，排除隐身 / 开发者 / 模拟号 / 封禁；按积分→胜场→账号号排序。
 // 必须先读后写：在换周那笔 DELETE 之前调用，结果同时用于积分快照与论坛周报。
@@ -292,7 +302,122 @@ function weekPlayerBoard(week) {
   ).map((row, i) => ({
     rank: i + 1, accountId: Number(row.account_id), name: String(row.name), level: Math.max(1, Number(row.level) || 1),
   }));
-  return { accountsTotal: total, accountsPrev: previous, bannedScriptAccounts: countBannedScriptAccounts(), top };
+  let battle = null;
+  let lottery = [];
+  let tower = [];
+  try { battle = weekBattleBoard(week); } catch (e) { console.warn('[ladder] 战斗周报读取失败：' + (e && e.message)); }
+  try { lottery = weekLotteryBoard(week); } catch (e) { console.warn('[ladder] 抽奖周报读取失败：' + (e && e.message)); }
+  try { tower = weekTowerBoard(); } catch (e) { console.warn('[ladder] 无尽塔周报读取失败：' + (e && e.message)); }
+  return {
+    accountsTotal: total, accountsPrev: previous, bannedScriptAccounts: countBannedScriptAccounts(),
+    top, battle, lottery, tower,
+  };
+}
+
+// 战斗 / 抽奖按天累加在 `daily_counts`（recordCombat、lotteryDraw），周报按日期区间汇总。
+// 只认 `battle`（不含练功木桩），胜率分母与分子同源，避免两个统计口径对不上。
+function weekBattleBoard(week) {
+  const end = weekEndKey(week);
+  const rows = db.all(
+    `SELECT x.account_id, x.battles, x.wins, a.name, sv.level
+       FROM (
+         SELECT account_id,
+                SUM(CASE WHEN kind = 'battle' THEN count ELSE 0 END) AS battles,
+                SUM(CASE WHEN kind = 'battle_win' THEN count ELSE 0 END) AS wins
+           FROM daily_counts
+          WHERE kind IN ('battle', 'battle_win') AND date >= ? AND date <= ?
+          GROUP BY account_id
+       ) x
+       JOIN accounts a ON a.id = x.account_id
+       JOIN saves sv ON sv.account_id = x.account_id AND sv.mode = 'classic'
+      WHERE a.banned = 0
+        AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = x.account_id)
+        AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = x.account_id)
+        AND ${visibility.notHiddenSql('x.account_id')}`,
+    String(week), end, Date.now()
+  );
+  const players = rows.map((row) => {
+    const battles = Math.max(0, Number(row.battles) || 0);
+    const wins = Math.max(0, Math.min(battles, Number(row.wins) || 0));
+    return {
+      accountId: Number(row.account_id), name: String(row.name), level: Math.max(1, Number(row.level) || 1),
+      wins, battles, rate: battles > 0 ? wins / battles : 0,
+    };
+  }).filter((row) => row.battles > 0);
+  players.sort((a, b) => b.battles - a.battles || b.wins - a.wins || a.accountId - b.accountId);
+  const most = players.slice(0, 3).map((row, i) => ({ rank: i + 1, ...row }));
+  const rated = players.filter((row) => row.level > 20 && row.battles >= WEEK_RATE_MIN_BATTLES)
+    .sort((a, b) => b.rate - a.rate || b.battles - a.battles || b.wins - a.wins || a.accountId - b.accountId)
+    .slice(0, 3)
+    .map((row, i) => ({ rank: i + 1, ...row }));
+  return { most, rate: rated, minBattles: WEEK_RATE_MIN_BATTLES };
+}
+
+function weekLotteryBoard(week) {
+  const end = weekEndKey(week);
+  return db.all(
+    `SELECT d.account_id, SUM(d.count) AS draws, a.name, sv.level
+       FROM daily_counts d
+       JOIN accounts a ON a.id = d.account_id
+       JOIN saves sv ON sv.account_id = d.account_id AND sv.mode = 'classic'
+      WHERE d.kind = 'lottery' AND d.date >= ? AND d.date <= ?
+        AND a.banned = 0
+        AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = d.account_id)
+        AND NOT EXISTS (SELECT 1 FROM dev_accounts v WHERE v.account_id = d.account_id)
+        AND ${visibility.notHiddenSql('d.account_id')}
+      GROUP BY d.account_id
+      HAVING SUM(d.count) > 0
+      ORDER BY draws DESC, d.account_id ASC
+      LIMIT 3`,
+    String(week), end, Date.now()
+  ).map((row, i) => ({
+    rank: i + 1, accountId: Number(row.account_id), name: String(row.name),
+    level: Math.max(1, Number(row.level) || 1), draws: Math.max(0, Number(row.draws) || 0),
+  }));
+}
+
+// 无尽塔最高层：优先取 `tower_bests`（结算时落库），旧账号再回退到 `towerWeek.runs` 里留存的对局。
+// 对局过程只在本机，服务端能看到的只有结算提交的层数；`towerWeek.runs` 只留最近 32 局。
+function weekTowerBoard() {
+  const rows = db.all(
+    `SELECT s.account_id, s.level, s.updated_at, s.payload, a.name, tb.best_layer AS stored_best
+       FROM saves s
+       JOIN accounts a ON a.id = s.account_id
+       LEFT JOIN tower_bests tb ON tb.account_id = s.account_id
+      WHERE s.mode = 'classic'
+        AND a.banned = 0
+        AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = s.account_id)
+        AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = s.account_id)
+        AND ${visibility.notHiddenSql('s.account_id')}`,
+    Date.now()
+  );
+  const players = [];
+  for (const row of rows) {
+    const save = json.tryDecode(row.payload);
+    if (!save) continue;
+    const level = Math.max(1, Number(row.level) || 1);
+    // 无尽塔 20 级解锁：低等级且没有转生记录的历史提交按测试号处理，避免占榜。
+    if (level < 20 && !(Number(save.reborn) > 0)) continue;
+    const runs = save.towerWeek && Array.isArray(save.towerWeek.runs) ? save.towerWeek.runs : [];
+    let runBest = 0;
+    for (const run of runs) runBest = Math.max(runBest, Math.floor(Number(run && run.layer) || 0));
+    const bestLayer = Math.max(
+      Math.max(0, Number(row.stored_best) || 0), runBest,
+      Math.max(0, Number(save.blackTowerLayer) || 0),
+      Math.max(0, Number(save.tower && save.tower.maxLayer) || 0)
+    );
+    if (bestLayer > 0) {
+      players.push({
+        accountId: Number(row.account_id), name: String(row.name),
+        level, bestLayer,
+        updatedAt: Number(row.updated_at) || 0,
+      });
+    }
+  }
+  players.sort((a, b) => b.bestLayer - a.bestLayer || b.updatedAt - a.updatedAt || a.accountId - b.accountId);
+  return players.slice(0, 3).map((row, i) => ({
+    rank: i + 1, accountId: row.accountId, name: row.name, level: row.level, bestLayer: row.bestLayer,
+  }));
 }
 
 function saveWeekStats(week, board) {
@@ -310,6 +435,31 @@ function loadWeekBoard(week) {
     const data = JSON.parse(row.payload);
     if (!data || typeof data !== 'object') return null;
     const top = Array.isArray(data.top) ? data.top : [];
+    const battleData = data.battle && typeof data.battle === 'object' ? data.battle : null;
+    const battleRows = (list) => (Array.isArray(list) ? list : []).slice(0, 3).map((item, i) => {
+      const battles = Math.max(0, Number(item.battles) || 0);
+      const wins = Math.max(0, Math.min(battles, Number(item.wins) || 0));
+      return {
+        rank: i + 1, accountId: Number(item.accountId) || 0,
+        name: String(item.name || ''), level: Math.max(1, Number(item.level) || 1),
+        wins, battles, rate: battles > 0 ? wins / battles : 0,
+      };
+    }).filter((item) => item.battles > 0);
+    const battle = battleData ? {
+      most: battleRows(battleData.most),
+      rate: battleRows(battleData.rate),
+      minBattles: Math.max(1, Number(battleData.minBattles) || WEEK_RATE_MIN_BATTLES),
+    } : null;
+    const lottery = (Array.isArray(data.lottery) ? data.lottery : []).slice(0, 3).map((item, i) => ({
+      rank: i + 1, accountId: Number(item.accountId) || 0,
+      name: String(item.name || ''), level: Math.max(1, Number(item.level) || 1),
+      draws: Math.max(0, Number(item.draws) || 0),
+    })).filter((item) => item.draws > 0);
+    const tower = (Array.isArray(data.tower) ? data.tower : []).slice(0, 3).map((item, i) => ({
+      rank: i + 1, accountId: Number(item.accountId) || 0,
+      name: String(item.name || ''), level: Math.max(1, Number(item.level) || 1),
+      bestLayer: Math.max(0, Number(item.bestLayer) || 0),
+    })).filter((item) => item.bestLayer > 0);
     return {
       accountsTotal: Math.max(0, Number(data.accountsTotal) || 0),
       accountsPrev: Math.max(0, Number(data.accountsPrev) || 0),
@@ -318,6 +468,7 @@ function loadWeekBoard(week) {
         rank: i + 1, accountId: Number(row.accountId) || 0,
         name: String(row.name || ''), level: Math.max(1, Number(row.level) || 1),
       })),
+      battle, lottery, tower,
     };
   } catch (_) {
     return null;
@@ -328,7 +479,11 @@ function loadWeekBoard(week) {
 function postWeeklyReport(week, report) {
   const divisions = (report && report.divisions) || [];
   const players = report && report.players;
-  const hasContent = divisions.length > 0 || (players && (players.accountsTotal > 0 || (players.top || []).length > 0));
+  const hasBattle = !!(players && players.battle
+    && ((players.battle.most || []).length || (players.battle.rate || []).length));
+  const hasLottery = !!(players && Array.isArray(players.lottery) && players.lottery.length);
+  const hasTower = !!(players && Array.isArray(players.tower) && players.tower.length);
+  const hasContent = divisions.length > 0 || (players && (players.accountsTotal > 0 || (players.top || []).length > 0 || hasBattle || hasLottery || hasTower));
   if (!hasContent) { db.metaSet('ladder_top_report', week); return true; }
   try {
     if (forum.publishWeeklyReport(week, { divisions, players })) {
@@ -868,7 +1023,7 @@ module.exports = {
   ensureRating, ratingOf, scoreOf, syncIntegral, rankOf, rankPositions, rankDeltaPair, rankBotLoseDelta, rankDefenderDelta,
   clampScore, weekResetScore, weekTopRows,
   todayCount, bumpDaily, refundDaily, rankDailyStatus, weekKey, weekTick, rollWeekIfNeeded,
-  previousWeekKey, captureWeekFinals, finalRows,
+  previousWeekKey, weekEndKey, weekBattleBoard, weekLotteryBoard, weekTowerBoard, captureWeekFinals, finalRows,
   rankAwardStatus, claimRankAward,
   ensureBots, botPlan, botsFor, botById, applyBotResult, divisionRows, invalidateDivisionRows,
   recentRealOpponents, ladder,

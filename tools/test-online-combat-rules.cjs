@@ -171,6 +171,26 @@ assert.ok(fistFirstDodged>0,'样本里应出现「第一下被闪避、第二下
   assert.ok(rounds[idx[0]].dmg > 0, '第一段应命中');
   assert.equal(rounds[idx[1]].dmg, Math.round(rounds[idx[0]].dmg * 0.6), '第二段只结算 60% 伤害');
 }
+/* 固定随机流：第一次师傅判定失败、真 5 第二拳触发、下一次师傅判定成功。
+ * 既定第二拳不能被师傅替换；师傅应等追加行动结束后的主行动再救场。 */
+{
+  const sequence = [0.9, 0.9, 0.9, 0];
+  let cursor = 0;
+  const oldRandom = Math.random;
+  Math.random = () => cursor < sequence.length ? sequence[cursor++] : 0;
+  let rounds;
+  try {
+    rounds = S.simulate(
+      fighter({ hp: 50, maxHp: 100, skills: [{ id: 12, level: 15 }, { id: 13, level: 1 }],
+        masterLevel: 10, pattern: ['skill'] }),
+      fighter({ speed: 1, hp: 100000, maxHp: 100000 }), { masterChance: 35 }
+    ).rounds;
+  } finally { Math.random = oldRandom; }
+  assert.equal(rounds[0].id, 12, '第一次师傅判定失败，先打野球拳');
+  assert.equal(rounds[1].id, 12, '师傅不能替换已经确定的第二拳');
+  assert.equal(rounds[1].repeatUse, true, '第二拳仍是同技能追加');
+  assert.equal(rounds[2].id, 13, '师傅在第二拳后的主行动救场');
+}
 for(let seed=0;seed<60;seed++) {
   const rounds=run(seed,fighter({skills:[{id:12,level:10}]}),fighter({speed:200})).rounds;
   assert.equal(rounds.filter(r=>r.attacker===0&&r.action==='skill'&&r.id===12).length,1,'10 级野球拳没有第二下');

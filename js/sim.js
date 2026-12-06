@@ -1444,8 +1444,8 @@
     const forcedCombo = followup && followup.reason === 'combo' ? followup.weapon : null;
     // 真·野球拳「有N%几率可多使用一次」= 同一手再打一次野球拳，不是追加一次任意行动。
     const forcedSkill = followup && followup.reason === 'skillAgain' ? Number(followup.skill) : 0;
-// 师父只在濒危时尝试救场，每场至多一次；无师父时不能凭空治疗。
-    if (!att.pendingWeapon && !forcedThrow && att.skills[13] && !att.usedMaster && att.masterLevel > 0 && att.silence <= 0 &&
+    // 师父只在濒危主行动中尝试救场，不能替换已确定的连投、连击或第二拳。
+    if (!att.pendingWeapon && !forcedThrow && !forcedCombo && !forcedSkill && att.skills[13] && !att.usedMaster && att.masterLevel > 0 && att.silence <= 0 &&
         att.hp <= att.maxHp * rules.masterHpRatio && chance(rules.masterChance)) {
       att.usedMaster = true;
       const heal = Math.min(att.maxHp - att.hp, healOf(att, att.masterLevel * 4));

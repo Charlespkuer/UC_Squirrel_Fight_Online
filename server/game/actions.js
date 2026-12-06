@@ -215,6 +215,21 @@ function execute({ accountId, name, args, rev, ip }) {
     );
     throw e;
   }
+  if (name === 'lotteryDraw' && out.value && out.value.ok
+    && Array.isArray(out.value.draws) && out.value.draws.length) {
+    try { settlement.bumpDaily(accountId, 'lottery', out.value.draws.length); }
+    catch (e) { console.warn('[lottery] 抽奖计数失败：' + (e && e.message)); }
+  }
+  if (name === 'claimEndlessTower' && out.value && Number(out.value.layer) > 0) {
+    try {
+      db.run(
+        `INSERT INTO tower_bests (account_id,best_layer,updated_at) VALUES (?,?,?)
+         ON CONFLICT(account_id) DO UPDATE SET
+           best_layer = MAX(best_layer, excluded.best_layer), updated_at = excluded.updated_at`,
+        Number(accountId), Math.floor(Number(out.value.layer)), Date.now()
+      );
+    } catch (e) { console.warn('[tower] 最高层数记录失败：' + (e && e.message)); }
+  }
   if (out.changed) {
     db.run(
       'INSERT INTO action_log (account_id, name, args, rev_before, rev_after, ok, msg, ip, created_at) VALUES (?,?,?,?,?,1,?,?,?)',

@@ -66,6 +66,24 @@ try {
   db.run('INSERT INTO ladder_week_stats (week,payload,created_at) VALUES (?,?,?)',
     settlement.previousWeekKey(prev), JSON.stringify({ accountsTotal: 3 }), Date.now());
   db.run("UPDATE meta SET value = ? WHERE key = 'rank_week'", prev);
+  // 周报战斗/抽奖榜：A/C 进榜，开发者 B 与隐身 D 不进；E 只有 1 场，不能进胜率榜。
+  const seedDaily = (id, kind, n) => db.run(
+    `INSERT INTO daily_counts (account_id,kind,date,count) VALUES (?,?,?,?)
+     ON CONFLICT(account_id,kind,date) DO UPDATE SET count = excluded.count`,
+    id, kind, prev, n);
+  seedDaily(A, 'battle', 30); seedDaily(A, 'battle_win', 20); seedDaily(A, 'lottery', 5);
+  seedDaily(C, 'battle', 40); seedDaily(C, 'battle_win', 30); seedDaily(C, 'lottery', 7);
+  seedDaily(D, 'battle', 100); seedDaily(D, 'battle_win', 90); seedDaily(D, 'lottery', 100);
+  seedDaily(B, 'battle', 50); seedDaily(B, 'battle_win', 40);
+  seedDaily(E, 'battle', 1); seedDaily(E, 'battle_win', 1);
+  // 无尽塔最高层：C/A/E 进榜，开发者 B 与隐身 D 不进。
+  const seedTower = (id, layer) => store.runOnSave(id, ({ save }) => {
+    save.towerWeek = {
+      week: prev, tickets: 0,
+      runs: [{ id: 'tw' + id + '_' + layer, layer, mint: 0, raw: 1, tickets: 0, at: Date.now() }],
+    };
+  });
+  seedTower(A, 60); seedTower(C, 90); seedTower(D, 200); seedTower(B, 150); seedTower(E, 5);
   // 旧口径按当周领奖，不能阻断换周后的终榜奖励。
   db.run('INSERT INTO rank_awards (account_id, week, rank, cups, created_at) VALUES (?,?,1,?,?)',
     C, prev, 50, Date.now() - 86400000);
@@ -156,6 +174,21 @@ try {
   assert.equal(stats.bannedScriptAccounts, 1);
   assert.deepEqual(stats.top.map((r) => [r.name, r.level]),
     [['终榜丙', 42], ['终榜甲', 40], ['终榜新号', 35]]);
+  assert.deepEqual(stats.battle.most.map((r) => [r.name, r.battles]),
+    [['终榜丙', 40], ['终榜甲', 30], ['终榜新号', 1]], '战斗榜排除开发者/隐身，按场次降序');
+  assert.deepEqual(stats.battle.rate.map((r) => [r.name, r.wins, r.battles]),
+    [['终榜丙', 30, 40], ['终榜甲', 20, 30]], '胜率榜只收 20 级以上且至少 20 场');
+  assert.deepEqual(stats.lottery.map((r) => [r.name, r.draws]),
+    [['终榜丙', 7], ['终榜甲', 5]], '抽奖榜排除开发者/隐身');
+  assert.deepEqual(stats.tower.map((r) => [r.name, r.bestLayer]),
+    [['终榜丙', 90], ['终榜甲', 60], ['终榜新号', 5]], '无尽塔榜排除开发者/隐身，按最高层降序');
+  assert.match(report.body, /本周战斗次数最多：/);
+  assert.match(report.body, /1\. 终榜丙 40 场/);
+  assert.match(report.body, /1\. 终榜丙 75\.0%（30 胜 \/ 40 场）/);
+  assert.match(report.body, /本周每日抽奖次数最多：/);
+  assert.match(report.body, /1\. 终榜丙 7 次/);
+  assert.match(report.body, /无尽塔历史最高层数：/);
+  assert.match(report.body, /1\. 终榜丙 90 层/);
   assert.match(report.body, /总注册账号数：4（上周 3，净增 \+1）/);
   assert.match(report.body, /已封禁脚本账号：1 个/);
   assert.match(report.body, /请勿使用脚本/);

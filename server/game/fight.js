@@ -59,6 +59,13 @@ function recordCombat(row) {
     Number(row.winner), JSON.stringify(saved),
     Number(row.attackerRev || 0), Number(row.defenderRev || 0), Date.now()
   );
+  // 周报战斗榜只统计消耗体力/代币的战斗：好友切磋、练功木桩不计；
+  // 无尽塔对局在本机结算，不写 combats，也天然不在这里。
+  const combatKind = String(row.kind);
+  if (combatKind !== 'wood' && combatKind !== 'friend' && Number(row.attackerId) > 0) {
+    settlement.bumpDaily(Number(row.attackerId), 'battle', 1);
+    if (Number(row.winner) === 0) settlement.bumpDaily(Number(row.attackerId), 'battle_win', 1);
+  }
 }
 
 // 用 seed + 双方面板复算；hash 校验能挡住 sim 版本/篡改导致的错录像。

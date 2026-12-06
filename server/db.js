@@ -432,6 +432,14 @@ const SCHEMA = [
      created_at INTEGER NOT NULL
    )`,
 
+  // 无尽塔对局在本机，服务端只在结算时收到「本局最高层」；按账号取历史最大值。
+  `CREATE TABLE IF NOT EXISTS tower_bests (
+     account_id INTEGER PRIMARY KEY,
+     best_layer INTEGER NOT NULL DEFAULT 0,
+     updated_at INTEGER NOT NULL,
+     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+   )`,
+
   // 服务端键值（目前只存天梯最近一次周结算的周标识；`meta` 通用，后续可复用）。
   `CREATE TABLE IF NOT EXISTS meta (
      key   TEXT PRIMARY KEY,

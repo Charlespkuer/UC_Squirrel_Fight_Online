@@ -328,9 +328,13 @@ async function main() {
     && same(firstPickup.prize, fight1.pickups[0]) && !firstPickup.duplicate && retryPickup.duplicate
     && same(afterPickup.save, afterPickupRetry.save));
   const afterFight = await call('GET', '/api/state', undefined, token);
+  const settleBattle = require('../server/game/settlement');
+  const dailyBattle = settleBattle.todayCount(A.profile.account.accountId, 'battle');
+  const dailyBattleWin = settleBattle.todayCount(A.profile.account.accountId, 'battle_win');
   ok('今日胜率与战斗场次写服务端存档',
     Number(afterFight.save.dailyWins) + Number(afterFight.save.dailyFails) === 1
-    && Number(afterFight.save.allWins) + Number(afterFight.save.allFails) === 1);
+    && Number(afterFight.save.allWins) + Number(afterFight.save.allFails) === 1
+    && dailyBattle === 1 && dailyBattleWin === Number(afterFight.save.allWins));
   await call('POST', '/api/action', { name: 'buyProp', args: [1, 1], rev: afterFight.rev }, token);
   const beforeRetry = await call('GET', '/api/state', undefined, token);
   const retried = await call('POST', '/api/battle', { kind: 'random', snapshotId: bot.snapshotId, rev: st1.rev, idemKey: 'selected-bot' }, token);
@@ -833,8 +837,10 @@ async function main() {
   let overflow = false, foreignBot = false;
   try { await call('POST', '/api/friends/ai', { requestKey: 'friend-ai-test-0010' }, token); } catch (e) { overflow = e.status === 409; }
   const beforeBot = await call('GET', '/api/state', undefined, token);
+  const battleBeforeFriend = settleBattle.todayCount(A.profile.account.accountId, 'battle');
   const botFight = await call('POST', '/api/battle', { kind:'friend', snapshotId:bots[0].friend.snapshotId, rev:beforeBot.rev, idemKey:'ai-friend-fight' }, token);
   const afterBot = await call('GET', '/api/state', undefined, token);
+  const battleAfterFriend = settleBattle.todayCount(A.profile.account.accountId, 'battle');
   const remoteBefore = await call('GET', '/api/state', undefined, B.token);
   try { await call('POST', '/api/battle', {kind:'friend',snapshotId:bots[0].friend.snapshotId,rev:remoteBefore.rev}, B.token); } catch (e) { foreignBot = e.status === 404; }
   const aiList = await call('GET', '/api/friends', undefined, token);
@@ -842,18 +848,22 @@ async function main() {
   const afterRemoveAi = await call('GET', '/api/friends', undefined, token);
   ok('AI 好友服务端生成、上限十位、重试去重且仅本人可无奖励切磋和删除',
     bots[0].friend.snapshotId === retryBot.friend.snapshotId && overflow && foreignBot && aiList.aiCount === 10 && afterRemoveAi.aiCount === 9
-    && botFight.opponent.bot && botFight.settlement.exp === 0 && same(economy(beforeBot.save), economy(afterBot.save)));
+    && botFight.opponent.bot && botFight.settlement.exp === 0 && same(economy(beforeBot.save), economy(afterBot.save))
+    && battleAfterFriend === battleBeforeFriend, '好友切磋不计入周报战斗次数');
   const beforeWood = await call('GET', '/api/state', undefined, token);
+  const battleBeforeWood = settleBattle.todayCount(A.profile.account.accountId, 'battle');
   const woodArgs = { kind:'wood', rev:beforeWood.rev, idemKey:'wood-retry-test' };
   const wood = await call('POST', '/api/battle', woodArgs, token);
   const woodRetry = await call('POST', '/api/battle', woodArgs, token);
   const afterWood = await call('GET', '/api/state', undefined, token);
+  const battleAfterWood = settleBattle.todayCount(A.profile.account.accountId, 'battle');
   const counted = wood.result.rounds.filter(r => r.attacker === 0 && !r.selfDot).reduce((n,r) => n + Math.max(0, Math.floor(Number(r.dmg) || 0)), 0);
   ok('木头人训练由服务器计算、记录分项并可幂等重试，不消耗或发放资源',
     wood.foe.npcType === 'wood' && wood.foe.practiceRounds === 10 && wood.foe.hp === 800
     && wood.settlement.record.current.total === counted && woodRetry.combatId === wood.combatId
     && afterWood.save.woodCount === (Number(beforeWood.save.woodCount)||0) + 1
-    && same(economy(beforeWood.save), economy(afterWood.save)) && !wood.chest);
+    && same(economy(beforeWood.save), economy(afterWood.save)) && !wood.chest
+    && battleAfterWood === battleBeforeWood);
   await call('POST', '/api/board', { toId: target.accountId, text: '你好，乙鼠' }, token);
   const board = await call('GET', '/api/board', undefined, B.token);
   ok('真实账号留言可在收件人留言板查看并携带回复 ID', board.messages.some(m => m.text === '你好，乙鼠' && m.from.accountId === A.profile.account.accountId));
@@ -1734,6 +1744,7 @@ async function main() {
   const tw4 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [95, 0, 'qa-tower-3', false], rev: tw3.rev }, token);
   // 第 101 层：没有百层额外奖励，只按每 10 层 1 张算，并受累计额度限制。
   const tw5 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [101, 0, 'qa-tower-4', false], rev: tw4.rev }, token);
+  const towerBest101 = Number((db.get('SELECT best_layer FROM tower_bests WHERE account_id = ?', A.profile.account.accountId) || {}).best_layer);
   const cap = tw1.result.weekCap;
   const g3 = Math.min(9, cap - 8);
   const g4 = Math.min(9, cap - 8 - g3);
@@ -1744,6 +1755,7 @@ async function main() {
   }));
   const tw6State = await call('GET', '/api/state', undefined, token);
   const tw6 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [75, 0, 'qa-tower-5'], rev: tw6State.rev }, token);
+  const towerBestAfter = Number((db.get('SELECT best_layer FROM tower_bests WHERE account_id = ?', A.profile.account.accountId) || {}).best_layer);
   ok('无尽塔累计奖励：服务端发奖、额度每周 +10、同一局幂等、100 层无额外奖励、旧周账迁移、明显不合理结算被拒',
     twBad === 400 &&
     tw1.result.granted === 8 && tw1.result.raw === 8 && cap >= 10 && cap % 10 === 0 &&
@@ -1757,7 +1769,8 @@ async function main() {
     tw5.result.weekUsed === used5 && tw5.result.weekLeft === cap - used5 &&
     tw5.result.ticketsTotal === twBase + used5 &&
     tw6.result.granted === 7 && tw6.result.weekCap >= 10 &&
-    tw6.patch.set.towerWeek.week !== '2000-01-01' && tw6.patch.set.towerWeek.tickets === 7,
+    tw6.patch.set.towerWeek.week !== '2000-01-01' && tw6.patch.set.towerWeek.tickets === 7 &&
+    towerBest101 === 101 && towerBestAfter === 101,
     { cap, first: tw1.result, duplicate: tw2.result, capped1: tw3.result, capped2: tw4.result,
       noBonus: tw5.result, reset: tw6.result });
 
