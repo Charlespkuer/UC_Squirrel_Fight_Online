@@ -204,6 +204,10 @@ const config = {
   friendRequestRetentionDays: int(process.env.FRIEND_REQUEST_RETENTION_DAYS, 30, 1, 3650),
   campaignRoomRetentionDays: int(process.env.CAMPAIGN_ROOM_RETENTION_DAYS, 2, 1, 30),
   accountIpRetentionDays: int(process.env.ACCOUNT_IP_RETENTION_DAYS, 180, 7, 3650),
+  // 无尽塔周报对局只服务最近几周：按整周清理，默认保留 4 周（0 = 不清理，仅供排障）。
+  towerRunRetentionWeeks: int(process.env.TOWER_RUN_RETENTION_WEEKS, 4, 0, 52),
+  // 单账号每天最多计入周报的对局数；正常玩家实测单日 8 局以内，防脚本刷榜/刷表。
+  towerRunsPerDay: int(process.env.TOWER_RUNS_PER_DAY, 60, 0, 10000),
   // 自动备份：默认 6 小时一次，保留 7 天；路径默认在 dataDir/backup/auto。
   backupEnabled: bool(process.env.BACKUP_ENABLED, true),
   backupIntervalMs: int(process.env.BACKUP_INTERVAL_MS, 6 * 60 * 60 * 1000, 60 * 1000, 30 * 86400000),

@@ -92,6 +92,19 @@
       && mintCount >= 0 && mintCount <= mintLimitOf(bestLayer);
   }
 
+  // 周报展示字段（score / coinsSpent）只在客户机产生，服务端无法复算；
+  // 给正常长局约 2~3 倍余量，只挡明显伪造，不参与发奖。
+  const STAT_SCORE_BASE = 5000;
+  const STAT_SCORE_PER_LAYER = 500;
+  const STAT_COIN_BASE = 2000;
+  const STAT_COIN_PER_LAYER = 200;
+  function scoreLimitOf(layer) {
+    return STAT_SCORE_BASE + Math.max(0, int(layer)) * STAT_SCORE_PER_LAYER;
+  }
+  function coinSpendLimitOf(layer) {
+    return STAT_COIN_BASE + Math.max(0, int(layer)) * STAT_COIN_PER_LAYER;
+  }
+
   function settle(input) {
     const o = input || {};
     const week = weekKeyOf(o.week);
@@ -167,6 +180,8 @@
     compute,
     mintLimitOf,
     plausible,
+    scoreLimitOf,
+    coinSpendLimitOf,
     normalizeWeek,
     emptyWeek,
     settle,

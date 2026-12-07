@@ -270,6 +270,16 @@ function countBannedScriptAccounts() {
   return Number(row && row.n) || 0;
 }
 
+// 单项榜单读取失败只让那一块空着：周报可以缺一块，换周不能因此中断。
+function safeWeekBoard(label, fn, fallback) {
+  try {
+    return fn();
+  } catch (e) {
+    console.warn('[ladder] ' + label + '周报读取失败：' + (e && e.message));
+    return fallback;
+  }
+}
+
 // 等级榜同级按存档更新时间（≈最近活跃）再按账号号，避免每次都是同一批人。
 function weekPlayerBoard(week) {
   const now = Date.now();
@@ -302,12 +312,10 @@ function weekPlayerBoard(week) {
   ).map((row, i) => ({
     rank: i + 1, accountId: Number(row.account_id), name: String(row.name), level: Math.max(1, Number(row.level) || 1),
   }));
-  let battle = null;
-  let lottery = [];
-  let tower = [];
-  try { battle = weekBattleBoard(week); } catch (e) { console.warn('[ladder] 战斗周报读取失败：' + (e && e.message)); }
-  try { lottery = weekLotteryBoard(week); } catch (e) { console.warn('[ladder] 抽奖周报读取失败：' + (e && e.message)); }
-  try { tower = weekTowerBoard(); } catch (e) { console.warn('[ladder] 无尽塔周报读取失败：' + (e && e.message)); }
+  const battle = safeWeekBoard('战斗', () => weekBattleBoard(week), null);
+  const lottery = safeWeekBoard('抽奖', () => weekLotteryBoard(week), []);
+  const tower = safeWeekBoard('无尽塔', () => ({ best: towerBestTop10(), ...towerWeekBoards(week) }),
+    { best: [], score: [], coinSpend: [], count: [] });
   return {
     accountsTotal: total, accountsPrev: previous, bannedScriptAccounts: countBannedScriptAccounts(),
     top, battle, lottery, tower,
@@ -402,9 +410,7 @@ function weekTowerBoard() {
     let runBest = 0;
     for (const run of runs) runBest = Math.max(runBest, Math.floor(Number(run && run.layer) || 0));
     const bestLayer = Math.max(
-      Math.max(0, Number(row.stored_best) || 0), runBest,
-      Math.max(0, Number(save.blackTowerLayer) || 0),
-      Math.max(0, Number(save.tower && save.tower.maxLayer) || 0)
+      Math.max(0, Number(row.stored_best) || 0), runBest
     );
     if (bestLayer > 0) {
       players.push({
@@ -415,10 +421,59 @@ function weekTowerBoard() {
     }
   }
   players.sort((a, b) => b.bestLayer - a.bestLayer || b.updatedAt - a.updatedAt || a.accountId - b.accountId);
-  return players.slice(0, 3).map((row, i) => ({
+  return players;
+}
+
+// 历史最佳层数前十（不限本周）。
+function towerBestTop10() {
+  return weekTowerBoard().slice(0, 10).map((row, i) => ({
     rank: i + 1, accountId: row.accountId, name: row.name, level: row.level, bestLayer: row.bestLayer,
   }));
 }
+
+// 对局由客户端结算，服务端只保证去重和按收到的周统计，数值不可独立复算。
+function towerWeekBoards(week) {
+  const rows = db.all(
+    `SELECT r.*, s.level, s.payload, a.name FROM tower_run_results r
+       JOIN saves s ON s.account_id = r.account_id AND s.mode = 'classic'
+       JOIN accounts a ON a.id = r.account_id
+      WHERE r.week = ? AND a.banned = 0
+        AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = r.account_id)
+        AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = r.account_id)
+        AND ${visibility.notHiddenSql('r.account_id')}`,
+    String(week), Date.now()
+  );
+  const players = new Map();
+  for (const row of rows) {
+    let player = players.get(row.account_id);
+    if (!player) {
+      const save = json.tryDecode(row.payload);
+      const level = Math.max(1, Number(row.level) || 1);
+      if (!save || (level < 20 && !(Number(save.reborn) > 0))) continue;
+      player = { accountId: Number(row.account_id), name: String(row.name), level, count: 0, scoreRun: null, spendRun: null };
+      players.set(row.account_id, player);
+    }
+    player.count++;
+    if (row.score != null && (!player.scoreRun || row.score > player.scoreRun.score ||
+        (row.score === player.scoreRun.score && row.layer > player.scoreRun.layer))) player.scoreRun = row;
+    if (row.coins_spent != null && (!player.spendRun || row.coins_spent > player.spendRun.coins_spent)) player.spendRun = row;
+  }
+  const list = Array.from(players.values());
+  const score = list.filter(p => p.scoreRun)
+    .sort((a, b) => b.scoreRun.score - a.scoreRun.score || b.scoreRun.layer - a.scoreRun.layer || a.accountId - b.accountId)
+    .slice(0, 3).map((p, i) => ({ rank: i + 1, accountId: p.accountId, name: p.name, level: p.level,
+      score: p.scoreRun.score, bestLayer: p.scoreRun.layer, ruleset: p.scoreRun.ruleset }));
+  const coinSpend = list.filter(p => p.spendRun && p.spendRun.coins_spent > 0)
+    .sort((a, b) => b.spendRun.coins_spent - a.spendRun.coins_spent || a.accountId - b.accountId)
+    .slice(0, 3).map((p, i) => ({ rank: i + 1, accountId: p.accountId, name: p.name, level: p.level,
+      coinsSpent: p.spendRun.coins_spent }));
+  const count = list.sort((a, b) => b.count - a.count || a.accountId - b.accountId)
+    .slice(0, 3).map((p, i) => ({ rank: i + 1, accountId: p.accountId, name: p.name, level: p.level, count: p.count }));
+  return { score, coinSpend, count };
+}
+function towerWeekScoreTop3(week) { return towerWeekBoards(week || weekKey()).score; }
+function towerWeekCoinSpendTop3(week) { return towerWeekBoards(week || weekKey()).coinSpend; }
+function towerWeekCountTop3(week) { return towerWeekBoards(week || weekKey()).count; }
 
 function saveWeekStats(week, board) {
   db.run(
@@ -455,11 +510,16 @@ function loadWeekBoard(week) {
       name: String(item.name || ''), level: Math.max(1, Number(item.level) || 1),
       draws: Math.max(0, Number(item.draws) || 0),
     })).filter((item) => item.draws > 0);
-    const tower = (Array.isArray(data.tower) ? data.tower : []).slice(0, 3).map((item, i) => ({
+    const towerData = data.tower && !Array.isArray(data.tower) ? data.tower : { best: data.tower };
+    const towerRows = (list, limit, field) => (Array.isArray(list) ? list : []).slice(0, limit).map((item, i) => ({
       rank: i + 1, accountId: Number(item.accountId) || 0,
       name: String(item.name || ''), level: Math.max(1, Number(item.level) || 1),
-      bestLayer: Math.max(0, Number(item.bestLayer) || 0),
-    })).filter((item) => item.bestLayer > 0);
+      [field]: Math.max(0, Number(item[field]) || 0),
+      ...(field === 'score' ? { bestLayer: Math.max(0, Number(item.bestLayer) || 0),
+        ruleset: item.ruleset === 'hero' || item.ruleset === 'default' ? item.ruleset : null } : {}),
+    })).filter(item => field === 'score' || item[field] > 0);
+    const tower = { best: towerRows(towerData.best, 10, 'bestLayer'), score: towerRows(towerData.score, 3, 'score'),
+      coinSpend: towerRows(towerData.coinSpend, 3, 'coinsSpent'), count: towerRows(towerData.count, 3, 'count') };
     return {
       accountsTotal: Math.max(0, Number(data.accountsTotal) || 0),
       accountsPrev: Math.max(0, Number(data.accountsPrev) || 0),
@@ -482,7 +542,7 @@ function postWeeklyReport(week, report) {
   const hasBattle = !!(players && players.battle
     && ((players.battle.most || []).length || (players.battle.rate || []).length));
   const hasLottery = !!(players && Array.isArray(players.lottery) && players.lottery.length);
-  const hasTower = !!(players && Array.isArray(players.tower) && players.tower.length);
+  const hasTower = !!(players && players.tower && ['best', 'score', 'coinSpend', 'count'].some(k => (players.tower[k] || []).length));
   const hasContent = divisions.length > 0 || (players && (players.accountsTotal > 0 || (players.top || []).length > 0 || hasBattle || hasLottery || hasTower));
   if (!hasContent) { db.metaSet('ladder_top_report', week); return true; }
   try {
@@ -496,14 +556,39 @@ function postWeeklyReport(week, report) {
   return false;
 }
 
-// 进程中途重启 / 换周时发帖失败的补发入口：每个进程每周只尝试一次。
+// 发帖失败后按指数退避重试（1/2/4/…/30 分钟，最多 24 次）；无快照时每 5 分钟补读一次。
 let reportWeek = '';
+let reportTarget = '';
+let reportRetryAt = 0;
+let reportFailures = 0;
+const REPORT_RETRY_MIN = 60000;
+const REPORT_RETRY_MAX = 30 * 60000;
+const REPORT_MAX_FAILURES = 24;
+
 function ensureWeekTopReport(w) {
-  if (reportWeek === w) return;
-  reportWeek = w;
   const week = previousWeekKey(w);
-  if (!week || db.metaGet('ladder_top_report') === week) return;
-  postWeeklyReport(week, { divisions: loadWeekTop(week), players: loadWeekBoard(week) });
+  if (week !== reportTarget) {
+    reportTarget = week;
+    reportFailures = 0;
+    reportRetryAt = 0;
+  }
+  if (!week || reportWeek === w || Date.now() < reportRetryAt) return;
+  if (db.metaGet('ladder_top_report') === week) { reportWeek = w; return; }
+  const players = loadWeekBoard(week);
+  if (!players) { reportRetryAt = Date.now() + 5 * 60000; return; }
+  if (postWeeklyReport(week, { divisions: loadWeekTop(week), players })) {
+    reportWeek = w;
+    reportFailures = 0;
+    reportRetryAt = 0;
+    return;
+  }
+  reportFailures += 1;
+  if (reportFailures >= REPORT_MAX_FAILURES) {
+    // 连续失败到上限：本周不再自动尝试，换周或进程重启后重新开始。
+    reportRetryAt = Number.MAX_SAFE_INTEGER;
+    return;
+  }
+  reportRetryAt = Date.now() + Math.min(REPORT_RETRY_MAX, REPORT_RETRY_MIN * Math.pow(2, reportFailures - 1));
 }
 
 function rollWeekIfNeeded(week) {
@@ -519,6 +604,7 @@ function rollWeekIfNeeded(week) {
       if (previous === previousWeekKey(w)) captureWeekFinals(previous);
       db.metaSet('rank_award_mode', 'final');
       // 快照必须在这里读：下面的事务会删掉旧周的 ratings 行。
+      // 单块榜单失败只丢内容，不能阻断换周（换周失败会让全部天梯读写报错）。
       try { top = weekTopRows(w); } catch (e) { console.warn('[ladder] 周积分快照读取失败：' + (e && e.message)); }
       try { board = weekPlayerBoard(previous); } catch (e) { console.warn('[ladder] 玩家周报数据读取失败：' + (e && e.message)); }
     }
@@ -552,7 +638,7 @@ function rollWeekIfNeeded(week) {
 }
 
 // 所有天梯读写入口的周检查：每周只搬一次数据（`meta.rank_week` 是幂等标记）。
-// 命中幂等标记时顺手补一次周报：进程在「换周后、发帖前」重启也能补上（每进程每周一次）。
+// 命中幂等标记时尝试补发尚未发布的周报。
 function weekTick() {
   const w = weekKey();
   if (db.metaGet('rank_week') === w) { ensureWeekTopReport(w); return 0; }
@@ -1028,6 +1114,7 @@ module.exports = {
   clampScore, weekResetScore, weekTopRows,
   todayCount, bumpDaily, refundDaily, rankDailyStatus, weekKey, weekTick, rollWeekIfNeeded,
   previousWeekKey, weekEndKey, weekBattleBoard, weekLotteryBoard, weekTowerBoard, captureWeekFinals, finalRows,
+  towerBestTop10, towerWeekScoreTop3, towerWeekCoinSpendTop3, towerWeekCountTop3,
   rankAwardStatus, claimRankAward,
   ensureBots, botPlan, botsFor, botById, applyBotResult, divisionRows, invalidateDivisionRows,
   recentRealOpponents, ladder,

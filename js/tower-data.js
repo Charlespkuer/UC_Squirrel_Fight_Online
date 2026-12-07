@@ -513,6 +513,7 @@
     rerollPrice: 10,
     rerollGrowth: 10,
     rerollMax: 70,
+    rerollPriceCeiling: 100,
 
     rerollPlateau: 10,
 
@@ -592,7 +593,7 @@
   }
 
   // 第 count 次付（含免费那次）的刷新价：
-  // · 到 70 之后进入档位节奏：70 用 plateau(10) 次 → 80 用 10 次 → 90 用 10 次 → …（无上限）
+  // · 到 70 后每个档位持续 plateau(10) 次，最高 100 币。
   function rerollPriceAt(count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     if (n <= 0) return 0;
@@ -605,12 +606,11 @@
 
     const firstMaxed = Math.max(1, Math.round((max - base) / step) + 1);
     const over = n - firstMaxed;
-    return Math.round(max + step * Math.floor(over / plateau));
+    return Math.min(SHOP.rerollPriceCeiling, Math.round(max + step * Math.floor(over / plateau)));
   }
 
   function rerollPriceCapped(count) {
-    void count;
-    return false;
+    return rerollPriceAt(count) >= SHOP.rerollPriceCeiling;
   }
 
   function rerollQualityCapped(count) {

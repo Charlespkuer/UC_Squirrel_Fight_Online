@@ -84,6 +84,13 @@ try {
     };
   });
   seedTower(A, 60); seedTower(C, 90); seedTower(D, 200); seedTower(B, 150); seedTower(E, 5);
+  const seedRun = (id, run, week, layer, score, spent, ruleset) => db.run(
+    'INSERT INTO tower_run_results VALUES (?,?,?,?,?,?,?,?)', id, run, week, Date.now(), layer, score, spent, ruleset);
+  seedRun(A, 'a1', prev, 40, 1000, 300, 'default');
+  seedRun(A, 'a2', prev, 60, 800, 500, 'hero');
+  seedRun(C, 'c1', prev, 50, 1200, 200, 'hero');
+  seedRun(C, 'c2', current, 90, 9000, 9000, 'default');
+  seedRun(D, 'd1', prev, 200, 9999, 9999, 'hero');
   // 旧口径按当周领奖，不能阻断换周后的终榜奖励。
   db.run('INSERT INTO rank_awards (account_id, week, rank, cups, created_at) VALUES (?,?,1,?,?)',
     C, prev, 50, Date.now() - 86400000);
@@ -180,14 +187,19 @@ try {
     [['终榜丙', 120, 140], ['终榜甲', 100, 130]], '胜率榜只收 20 级以上且至少 100 场');
   assert.deepEqual(stats.lottery.map((r) => [r.name, r.draws]),
     [['终榜丙', 7], ['终榜甲', 5]], '抽奖榜排除开发者/隐身');
-  assert.deepEqual(stats.tower.map((r) => [r.name, r.bestLayer]),
+  assert.deepEqual(stats.tower.best.map((r) => [r.name, r.bestLayer]),
     [['终榜丙', 90], ['终榜甲', 60], ['终榜新号', 5]], '无尽塔榜排除开发者/隐身，按最高层降序');
+  assert.deepEqual(stats.tower.score.map((r) => [r.name, r.score, r.bestLayer, r.ruleset]),
+    [['终榜丙', 1200, 50, 'hero'], ['终榜甲', 1000, 40, 'default']], '只取本周每人最佳单局，保留对应层数和剧本');
+  assert.deepEqual(stats.tower.coinSpend.map(r => [r.name, r.coinsSpent]), [['终榜甲', 500], ['终榜丙', 200]]);
   assert.match(report.body, /本周战斗次数最多：/);
   assert.match(report.body, /1\. 终榜丙 140 场/);
   assert.match(report.body, /1\. 终榜丙 85\.7%（120 胜 \/ 140 场）/);
   assert.match(report.body, /本周每日抽奖次数最多：/);
   assert.match(report.body, /1\. 终榜丙 7 次/);
-  assert.match(report.body, /无尽塔历史最高层数：/);
+  assert.match(report.body, /历史最佳层数前十：/);
+  assert.match(report.body, /1\. 终榜丙 1200 分（50 层，勇者剧本）/);
+  assert.match(report.body, /2\. 终榜甲 1000 分（40 层，普通剧本）/);
   assert.match(report.body, /1\. 终榜丙 90 层/);
   assert.match(report.body, /总注册账号数：4（上周 3，净增 \+1）/);
   assert.match(report.body, /已封禁脚本账号：1 个/);
@@ -197,6 +209,17 @@ try {
   assert.match(report.body, /3\. 终榜新号 35 级/);
   const bot = db.get('SELECT * FROM rank_bots LIMIT 1');
   assert.equal(String(bot.week), current, '人机重置到新周');
+
+  // 进程重启后从快照补发，榜单及剧本必须与首次发布一致。
+  let replay;
+  const publish = forum.publishWeeklyReport;
+  forum.publishWeeklyReport = (week, data) => { replay = data; return true; };
+  db.metaSet('ladder_top_report', '');
+  const settlementPath = require.resolve(path.join(ROOT, 'server', 'game', 'settlement.js'));
+  delete require.cache[settlementPath];
+  require(settlementPath).weekTick();
+  forum.publishWeeklyReport = publish;
+  assert.deepEqual(replay.players.tower, stats.tower, '补发应保留完整无尽塔榜单');
 
   console.log('PASS 天梯周奖励：终榜快照 / 隐身双榜 / 旧规则记录不阻断 / 终榜奖励不重复 / 换周快照与论坛周报');
 } finally {

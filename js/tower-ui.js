@@ -4161,12 +4161,6 @@
   function claimSummaryRewards(summary) {
     if (!ONLINE || !summary || summary.settled !== true || summary.onlineClaimDone) return false;
     if (summary.onlineClaimState === 'pending' || summary.onlineClaimState === 'error') return false;
-    const raw = onlineTicketNumber(summary.rawTickets);
-    if (!raw) {
-      summary.onlineClaimDone = true;
-      summary.onlineClaimState = 'done';
-      return false;
-    }
     if (!window.TowerOnline || typeof TowerOnline.claimRun !== 'function') {
       summary.onlineClaimState = 'error';
       summary.onlineClaimError = '联机奖励模块尚未加载';
@@ -4179,6 +4173,9 @@
       id,
       layer: onlineTicketNumber(summary.bestLayer),
       mint: onlineTicketNumber(summary.mintLeft),
+      score: summary.score,
+      coinsSpent: summary.coinsSpent,
+      ruleset: summary.ruleset,
     }).then((result) => {
       applyOnlineClaim(summary, result);
       persistOnlineClaim(summary);

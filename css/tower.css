@@ -1364,7 +1364,7 @@ ul.settle-calc li.total b { font-size: 22px; }
   .hero-status-gears, .hero-status-loadouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-.sf-hero-view .sf-hero-start g[type="shape"][depth="4"] { display: none !important; }
+.sf-hero-view .sf-hero-start g[type="shape"][depth="3"] { display: none !important; }
 .sf-hero-view .sf-hero-start { cursor: pointer; }
 .hero-gear-picker { position: fixed; top:0;right:0;bottom:0;left:0;inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 3vh 2vw; background: rgba(18, 28, 17, .6); font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif; color: #6f512f; }
 .hero-gear-picker-panel { width: min(1040px, 96vw); max-height: 94vh; display: flex; flex-direction: column; overflow: hidden; border: 2px solid #d6bd8c; border-radius: 18px; background: #fffaf0; box-shadow: 0 14px 44px #0008, inset 0 0 0 3px #fffdf4; }

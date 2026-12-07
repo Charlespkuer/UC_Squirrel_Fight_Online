@@ -440,6 +440,14 @@ const SCHEMA = [
      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
    )`,
 
+  `CREATE TABLE IF NOT EXISTS tower_run_results (
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     run_id TEXT NOT NULL, week TEXT NOT NULL, received_at INTEGER NOT NULL,
+     layer INTEGER NOT NULL, score INTEGER, coins_spent INTEGER, ruleset TEXT,
+     PRIMARY KEY (account_id, run_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_tower_run_week ON tower_run_results (week, account_id)`,
+
   // 服务端键值（目前只存天梯最近一次周结算的周标识；`meta` 通用，后续可复用）。
   `CREATE TABLE IF NOT EXISTS meta (
      key   TEXT PRIMARY KEY,

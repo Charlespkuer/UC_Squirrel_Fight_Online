@@ -27,6 +27,9 @@ function sweep(nowMs) {
   const securityCut = cutDays(now, config.securityRetentionDays);
   const forumCut = Number(config.forumRetentionDays) > 0 ? cutDays(now, config.forumRetentionDays) : 0;
   const forumLogCut = cutDays(now, config.forumAdminLogRetentionDays);
+  const towerRunCut = Number(config.towerRunRetentionWeeks) > 0
+    ? settlement.weekKey(cutDays(now, Number(config.towerRunRetentionWeeks) * 7))
+    : '';
 
   let changes = 0;
   db.tx(() => {
@@ -68,6 +71,8 @@ function sweep(nowMs) {
     changes += Number(db.run('DELETE FROM rank_finals WHERE created_at < ?', awardCut).changes || 0);
     changes += Number(db.run('DELETE FROM ladder_week_top WHERE created_at < ?', awardCut).changes || 0);
     changes += Number(db.run('DELETE FROM ladder_week_stats WHERE created_at < ?', awardCut).changes || 0);
+    // 周报只读最近几周；按整周删，避免切掉半周。
+    if (towerRunCut) changes += Number(db.run('DELETE FROM tower_run_results WHERE week < ?', towerRunCut).changes || 0);
     changes += Number(db.run('DELETE FROM friend_messages WHERE created_at < ?', friendMessageCut).changes || 0);
     changes += Number(db.run('DELETE FROM friend_requests WHERE created_at < ?', friendRequestCut).changes || 0);
     changes += Number(db.run('DELETE FROM account_ips WHERE last_seen < ?', ipCut).changes || 0);

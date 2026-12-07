@@ -1244,6 +1244,7 @@
       reason: reason || 'abandon', settled: false, complete, ruleset: isHeroRun(run) ? 'hero' : 'default',
       incompleteFields: complete ? [] : ['enemiesDefeated', 'layersCleared', 'trialCoinsEarned', 'mintEarned', 'buffs', 'achievements'],
       score: Math.max(0, Math.floor(Number(run.score) || 0)), layer: pv.layer,
+      coinsSpent: run.coinsSpentComplete === true ? Math.max(0, Math.floor(Number(run.coinsSpent) || 0)) : null,
       bestLayer: Math.max(0, Math.floor(Number(run.bestLayer) || 0)),
       enemiesDefeated: metric('enemiesDefeated'), layersCleared: metric('layersCleared'),
       trialCoinsEarned: metric('trialCoinsEarned'), mintEarned: metric('mintEarned'),
@@ -1975,7 +1976,7 @@
       eventRegen: [],
       retryToken: 0, retrySnap: null,
       achievements: [], scoreLog: [], statPeaks: {}, pendingToasts: [], pendingAchievements: [],
-      deathSaves: 0, reviveCount: 0, reviveTierPaid: 0,
+      deathSaves: 0, reviveCount: 0, reviveTierPaid: 0, coinsSpent: 0, coinsSpentComplete: true,
 
       fragileAliveFull: 1 };
     run.runStats = createRunStats(run, true);
@@ -6104,11 +6105,11 @@
     }
     const price = shopPriceOf(buff, slot);
     if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足。' };
-    if (!freeCoinSpend()) run.coins -= price;
+    if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
     slot.sold = true;
     const res = addBuff(run, slot.id, replaceId, opts);
     if (!res || !res.ok) {
-      if (!freeCoinSpend()) run.coins += price;      // 免费模式下本来就没扣，不能退
+      if (!freeCoinSpend()) { run.coins += price; run.coinsSpent = Math.max(0, (Number(run.coinsSpent) || 0) - price); }
       slot.sold = false;
       save();
       return { ok: false, msg: (res && res.msg) || '这件增益现在买不了。' };
@@ -6135,7 +6136,7 @@
     if (run.shop.retrySold) return { ok: false, msg: '这家店已经买过了。' };
     const price = D().SHOP.retryPrice;
     if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足。' };
-    if (!freeCoinSpend()) run.coins -= price;
+    if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
 
     const spend = addShopSpend(run, price);
     run.shop.retrySold = true;
@@ -6156,7 +6157,7 @@
     let spend = null;
     if (!free) {
       if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足（本次刷新需要 ' + price + ' 币）。' };
-      if (!freeCoinSpend()) run.coins -= price;
+      if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
       spend = addShopSpend(run, price, { excludeC58: true });
     }
     shop.rerollFree = false;

@@ -6,7 +6,8 @@
   const VERSION = 2;
   const FIELDS = ['tower', 'endless'];
   const CLAIM_ACTION = 'claimEndlessTower';
-  const MAX_CLAIMS = 20;
+  // 失败/离线领取的队列上限：超出丢最旧，避免 localStorage 无界增长。
+  const MAX_CLAIMS = 200;
   const Net = window.Net || null;
   const Online = window.Online || null;
 
@@ -38,12 +39,18 @@
     if (!plain(raw)) return null;
     const id = String(raw.id == null ? '' : raw.id).slice(0, 64);
     if (!id) return null;
-    return {
+    const claim = {
       id,
       layer: Math.min(1000000000, claimNumber(raw.layer)),
       mint: Math.min(1000000000, claimNumber(raw.mint)),
       at: claimNumber(raw.at),
     };
+    if (raw.score != null && (raw.ruleset === 'hero' || raw.ruleset === 'default')) {
+      claim.score = Math.min(1000000000, claimNumber(raw.score));
+      claim.coinsSpent = raw.coinsSpent == null ? null : Math.min(1000000000, claimNumber(raw.coinsSpent));
+      claim.ruleset = raw.ruleset;
+    }
+    return claim;
   }
 
   function read(keyName) {
@@ -179,6 +186,12 @@
     } catch (e) {  }
   }
 
+  // 服务端判定这条领取永久无效（对局编号 / 结算数据 400）：丢掉继续后面的，
+  // 否则 retryClaims 每次都从队头失败 break，后面的奖励永远发不出去。
+  function permanentClaimError(err) {
+    return !!(err && err.status === 400);
+  }
+
   // 结算一局：本机队列 → `claimEndlessTower` → 成功后出队。
   // 同一 runId 在飞行中去重；服务端本身也按 runId 幂等。
   function claimRun(raw) {
@@ -189,12 +202,23 @@
     const owner = loadedKey;
     const task = (async () => {
       queueClaim(claim);
+      flush();
       if (!Online || !Online.ready) throw new Error('还没有连上服务器');
-      const result = await Online.call(CLAIM_ACTION, claim.layer, claim.mint, claim.id);
-      // 请求期间切了账号：旧账号的队列已在 refreshAccount 时 flush，
-      // 这里不能再动新账号的 data。
-      if (loadedKey === owner) dropClaim(claim.id);
-      return result || {};
+      try {
+        const def = Online.actions && Online.actions[CLAIM_ACTION];
+        const supportsReport = def && Array.isArray(def.args) && def.args.length >= 5;
+        const result = supportsReport && claim.ruleset
+          ? await Online.call(CLAIM_ACTION, claim.layer, claim.mint, claim.id, false,
+            { score: claim.score, coinsSpent: claim.coinsSpent, ruleset: claim.ruleset })
+          : await Online.call(CLAIM_ACTION, claim.layer, claim.mint, claim.id);
+        // 请求期间切了账号：旧账号的队列已在 refreshAccount 时 flush，
+        // 这里不能再动新账号的 data。
+        if (loadedKey === owner) dropClaim(claim.id);
+        return result || {};
+      } catch (e) {
+        if (permanentClaimError(e) && loadedKey === owner) dropClaim(claim.id);
+        throw e;
+      }
     })().finally(() => { inflight.delete(claim.id); });
     inflight.set(claim.id, task);
     return task;
@@ -214,6 +238,7 @@
           done += 1;
           emitClaim(result);
         } catch (e) {
+          if (permanentClaimError(e)) continue;   // 已出队，继续下一局
           break;              // 网络/服务端还没恢复：保留队列，下次 ready 再试
         }
       }

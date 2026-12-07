@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const db = require('../db');
+const { config } = require('../config');
 const store = require('./store');
 const snapshots = require('./snapshot');
 const settlement = require('./settlement');
@@ -196,17 +197,52 @@ function execute({ accountId, name, args, rev, ip }) {
   // expectRev 由 store.runOnSave 统一校验（与 fight/apprentice 等调用方同一口径），此处不重复比对。
   let out;
   try {
-    out = store.runOnSave(accountId, ({ api, save }) => {
-      // 天梯商店按积分限购：积分真值在 ratings（每周一重置），存档镜像可能落后。
-      if (name === 'rankBuy') save.integral = settlement.ratingOf(accountId);
-      const value = invokeAction(api, save, name, callArgs);
-      return value === undefined ? null : value;
-    }, {
-      expectRev: rev,
-      row,
-      snapshotSource: LOADOUT_TOUCHING.has(name) ? 'action:' + name : '',
-      deferSettle: CHEST_PENDING_ACTIONS.has(name),
-    });
+    const run = () => {
+      const result = store.runOnSave(accountId, ({ api, save }) => {
+        // 天梯商店按积分限购：积分真值在 ratings（每周一重置），存档镜像可能落后。
+        if (name === 'rankBuy') save.integral = settlement.ratingOf(accountId);
+        const value = invokeAction(api, save, name, callArgs);
+        return value === undefined ? null : value;
+      }, {
+        expectRev: rev,
+        row,
+        snapshotSource: LOADOUT_TOUCHING.has(name) ? 'action:' + name : '',
+        deferSettle: CHEST_PENDING_ACTIONS.has(name),
+      });
+      if (name === 'claimEndlessTower' && result.value) {
+        const now = Date.now();
+        const meta = callArgs[4];
+        const rewards = globalThis.TowerRewards;
+        const validNumber = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 1000000000 ? v : null;
+        const layer = Math.max(0, Math.floor(Number(result.value.layer) || 0));
+        const rawScore = meta && validNumber(meta.score);
+        const rawSpent = meta && validNumber(meta.coinsSpent);
+        // 周报只展示、不发奖：超过按层数的宽松上限就整条丢弃，不能截到上限（否则伪造值仍占榜）。
+        const scoreLimit = rewards && typeof rewards.scoreLimitOf === 'function' ? rewards.scoreLimitOf(layer) : 1e9;
+        const spendLimit = rewards && typeof rewards.coinSpendLimitOf === 'function' ? rewards.coinSpendLimitOf(layer) : 1e9;
+        const score = rawScore != null && rawScore <= scoreLimit ? rawScore : null;
+        const spent = rawSpent != null && rawSpent <= spendLimit ? rawSpent : null;
+        const ruleset = meta && (meta.ruleset === 'hero' || meta.ruleset === 'default') ? meta.ruleset : null;
+        // 脚本可以用唯一 runId 无限刷表；正常玩家单日 8 局以内，超过每日上限只跳过周报记录。
+        const dayStart = new Date(now);
+        dayStart.setHours(0, 0, 0, 0);
+        const recordedToday = Number(db.get(
+          'SELECT COUNT(*) AS n FROM tower_run_results WHERE account_id = ? AND received_at >= ?',
+          Number(accountId), dayStart.getTime()).n) || 0;
+        const dailyLimit = Math.max(0, Number(config.towerRunsPerDay) || 0);
+        if (!result.value.duplicate && (!dailyLimit || recordedToday < dailyLimit)) db.run(`INSERT OR IGNORE INTO tower_run_results
+          (account_id,run_id,week,received_at,layer,score,coins_spent,ruleset) VALUES (?,?,?,?,?,?,?,?)`,
+        Number(accountId), String(callArgs[2]), settlement.weekKey(now), now,
+        layer, score, spent, ruleset);
+        if (Number(result.value.layer) > 0) db.run(
+          `INSERT INTO tower_bests (account_id,best_layer,updated_at) VALUES (?,?,?)
+           ON CONFLICT(account_id) DO UPDATE SET
+             best_layer = MAX(best_layer, excluded.best_layer), updated_at = excluded.updated_at`,
+          Number(accountId), Math.floor(Number(result.value.layer)), now);
+      }
+      return result;
+    };
+    out = name === 'claimEndlessTower' ? db.tx(run) : run();
   } catch (e) {
     db.run(
       'INSERT INTO action_log (account_id, name, args, rev_before, rev_after, ok, msg, ip, created_at) VALUES (?,?,?,?,?,0,?,?,?)',
@@ -219,16 +255,6 @@ function execute({ accountId, name, args, rev, ip }) {
     && Array.isArray(out.value.draws) && out.value.draws.length) {
     try { settlement.bumpDaily(accountId, 'lottery', out.value.draws.length); }
     catch (e) { console.warn('[lottery] 抽奖计数失败：' + (e && e.message)); }
-  }
-  if (name === 'claimEndlessTower' && out.value && Number(out.value.layer) > 0) {
-    try {
-      db.run(
-        `INSERT INTO tower_bests (account_id,best_layer,updated_at) VALUES (?,?,?)
-         ON CONFLICT(account_id) DO UPDATE SET
-           best_layer = MAX(best_layer, excluded.best_layer), updated_at = excluded.updated_at`,
-        Number(accountId), Math.floor(Number(out.value.layer)), Date.now()
-      );
-    } catch (e) { console.warn('[tower] 最高层数记录失败：' + (e && e.message)); }
   }
   if (out.changed) {
     db.run(

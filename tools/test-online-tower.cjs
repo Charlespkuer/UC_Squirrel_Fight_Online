@@ -86,6 +86,26 @@ function start(c) {
   return s;
 }
 
+test('离线结算队列保留各局积分和剧本', () => {
+  const c = boot();
+  for (let i = 0; i < 25; i++) c.TowerOnline.queueClaim({ id: 'report-' + i, layer: i, mint: 0,
+    score: i * 100, coinsSpent: i * 10, ruleset: i % 2 ? 'hero' : 'default' });
+  c.TowerLocal.flush();
+  const saved = JSON.parse(c.localStorage.getItem(c.TowerLocal.key));
+  assert.equal(saved.claims.length, 25);
+  assert.deepEqual([saved.claims[1].score, saved.claims[1].coinsSpent, saved.claims[1].ruleset], [100, 10, 'hero']);
+});
+
+test('离线结算队列最多保留 200 局，超出丢弃最旧', () => {
+  const c = boot();
+  for (let i = 0; i < 250; i++) c.TowerOnline.queueClaim({ id: 'cap-' + i, layer: i, mint: 0 });
+  c.TowerLocal.flush();
+  const saved = JSON.parse(c.localStorage.getItem(c.TowerLocal.key));
+  assert.equal(saved.claims.length, 200);
+  assert.equal(saved.claims[0].id, 'cap-50');
+  assert.equal(saved.claims[199].id, 'cap-249');
+});
+
 test('村庄小径：矢量入口 + 原版 4421 确认框（不自绘确定 / 取消）', () => {
   const ui = read('js/ssfight/ui-tower-path.js');
   assert.match(ui, /SfChallenge\.openOriginalConfirm/, '确认框要复用原版 4421 的 openOriginalConfirm');

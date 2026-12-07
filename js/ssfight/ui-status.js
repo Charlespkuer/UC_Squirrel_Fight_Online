@@ -520,6 +520,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   const HERO_START_AT = { x: 268, y: 112.8, s: 0.7, sx: 0.64 };
+  const HERO_START_BUTTON_AT = { x: 268, y: 114.5, s: 0.75 };
 
   const HERO_TODO_BOX = { x: 148, y: 36, w: 150, h: 60, r: 7 };
   const HERO_TODO_FACTS = [
@@ -679,19 +680,15 @@
       g = document.createElementNS(SVG_NS, 'g');
       g.setAttribute('pointer-events', 'none');
       g.setAttribute('transform', 'matrix(' + HERO_START_AT.s + ',0,0,' + HERO_START_AT.s + ',' + HERO_START_AT.x + ',' + HERO_START_AT.y + ')');
-      const text = document.createElementNS(SVG_NS, 'text');
-      text.setAttribute('x', '-1'); text.setAttribute('y', '8');
-      text.setAttribute('text-anchor', 'middle');
-      text.setAttribute('font-size', '16');
-      text.setAttribute('font-family', '"Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif');
-      text.setAttribute('font-weight', '900');
-      text.setAttribute('fill', '#fffdf1');
-      text.setAttribute('stroke', '#542201');
-      text.setAttribute('stroke-width', '3');
-      text.setAttribute('stroke-linejoin', 'round');
-      text.setAttribute('paint-order', 'stroke');
-      text.textContent = '开始挑战';
-      g.appendChild(text);
+      // 沿用原版开始挑战字形，并使用状态页更换装备按钮的描边色。
+      const label = document.createElementNS(SVG_NS, 'image');
+      const src = 'images/ui/icons/hero-start-label.svg';
+      const url = SfRender.assetUrl ? SfRender.assetUrl(src) : src;
+      label.setAttribute('href', url);
+      label.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', url);
+      label.setAttribute('x', '-39'); label.setAttribute('y', '-8.05');
+      label.setAttribute('width', '76'); label.setAttribute('height', '21.5');
+      g.appendChild(label);
       view.g.appendChild(g);
       view.__heroStartLabel = g;
     }
@@ -700,17 +697,14 @@
   function heroStartEnsure(view) {
     let start = view.__heroStart;
     if (start && start.g && start.g.isConnected) return start;
-    try { start = view.attachChild('3911', 1, 'hero-start'); } catch (e) { start = null; }
+    // 7186 正是「更换装备」在状态页使用的按钮，复用其原版外框及尺寸。
+    try { start = view.attachChild('7186', 1, 'hero-start'); } catch (e) { start = null; }
     if (!start || !start.g) return null;
     view.__heroStart = start;
     start.g.classList.add('sf-hero-start');
-    start.g.setAttribute('transform', 'matrix(' + HERO_START_AT.sx + ',0,0,' + HERO_START_AT.s + ',' + HERO_START_AT.x + ',' + HERO_START_AT.y + ')');
-
-    const hit = start.g.querySelector('[data-hit="1"]');
-    if (hit) {
-      hit.setAttribute('x', '-55'); hit.setAttribute('y', '-11');
-      hit.setAttribute('width', '108'); hit.setAttribute('height', '30');
-    }
+    start.g.setAttribute('role', 'button');
+    start.g.setAttribute('aria-label', '开始挑战');
+    start.g.setAttribute('transform', 'matrix(' + HERO_START_BUTTON_AT.s + ',0,0,' + HERO_START_BUTTON_AT.s + ',' + HERO_START_BUTTON_AT.x + ',' + HERO_START_BUTTON_AT.y + ')');
     return start;
   }
 
@@ -1045,7 +1039,7 @@
       if (start) {
         heroStartLabelEnsure(view);
         wireClickable(start, {
-          hover: 2, press: 2, idle: 1,
+          hover: 0, press: 0, idle: 1,
           onFire: () => {
             if (!heroStartEnabled()) {
               if (window.UI && UI.toast) UI.toast('还需点亮 ' + Math.max(0, HERO_PICK_LIMIT - heroPickCount()) + ' 个武技。');

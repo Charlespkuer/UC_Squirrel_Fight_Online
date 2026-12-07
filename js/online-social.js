@@ -333,12 +333,21 @@
         '<div class="online-forum-scroll"><h3 class="online-forum-editor-title">' + (reply ? '回复帖子 #' + threadId : '发布新帖') + '</h3>' +
         '<form class="online-forum-form" data-forum-form="editor">' +
         (reply ? '' : '<label>标题<input name="title" maxlength="80" required placeholder="帖子标题"></label>') +
-        '<label>' + (reply ? '回复内容' : '帖子正文') + '<textarea name="body" maxlength="' + (reply ? 1000 : 2000) + '" required placeholder="写下你的内容"></textarea></label>' +
+        '<label><textarea name="body" maxlength="' + (reply ? 1000 : 2000) + '" required placeholder="' + (reply ? '写下你的回复' : '写下你的内容') + '"></textarea></label>' +
         '<p class="online-forum-hint">发布前会自动检查违禁词；' + quotaText() + '。</p>' +
         '<p class="online-forum-error" role="alert"></p>' +
         '<div class="online-forum-form-actions"><button type="submit" class="uc-button gold">' + (reply ? '发送回复' : '发布') + '</button></div></form></div>');
       const input = panel.querySelector('textarea');
-      if (input) input.focus();
+      if (input) {
+        input.focus();
+        // 输入行数驱动高度：默认约 3 行，长文到 max-height 后框内滚动，保证发送键不出可视区。
+        const grow = () => {
+          input.style.height = 'auto';
+          input.style.height = Math.min(input.scrollHeight, 420) + 'px';
+        };
+        input.addEventListener('input', grow);
+        grow();
+      }
     }
 
     function actionLabel(action) {

@@ -232,11 +232,25 @@ function weeklyReportBody(week, report) {
     const lottery = players.lottery || [];
     if (!lottery.length) lines.push('暂无数据。');
     else for (const row of lottery) lines.push(row.rank + '. ' + row.name + ' ' + row.draws + ' 次');
-    lines.push('', '无尽塔历史最高层数：');
-    const tower = players.tower || [];
-    if (!tower.length) lines.push('暂无数据。');
-    else for (const row of tower) lines.push(row.rank + '. ' + row.name + ' ' + row.bestLayer + ' 层');
-  }
+      lines.push('', '【无尽塔】');
+      const tower = players.tower || {};
+      const best = tower.best || [];
+      lines.push('历史最佳层数前十：');
+      if (!best.length) lines.push('暂无数据。');
+      else for (const row of best) lines.push(row.rank + '. ' + row.name + ' ' + row.bestLayer + ' 层');
+      const score = tower.score || [];
+      lines.push('', '本周单局积分最高前三：');
+      if (!score.length) lines.push('暂无数据。');
+      else for (const row of score) lines.push(row.rank + '. ' + row.name + ' ' + row.score + ' 分（' + row.bestLayer + ' 层，' + (row.ruleset === 'hero' ? '勇者剧本' : row.ruleset === 'default' ? '普通剧本' : '剧本未知') + '）');
+      const spend = tower.coinSpend || [];
+      lines.push('', '本周单局消耗试炼币前三：');
+      if (!spend.length) lines.push('暂无数据。');
+      else for (const row of spend) lines.push(row.rank + '. ' + row.name + ' ' + row.coinsSpent + ' 币');
+      const count = tower.count || [];
+      lines.push('', '本周已结算局数前三：');
+      if (!count.length) lines.push('暂无数据。');
+      else for (const row of count) lines.push(row.rank + '. ' + row.name + ' ' + row.count + ' 次');
+    }
   if (players) {
     const banned = Math.max(0, Number(players.bannedScriptAccounts) || 0);
     lines.push('', '【反作弊】',

@@ -47,7 +47,7 @@
 
     "claimDaily":         { "mode": "async", "args": [] },
     "lotteryDraw":        { "mode": "async", "args": ["int"] },
-    "claimEndlessTower":  { "mode": "async", "args": ["int", "int", "str", "bool"], "note": "无尽塔结算：通过层数 + 铸币数 + 对局编号 + 兼容旧客户端的结局标记；按累计额度发奖，同一对局幂等" },
+    "claimEndlessTower":  { "mode": "async", "args": ["int", "int", "str", "bool", "any"], "note": "无尽塔结算：层数、铸币、对局编号及可选周报数据；按累计额度发奖" },
     "claimQuest":         { "mode": "sync",  "args": ["int"] },
 
     "beginChest":         { "mode": "async", "args": ["int"] },

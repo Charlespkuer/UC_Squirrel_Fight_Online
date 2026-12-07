@@ -188,11 +188,12 @@ p.online-update-hint {
 }
 .classic-modal-overlay.forum-dialog > .classic-modal > .modal-buttons { display: none; }
 .forum-dialog .modal-title { top: 18px; }
-/* 96×96 的关闭叉放在顶部留白里，不和搜索/工具条重叠。 */
+/* 96×96 的关闭叉放在顶部留白里，不和搜索/工具条重叠。
+   WHY: 64px 的 × 字形在行盒内偏下，flex 居中后仍显低，用 padding-bottom 上提。 */
 .classic-modal-overlay.forum-dialog > .classic-modal > .modal-close {
   display: flex; align-items: center; justify-content: center;
   width: 96px; height: 96px; min-width: 96px; min-height: 96px;
-  top: 2px; right: 2px; padding: 0; border-radius: 50%;
+  top: 2px; right: 2px; padding: 0 0 10px; border-radius: 50%;
   font-size: 64px; line-height: 1; color: #8a6a42;
 }
 .classic-modal-overlay.forum-dialog > .classic-modal > .modal-close:hover { color: #7a4f1f; background: #f1e6c8; }
@@ -281,7 +282,10 @@ p.online-update-hint {
   box-sizing: border-box; display: block; width: 100%; margin-top: 10px; padding: 16px 20px;
   border: 4px solid #c9a86f; border-radius: 20px; color: #5f4328; background: #fffdf5; font: inherit; font-size: 36px;
 }
-.online-forum-form textarea { min-height: 460px; resize: vertical; }
+/* 回复框默认只占约 3 行，随输入行数弹性长高；发送按钮始终留在弹窗可视区内。 */
+.online-forum-form textarea { min-height: 150px; max-height: 420px; resize: none; overflow-y: auto; }
+/* 去掉标签后 textarea 的 margin-top 不再需要，避免多出一段空白。 */
+.online-forum-form label:has(> textarea) textarea { margin-top: 0; }
 .online-forum-editor-title { margin: 4px 0 16px; font-size: 48px; }
 .online-forum-form-actions { display: flex; justify-content: flex-end; margin: 8px 0 0; }
 .online-forum .online-forum-error { color: #a23d2b; font-size: 32px; margin: 8px 0; min-height: 1.2em; }

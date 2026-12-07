@@ -896,6 +896,23 @@ hr('5. 免费交换（同稀有度 / 大概率运营类）');
 /* ============================================================ */
 hr('6. 免费刷新一次（刷新后不能交换）');
 {
+  check('试炼商店刷新费按原阶梯增长，最高 100 币', () => {
+    const c = setup(7), T = c.Tower, D = c.TowerData, run = T._debugRun('endless');
+    assert.equal(D.rerollPriceAt(0), 0);
+    assert.equal(D.rerollPriceAt(16), 70);
+    assert.equal(D.rerollPriceAt(17), 80);
+    assert.equal(D.rerollPriceAt(27), 90);
+    assert.equal(D.rerollPriceAt(37), 100);
+    assert.equal(D.rerollPriceAt(100000), 100);
+    assert.equal(D.rerollPriceCapped(36), false);
+    assert.equal(D.rerollPriceCapped(37), true);
+    run.coins = 500;
+    run.shop = { layer: 7, slots: [], rerollFree: true, rerollCount: 100000, rerollPaid: 0 };
+    assert.equal(T.rerollShop().paid, 0, '免费刷新仍免费');
+    assert.equal(T.shopState().rerollNextPrice, 100, '显示价格封顶');
+    assert.equal(T.rerollShop().paid, 100, '实际扣费封顶');
+    assert.equal(run.coins, 400);
+  });
   check('第一次刷新免费、换货、并且锁掉交换', () => {
     const c = setup(7);
     c.__rand(0);
