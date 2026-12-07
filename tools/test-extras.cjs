@@ -426,28 +426,33 @@ test('天梯30级门槛、胜3杯败1杯、防双击与重复回调', () => {
   assert.equal(s.joinRankCount, 2); assert.equal(g.battles[0].opts.kind, 'rank'); assertBalanced(g.markup);
 });
 
-test('天梯前10场免费、后10场各5金、20场上限，次日恢复次数', () => {
+test('天梯前10场免费、11-20各10金、21-30各20金、31-40各30金、41-50各40金，50场封顶，次日恢复', () => {
   const g = setup(), s = g.c.State.state(); s.level = 30; g.math.random = () => 0.5;
-  for (let i = 0; i < 20; i++) {
+  const feeAt = (i) => (i < 10 ? 0 : i < 20 ? 10 : i < 30 ? 20 : i < 40 ? 30 : 40);
+  let spent = 0;
+  for (let i = 0; i < 50; i++) {
+    s.goldPoint = 1000;
     g.c.ClassicExtras.rank(); g.click('rank-fight'); g.settle(i, 1);
-    assert.equal(s.goldPoint, 100 - Math.max(0, i - 9) * 5);
+    assert.equal(s.goldPoint, 1000 - feeAt(i), '第' + (i + 1) + '场应扣 ' + feeAt(i) + ' 金');
     assert.equal(s.joinRankCount, i + 1);
+    spent += feeAt(i);
   }
-  assert.equal(s.goldPoint, 50); assert.equal(s.energy, 90);
+  assert.equal(spent, 10 * 10 + 10 * 20 + 10 * 30 + 10 * 40, '50场累计扣费');
+  assert.equal(s.energy, 90);
   g.c.ClassicExtras.rank(); assert.equal(g.node('rank-fight').disabled, true);
-  g.node('rank-fight').onclick(); assert.equal(g.battles.length, 20);
+  g.node('rank-fight').onclick(); assert.equal(g.battles.length, 50);
   g.advance(86400000); g.c.ClassicExtras.rank(); assert.equal(s.joinRankCount, 0);
-  g.click('rank-fight'); assert.equal(s.goldPoint, 50); assert.equal(s.joinRankCount, 1);
+  g.click('rank-fight'); assert.equal(s.joinRankCount, 1);
 });
 
-test('天梯不足5金不扣次数，中断仅退款一次且跨午夜不扣新日次数', () => {
+test('天梯不足10金不扣次数，中断仅退款一次且跨午夜不扣新日次数', () => {
   const g = setup(), s = g.c.State.state(); s.level = 30; s.joinRankCount = 10; s.goldPoint = 4;
   g.c.ClassicExtras.rank(); g.click('rank-fight'); assert.equal(g.battles.length, 0); assert.equal(s.joinRankCount, 10); assert.equal(s.goldPoint, 4);
-  s.goldPoint = 5; g.click('rank-fight'); assert.equal(s.goldPoint, 0); assert.equal(s.joinRankCount, 11);
+  s.goldPoint = 10; g.click('rank-fight'); assert.equal(s.goldPoint, 0); assert.equal(s.joinRankCount, 11);
   g.battles[0].opts.onError(); g.battles[0].opts.onError(); g.settle(0, 0);
-  assert.equal(s.goldPoint, 5); assert.equal(s.joinRankCount, 10); assert.equal(s.goldCup, 0);
+  assert.equal(s.goldPoint, 10); assert.equal(s.joinRankCount, 10); assert.equal(s.goldCup, 0);
   g.c.ClassicExtras.rank(); g.click('rank-fight'); g.advance(86400000); g.battles[1].opts.onError();
-  assert.equal(s.joinRankCount, 0); assert.equal(s.goldPoint, 5);
+  assert.equal(s.joinRankCount, 0); assert.equal(s.goldPoint, 10);
 });
 
 test('天梯胜利夺杯为明确离线概率，失败不会夺杯', () => {
@@ -498,10 +503,10 @@ test('天梯每天都可比赛（周日不休赛），金杯商店每天都能�
    * 直接调用它不该开打；重新渲染出新按钮之后才轮到明天。 */
   const st = g.c.State.state();
   const keep = st.joinRankCount;
-  st.joinRankCount = 20;
+  st.joinRankCount = 50;
   g.c.ClassicExtras.rank();
   const stale = g.node('rank-fight').onclick;
-  assert.equal(g.node('rank-fight').disabled, true, '满 20 场时按钮应当禁用');
+  assert.equal(g.node('rank-fight').disabled, true, '满 50 场时按钮应当禁用');
   stale();
   assert.equal(g.battles.length, 0, '满场时旧按钮不该开打');
   /* 需求：周日不休赛 —— 推进 4 天（到周日）后按钮仍可点、点了就能开打。 */

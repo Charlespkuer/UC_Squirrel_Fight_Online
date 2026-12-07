@@ -966,6 +966,20 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
     '设置-游戏设置要有「下载客户端」，入口脚本也要进加载链');
   console.log('PASS 纯网页端「下载客户端」：识别系统/型号 → 服务端选包 → 确认后下载；无包时只给下载页');
 
+  const forumCss = fs.readFileSync(path.join(__dirname, '../css/online.css'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(/\.online-forum-row \{[\s\S]*?min-height: 100px;/.test(forumCss)
+    && /\.online-forum-post \{ position: relative; min-height: 260px; \}/.test(forumCss)
+    && /forum-dialog > \.classic-modal > \.modal-close \{[\s\S]*?width: 96px;/.test(forumCss)
+    && /\.online-forum \{[\s\S]*?overflow-y: auto;/.test(forumCss), '桌面帖子行、详情卡片、关闭叉与整页滚动要按新口径');
+  const forumTouch = forumCss.match(/@media \(pointer: coarse\), \(max-width: 900px\) \{([\s\S]*?)\n\}/);
+  assert.ok(forumTouch, '论坛要有小屏与触屏专用尺寸');
+  assert.ok(/min-height: 136px;/.test(forumTouch[1]) && /min-height: 104px;/.test(forumTouch[1])
+    && /\.online-forum-like \{ min-height: 112px;/.test(forumTouch[1])
+    && /\.online-forum-delete \{ min-width: 112px; min-height: 104px;/.test(forumTouch[1])
+    && /\.online-forum-post \{ min-height: 300px; \}/.test(forumTouch[1]),
+    '帖子行、按钮、点赞、删除和详情卡片都要在小屏保持大尺寸');
+  console.log('PASS 论坛按钮、帖子行及详情卡片在桌面与触屏下都有充足的可点面积');
+
   console.log('PASS 自动更新不主动下载；网页版只一键刷新；复制下载地址后关闭弹窗并立即同步；设置页提示优先 QQ 群');
   console.log('PASS 设置页「从服务器更新」在 Windows 完整包里整包替换、在开发轻壳里本机重新打包');
   console.log('PASS 设置页「从服务器更新」在 Android 按 ABI 下载 APK 并打开系统安装器');

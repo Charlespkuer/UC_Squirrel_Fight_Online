@@ -2693,6 +2693,8 @@ function checkClassicActivityButton() {
     && /\.sf-activity-stage/.test(css) && /\.sf-activity-body/.test(css)
     && !/\.sf-activity-lottery/.test(css),
     '活动按钮用 SVG 光晕提示，活动面板用 320:196 舞台层 + 单页内嵌内容区承载');
+  assert.ok(/\.sf-activity-dialog\{z-index:26;/.test(css),
+    '活动弹窗要高于升级留下的 CG 背景（25），且低于经典模态框（30）');
   const act = main.slice(main.indexOf('async function openActivityDialog'),
     main.indexOf('// 真正的村庄页'));
   assert.ok(/function warmActivityBundle\(\)/.test(main) && /warmActivityBundle\(\)/.test(main)

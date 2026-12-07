@@ -2457,7 +2457,7 @@
       else if (cost > 0) hintText += '（本场消耗 ' + cost + ' 金松果）';
       else if (Number(d.freeLeft) > 0) hintText += '（前10场免费）';
     } else {
-      const cost = played < 10 ? 0 : played < 20 ? 5 : played < 30 ? 10 : 20;
+      const cost = played < 10 ? 0 : played < 20 ? 10 : played < 30 ? 20 : played < 40 ? 30 : 40;
       if (cost > 0) hintText += '（本场消耗 ' + cost + ' 金松果）';
     }
     let hint = view.g.querySelector('[data-ladder-daily]');
@@ -2869,6 +2869,13 @@
     const expText = enemyCount === 1 ? String(GData.stageNpcExp(id, 1))
       : [1, 2, 3].map((i) => GData.stageNpcExp(id, i)).join('/');
 
+    for (const [clip, dy] of [[info1, 12], [info2, 6]]) {
+      const g = clip && (clip.g || clip);
+      if (!g) continue;
+      g.__extra = 'translate(0,' + dy + ')';
+      const m = parseMatrix('matrix(' + (g.__baseMa || '1,0,0,1,0,0') + ')');
+      if (m) { m.f += dy; applyMatrix(g, m); }
+    }
     setFieldText(info1, '【消耗】' + cost + '\n【奖励】经验' + expText + '、金松果' + reward.gold + '、几率得碎片', 11);
     setFieldText(info2,
       '对手：' + npc.name + '（' + (run ? run.npcIndex : 1) + '/' + enemyCount + '）\n' +

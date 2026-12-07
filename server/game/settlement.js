@@ -182,8 +182,8 @@ function weekResetScore(score, weeks) {
 }
 
 const TOP_PER_DIVISION = 10;
-// 周报胜率榜的最少场次：避免 1 胜 0 负的账号占据前三。
-const WEEK_RATE_MIN_BATTLES = 20;
+// 周报胜率榜的最少场次：避免 1 胜 0 负或几十场的小样本占据前三。
+const WEEK_RATE_MIN_BATTLES = 100;
 
 // 换周前抓「每段前 10」：只算真人，排除隐身 / 开发者 / 模拟号 / 封禁；按积分→胜场→账号号排序。
 // 必须先读后写：在换周那笔 DELETE 之前调用，结果同时用于积分快照与论坛周报。
@@ -853,7 +853,9 @@ function rankCostAt(played) {
   const n = Math.max(0, Math.floor(Number(played) || 0));
   if (n < config.rankFreePlays) return 0;
   if (n >= config.rankCapFrom) return config.rankCapCost;
-  return n >= config.rankLateFrom ? config.rankLateCost : config.rankPaidCost;
+  if (n >= config.rankLateFrom) return config.rankLateCost;
+  if (n >= config.rankMidFrom) return config.rankMidCost;
+  return n >= config.rankFreePlays ? config.rankPaidCost : 0;
 }
 
 // 天梯当日状态：已打几场、还剩几场、这一场要不要花金松果（含档位起点，给错误文案用）。
@@ -865,6 +867,8 @@ function rankDailyStatus(accountId) {
   const cost = rankCostAt(played);
   const cap = played >= config.rankCapFrom;
   const late = !cap && played >= config.rankLateFrom;
+  const mid = !cap && !late && played >= config.rankMidFrom;
+  const paid = !cap && !late && !mid && played >= config.rankFreePlays;
   return {
     played,
     limit,
@@ -872,8 +876,8 @@ function rankDailyStatus(accountId) {
     left: unlimited ? null : Math.max(0, limit - played),
     freeLeft,
     cost,
-    tier: cost === 0 ? 'free' : (cap ? 'cap' : (late ? 'late' : 'paid')),
-    tierStart: cost === 0 ? 0 : (cap ? config.rankCapFrom + 1 : (late ? config.rankLateFrom + 1 : config.rankFreePlays + 1)),
+    tier: cost === 0 ? 'free' : (cap ? 'cap' : (late ? 'late' : (mid ? 'mid' : 'paid'))),
+    tierStart: cost === 0 ? 0 : (cap ? config.rankCapFrom + 1 : (late ? config.rankLateFrom + 1 : (mid ? config.rankMidFrom + 1 : (paid ? config.rankFreePlays + 1 : 0)))),
     date: localDate(),
   };
 }

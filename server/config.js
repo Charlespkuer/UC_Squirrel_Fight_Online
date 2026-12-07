@@ -44,15 +44,17 @@ const config = {
   timezone: process.env.TZ_NAME || 'Asia/Shanghai',
   season: process.env.SEASON || '',
 
-  // 每日费用阶梯：前 10 场免费、11-20 每场 5、21-30 每场 10、第 31 场起每场 20 封顶。
+  // 每日费用阶梯：前 10 场免费、11-20 每场 10、21-30 每场 20、31-40 每场 30、第 41 场起每场 40 封顶。
   // `rankDailyLimit = 0` 表示不限次数；想恢复上限就设成正数。
   rankDailyLimit: int(process.env.RANK_DAILY_LIMIT, 0, 0, 200),
   rankFreePlays: int(process.env.RANK_FREE_PLAYS, 10, 0, 200),
-  rankPaidCost: int(process.env.RANK_PAID_COST, 5, 0, 1000),
-  rankLateFrom: int(process.env.RANK_LATE_FROM, 20, 0, 200),
-  rankLateCost: int(process.env.RANK_LATE_COST, 10, 0, 1000),
-  rankCapFrom: int(process.env.RANK_CAP_FROM, 30, 0, 500),
-  rankCapCost: int(process.env.RANK_CAP_COST, 20, 0, 10000),
+  rankPaidCost: int(process.env.RANK_PAID_COST, 10, 0, 1000),
+  rankMidFrom: int(process.env.RANK_MID_FROM, 20, 0, 200),
+  rankMidCost: int(process.env.RANK_MID_COST, 20, 0, 1000),
+  rankLateFrom: int(process.env.RANK_LATE_FROM, 30, 0, 200),
+  rankLateCost: int(process.env.RANK_LATE_COST, 30, 0, 1000),
+  rankCapFrom: int(process.env.RANK_CAP_FROM, 40, 0, 200),
+  rankCapCost: int(process.env.RANK_CAP_COST, 40, 0, 10000),
   rankWinCup: int(process.env.RANK_WIN_CUP, 3, 0, 100),
   rankLoseCup: int(process.env.RANK_LOSE_CUP, 1, 0, 100),
   rankRobCup: int(process.env.RANK_ROB_CUP, 3, 0, 100),

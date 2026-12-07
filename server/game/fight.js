@@ -1063,8 +1063,8 @@ function arenaJoin({ accountId, kind, rev }) {
   const base = store.peek(accountId);
   if (!base) { const e = new Error('还没有存档'); e.code = 'CONFLICT'; throw e; }
   const level = Math.max(1, Number(base.level) || 1);
-  const bounds = { minLevel: Math.max(1, level - 2), maxLevel: Math.min(90, level + 1) };
-  const picked = opponents.drawTeammates(accountId, base, level, 3, [accountId], bounds).map((seat) => ({
+  const bounds = { minLevel: Math.max(1, level - 2), maxLevel: Math.min(90, level + 2) };
+  const picked = opponents.drawTeammates(accountId, base, level, 3, [accountId], bounds, { requireSnapshot: true }).map((seat) => ({
     ...seat.fighter, name: seat.name,
     source: seat.kind === 'snapshot' ? 'player' : 'bot', accountId: Number(seat.accountId) || 0,
   }));

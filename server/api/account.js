@@ -212,6 +212,8 @@ module.exports = {
         rankDaily: config.rankDailyLimit,
         rankFree: config.rankFreePlays,
         rankPaidCost: config.rankPaidCost,
+        rankMidFrom: config.rankMidFrom,
+        rankMidCost: config.rankMidCost,
         rankLateFrom: config.rankLateFrom,
         rankLateCost: config.rankLateCost,
         rankCapFrom: config.rankCapFrom,

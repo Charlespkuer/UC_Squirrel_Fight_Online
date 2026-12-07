@@ -79,6 +79,18 @@ test('36关=6门×6星；19-36是超级大关，每关只有1个敌人', () => {
   assert.equal(GData.isSuperStage(19), true);
 });
 
+test('出战确认页的消耗奖励与说明文本在各自面板内自然留白', () => {
+  const source = fs.readFileSync(path.join(root, 'js/ssfight/ui-challenge.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = source.indexOf('async function openGateConfirm(');
+  const end = source.indexOf('let openTrace', start);
+  assert.ok(start >= 0 && end > start, '应找到出战确认页实现');
+  const block = source.slice(start, end);
+  assert.match(block, /\[\[info1, 12\], \[info2, 6\]\]/, '两块文本分别下移 12 / 6 个舞台单位');
+  assert.match(block, /clip && \(clip\.g \|\| clip\)/, '兼容直接带 __textBox 的 SVG 文本节点');
+  assert.match(block, /g\.__extra = 'translate\(0,' \+ dy \+ '\)'/, '文本字段使用渲染层偏移，换帧不丢失');
+  assert.match(block, /m\.f \+= dy; applyMatrix\(g, m\)/, '当前帧立即应用纵向位移');
+});
+
 test('54位关卡NPC全部匹配所属高手和星级，修正原表4星仙鹤误写stageId', () => {
   const g = setup();
   for (let id = 1; id <= 18; id++) for (let npcIndex = 1; npcIndex <= 3; npcIndex++) {

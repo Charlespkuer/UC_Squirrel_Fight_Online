@@ -335,7 +335,8 @@ function candidates(accountId, save, options) {
 // 征战随机匹配的助战队友：与随机挑战同一套抽签——
 // 等级相近的真人快照各占 1 个签，再混入 `randomBotSlots` 个空签；
 // 快照队友只作为战斗体参战，不写对方账号、不发奖。
-function drawTeammates(owner, save, level, count, excluded, bounds) {
+// `opts.requireSnapshot` 只在有有效快照时强制保留一席，没有真人仍允许全 AI 补位。
+function drawTeammates(owner, save, level, count, excluded, bounds, opts) {
   const want = Math.max(0, Math.floor(Number(count) || 0));
   if (!want) return [];
   const skip = new Set((excluded || []).map(Number));
@@ -343,20 +344,35 @@ function drawTeammates(owner, save, level, count, excluded, bounds) {
   const slots = drawRandomPool(rows, want, config.randomBotSlots);
   const out = [];
   const used = new Set();
-  for (const row of slots) {
-    if (out.length >= want) break;
-    if (!row || used.has(Number(row.accountId))) continue;
+  const snapshotSeat = (row) => {
     const snap = snapshots.snapshotById(row.snapshotId);
-    if (!snap || !snap.fighter) continue;
+    if (!snap || !snap.fighter) return null;
     if (bounds && (Number(snap.fighter.level) !== Number(snap.level) ||
-        Number(snap.level) < bounds.minLevel || Number(snap.level) > bounds.maxLevel)) continue;
-    used.add(Number(row.accountId));
-    out.push({
+        Number(snap.level) < bounds.minLevel || Number(snap.level) > bounds.maxLevel)) return null;
+    return {
       kind: 'snapshot', accountId: Number(row.accountId), snapshotId: String(row.snapshotId),
       name: String(row.name || snap.fighter.name || '助战'), tag: String(row.tag || ''),
       level: Math.max(1, Number(snap.fighter.level) || Number(row.level) || 1),
       fighter: fighterFromSnapshot(snap.fighter),
-    });
+    };
+  };
+  for (const row of slots) {
+    if (out.length >= want) break;
+    if (!row || used.has(Number(row.accountId))) continue;
+    const seat = snapshotSeat(row);
+    if (!seat) continue;
+    used.add(Number(row.accountId));
+    out.push(seat);
+  }
+  if (opts && opts.requireSnapshot && !out.some((seat) => seat.kind === 'snapshot')) {
+    for (const row of rows) {
+      if (used.has(Number(row.accountId))) continue;
+      const seat = snapshotSeat(row);
+      if (!seat) continue;
+      used.add(Number(row.accountId));
+      out[Math.floor(Math.random() * (out.length + 1))] = seat;
+      break;
+    }
   }
   if (out.length < want) {
     runtime.withState(save, ({ api: S }) => {

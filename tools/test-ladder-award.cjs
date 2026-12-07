@@ -71,8 +71,8 @@ try {
     `INSERT INTO daily_counts (account_id,kind,date,count) VALUES (?,?,?,?)
      ON CONFLICT(account_id,kind,date) DO UPDATE SET count = excluded.count`,
     id, kind, prev, n);
-  seedDaily(A, 'battle', 30); seedDaily(A, 'battle_win', 20); seedDaily(A, 'lottery', 5);
-  seedDaily(C, 'battle', 40); seedDaily(C, 'battle_win', 30); seedDaily(C, 'lottery', 7);
+  seedDaily(A, 'battle', 130); seedDaily(A, 'battle_win', 100); seedDaily(A, 'lottery', 5);
+  seedDaily(C, 'battle', 140); seedDaily(C, 'battle_win', 120); seedDaily(C, 'lottery', 7);
   seedDaily(D, 'battle', 100); seedDaily(D, 'battle_win', 90); seedDaily(D, 'lottery', 100);
   seedDaily(B, 'battle', 50); seedDaily(B, 'battle_win', 40);
   seedDaily(E, 'battle', 1); seedDaily(E, 'battle_win', 1);
@@ -175,16 +175,16 @@ try {
   assert.deepEqual(stats.top.map((r) => [r.name, r.level]),
     [['终榜丙', 42], ['终榜甲', 40], ['终榜新号', 35]]);
   assert.deepEqual(stats.battle.most.map((r) => [r.name, r.battles]),
-    [['终榜丙', 40], ['终榜甲', 30], ['终榜新号', 1]], '战斗榜排除开发者/隐身，按场次降序');
+    [['终榜丙', 140], ['终榜甲', 130], ['终榜新号', 1]], '战斗榜排除开发者/隐身，按场次降序');
   assert.deepEqual(stats.battle.rate.map((r) => [r.name, r.wins, r.battles]),
-    [['终榜丙', 30, 40], ['终榜甲', 20, 30]], '胜率榜只收 20 级以上且至少 20 场');
+    [['终榜丙', 120, 140], ['终榜甲', 100, 130]], '胜率榜只收 20 级以上且至少 100 场');
   assert.deepEqual(stats.lottery.map((r) => [r.name, r.draws]),
     [['终榜丙', 7], ['终榜甲', 5]], '抽奖榜排除开发者/隐身');
   assert.deepEqual(stats.tower.map((r) => [r.name, r.bestLayer]),
     [['终榜丙', 90], ['终榜甲', 60], ['终榜新号', 5]], '无尽塔榜排除开发者/隐身，按最高层降序');
   assert.match(report.body, /本周战斗次数最多：/);
-  assert.match(report.body, /1\. 终榜丙 40 场/);
-  assert.match(report.body, /1\. 终榜丙 75\.0%（30 胜 \/ 40 场）/);
+  assert.match(report.body, /1\. 终榜丙 140 场/);
+  assert.match(report.body, /1\. 终榜丙 85\.7%（120 胜 \/ 140 场）/);
   assert.match(report.body, /本周每日抽奖次数最多：/);
   assert.match(report.body, /1\. 终榜丙 7 次/);
   assert.match(report.body, /无尽塔历史最高层数：/);

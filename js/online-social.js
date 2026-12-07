@@ -204,14 +204,17 @@
       if (opts.deletePost) html += '<button class="uc-button" data-forum="delete-post">删除帖子</button>';
       if (opts.refresh) html += '<button class="uc-button" data-forum="refresh">刷新</button>';
       html += '<button class="uc-button muted" data-forum="close">返回消息</button>';
-      html += '<span class="online-forum-quota">' + quotaText() + '</span></div>';
+      if (opts.quota !== false) html += '<span class="online-forum-quota">' + quotaText() + '</span>';
+      html += '</div>';
       return html;
     }
     function pager(page, pages) {
       if (Number(pages) <= 1) return '<div class="online-forum-pager"><span>' + page + ' / ' + pages + '</span></div>';
       return '<div class="online-forum-pager"><button class="uc-button gold" data-forum="prev"' + (page <= 1 ? ' disabled' : '') + '>上一页</button><span>' + page + ' / ' + pages + '</span><button class="uc-button gold" data-forum="next"' + (page >= pages ? ' disabled' : '') + '>下一页</button></div>';
     }
-    function loading(text) { panel.innerHTML = '<div class="online-forum-loading">' + esc(text) + '</div>'; }
+    // 论坛整页是一个滚动容器：换页/换帖/进编辑器时必须回到顶部。
+    function paint(html) { panel.innerHTML = html; panel.scrollTop = 0; }
+    function loading(text) { paint('<div class="online-forum-head">' + toolsHtml({ quota: false }) + '</div><div class="online-forum-loading">' + esc(text) + '</div>'); }
     function noteOf(form) { return form && form.querySelector ? form.querySelector('[role="alert"]') : null; }
     function setNote(form, text) { const el = noteOf(form); if (el) el.textContent = text || ''; }
     function setFormBusy(form, on) {
@@ -278,14 +281,14 @@
             (p.likes ? ' · ' + p.likes + ' 赞' : '') + '</span>' +
           '</button>').join('') + '</div>'
           : '<p class="online-forum-empty">' + (data.search && (data.search.q || data.search.no) ? '没有找到匹配的帖子。' : '还没有帖子，来发布第一篇吧。') + '</p>';
-        panel.innerHTML = '<div class="online-forum-head"><div class="online-forum-search-row">' + searchHtml() + '</div>' +
+        paint('<div class="online-forum-head"><div class="online-forum-search-row">' + searchHtml() + '</div>' +
           toolsHtml({ newPost: true, admin: !!forumMe.admin }) + '</div>' +
           '<div class="online-forum-scroll"><div class="online-forum-summary">' + title + '</div>' + rows + '</div>' +
-          pager(data.page, data.pages);
+          pager(data.page, data.pages));
       } catch (e) {
         if (!active() || n !== request) return;
-        panel.innerHTML = '<div class="online-forum-head">' + toolsHtml({ refresh: true }) + '</div>' +
-          '<div class="online-forum-scroll"><p class="online-forum-error">读取失败：' + esc(O.errText(e)) + '</p></div>';
+        paint('<div class="online-forum-head">' + toolsHtml({ refresh: true }) + '</div>' +
+          '<div class="online-forum-scroll"><p class="online-forum-error">读取失败：' + esc(O.errText(e)) + '</p></div>');
       }
     }
 
@@ -308,7 +311,7 @@
             (canDelete ? '<button type="button" class="online-forum-delete" data-forum="delete-reply" data-id="' + r.id + '">删除</button>' : '') +
             '</span></div><div class="online-forum-content">' + esc(r.body) + '</div></article>';
         }).join('') : '<p class="online-forum-empty">暂无回复。</p>';
-        panel.innerHTML = '<div class="online-forum-head">' + toolsHtml({ back: true, reply: true, deletePost: canDeletePost, admin: admin }) + '</div>' +
+        paint('<div class="online-forum-head">' + toolsHtml({ back: true, reply: true, deletePost: canDeletePost, admin: admin }) + '</div>' +
           '<div class="online-forum-scroll">' +
           '<article class="online-forum-post"><div class="online-forum-post-head">' +
           '<span class="online-forum-no" title="帖子编号 ' + p.id + '">帖子 #' + p.id + '</span><h3>' + esc(p.title) + '</h3></div>' +
@@ -316,24 +319,24 @@
           '<div class="online-forum-content">' + esc(p.body) + '</div>' +
           '<div class="online-forum-actions">' + likeBtn('post', p.id, p.likes, p.liked) + '</div></article>' +
           '<div class="online-forum-replies">' + replies + '</div></div>' +
-          pager(data.page, data.pages);
+          pager(data.page, data.pages));
       } catch (e) {
         if (!active() || n !== request) return;
-        panel.innerHTML = '<div class="online-forum-head">' + toolsHtml({ back: true }) + '</div>' +
-          '<div class="online-forum-scroll"><p class="online-forum-error">读取失败：' + esc(O.errText(e)) + '</p></div>';
+        paint('<div class="online-forum-head">' + toolsHtml({ back: true }) + '</div>' +
+          '<div class="online-forum-scroll"><p class="online-forum-error">读取失败：' + esc(O.errText(e)) + '</p></div>');
       }
     }
 
     function editor(reply) {
       ++request; view = reply ? 'reply' : 'new'; requestKey = key();
-      panel.innerHTML = '<div class="online-forum-head">' + toolsHtml({ cancel: true }) + '</div>' +
+      paint('<div class="online-forum-head">' + toolsHtml({ cancel: true }) + '</div>' +
         '<div class="online-forum-scroll"><h3 class="online-forum-editor-title">' + (reply ? '回复帖子 #' + threadId : '发布新帖') + '</h3>' +
         '<form class="online-forum-form" data-forum-form="editor">' +
         (reply ? '' : '<label>标题<input name="title" maxlength="80" required placeholder="帖子标题"></label>') +
         '<label>' + (reply ? '回复内容' : '帖子正文') + '<textarea name="body" maxlength="' + (reply ? 1000 : 2000) + '" required placeholder="写下你的内容"></textarea></label>' +
         '<p class="online-forum-hint">发布前会自动检查违禁词；' + quotaText() + '。</p>' +
         '<p class="online-forum-error" role="alert"></p>' +
-        '<div class="online-forum-form-actions"><button type="submit" class="uc-button gold">' + (reply ? '发送回复' : '发布') + '</button></div></form></div>';
+        '<div class="online-forum-form-actions"><button type="submit" class="uc-button gold">' + (reply ? '发送回复' : '发布') + '</button></div></form></div>');
       const input = panel.querySelector('textarea');
       if (input) input.focus();
     }
@@ -396,13 +399,13 @@
         if (!active() || n !== request) return;
         forumMe = data.me || forumMe; capacity = data.capacity || capacity;
         syncAccountRole();
-        panel.innerHTML = '<div class="online-forum-head"><div class="online-forum-admin-head"><b>论坛管理</b>' + capacityChip() + '</div>' +
+        paint('<div class="online-forum-head"><div class="online-forum-admin-head"><b>论坛管理</b>' + capacityChip() + '</div>' +
           toolsHtml({ back: true, refresh: true }) + '</div>' +
-          '<div class="online-forum-scroll">' + adminBody(data) + '</div>';
+          '<div class="online-forum-scroll">' + adminBody(data) + '</div>');
       } catch (e) {
         if (!active() || n !== request) return;
-        panel.innerHTML = '<div class="online-forum-head">' + toolsHtml({ back: true }) + '</div>' +
-          '<div class="online-forum-scroll"><p class="online-forum-error">读取管理数据失败：' + esc(O.errText(e)) + '</p></div>';
+        paint('<div class="online-forum-head">' + toolsHtml({ back: true }) + '</div>' +
+          '<div class="online-forum-scroll"><p class="online-forum-error">读取管理数据失败：' + esc(O.errText(e)) + '</p></div>');
       }
     }
 

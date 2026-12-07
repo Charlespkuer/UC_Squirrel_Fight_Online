@@ -82,8 +82,8 @@ async function main() {
   ok('meta socketGem async', meta.ok && meta.actions && meta.actions.socketGem && meta.actions.socketGem.mode === 'async');
   ok('meta sellGear compat sync', meta.ok && meta.actions && meta.actions.sellGear && meta.actions.sellGear.mode === 'sync' && Array.isArray(meta.actions.sellGear.args) && meta.actions.sellGear.args[1] === 'bool');
   ok('meta has limits', meta.limits && meta.limits.rankDaily === 0 && meta.limits.rankFree === 10
-    && meta.limits.rankPaidCost === 5 && meta.limits.rankLateCost === 10
-    && meta.limits.rankCapFrom === 30 && meta.limits.rankCapCost === 20
+    && meta.limits.rankPaidCost === 10 && meta.limits.rankMidCost === 20
+    && meta.limits.rankLateCost === 30 && meta.limits.rankCapFrom === 40 && meta.limits.rankCapCost === 40
     && meta.limits.opponentRatingSpread === 200 && meta.limits.opponentRatingWeightFloor === 0.2
     && meta.limits.lotteryPrice === 25);
   const update = await call('GET', '/api/update');
@@ -981,8 +981,8 @@ async function main() {
     && afterJoin.save.props[1] === 2 && afterJoin.save.props[2] === 1);
 
   /* 竞技场三个对手与征战助战同一个签池：等级相近的真人快照各 1 签 + 30 个空签。
-     借乙鼠的 20 级快照当「可达真人」（临时改级再改回），固定随机流把真人签留在池首；
-     真人席位的昵称与今日金杯读账号当前值，历史快照的旧昵称模拟为当前玩家的昵称。 */
+     借乙鼠的 20 级快照当「可达真人」（临时改级再改回），固定随机流把空签留在池首；
+     有有效真人时仍必须保留一席真人，昵称与今日金杯读账号当前值。 */
   {
     const bid = B.profile.account.accountId;
     const todayKey = require('../server/config').localDate();
@@ -1011,7 +1011,7 @@ async function main() {
       && Number(poolJoin.run.foe.arenaCupToday) === 4
       && [poolJoin.run.finalist, poolJoin.run.consolation].every((f) => f && f.name && f.source === 'bot' && Number(f.arenaCupToday) === 0)
       && [poolJoin.run.foe, poolJoin.run.finalist, poolJoin.run.consolation]
-        .every((f) => f.level >= store.peek(cid).level - 2 && f.level <= store.peek(cid).level + 1));
+        .every((f) => f.level >= store.peek(cid).level - 2 && f.level <= store.peek(cid).level + 2));
     const opponents = require('../server/game/opponents');
     const save = store.peek(cid);
     const originalRandom = Math.random;
@@ -1019,7 +1019,7 @@ async function main() {
     try {
       Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
       for (const level of [1, 20, 90]) {
-        const bounds = { minLevel: Math.max(1, level - 2), maxLevel: Math.min(90, level + 1) };
+        const bounds = { minLevel: Math.max(1, level - 2), maxLevel: Math.min(90, level + 2) };
         const bots = Array.from({ length: 120 }, () => opponents.buildRandomFoe(globalThis.State, level, bounds).level);
         assert(bots.every((n) => n >= bounds.minLevel && n <= bounds.maxLevel));
         assert.deepEqual([...new Set(bots)].sort((a, b) => a - b),
@@ -1446,23 +1446,26 @@ async function main() {
   db.run('UPDATE rank_bots SET score = 300 WHERE id = ?', floorId);
   ok('人机积分有 50 硬下限', floored === 50);
 
-  /* 每日次数不限（用户 2026-11 口径）：前 10 场免费、11-20 每场 5 金、21-30 每场 10 金、第 31 场起 20 金封顶。 */
+  /* 每日次数不限：前 10 场免费、11-20 每场 10 金、21-30 每场 20 金、31-40 每场 30 金、第 41 场起 40 金封顶。 */
   const day = settleGame.rankDailyStatus(aId).date;
   const beforeTier = settleGame.rankDailyStatus(aId).played;
   db.run('INSERT INTO daily_counts (account_id,kind,date,count) VALUES (?,?,?,10) ON CONFLICT(account_id,kind,date) DO UPDATE SET count=10', aId, 'rank', day);
   const paidTier = settleGame.rankDailyStatus(aId);
   db.run('UPDATE daily_counts SET count = 20 WHERE account_id = ? AND kind = ? AND date = ?', aId, 'rank', day);
-  const lateTier = settleGame.rankDailyStatus(aId);
+  const midTier = settleGame.rankDailyStatus(aId);
   db.run('UPDATE daily_counts SET count = 30 WHERE account_id = ? AND kind = ? AND date = ?', aId, 'rank', day);
+  const lateTier = settleGame.rankDailyStatus(aId);
+  db.run('UPDATE daily_counts SET count = 40 WHERE account_id = ? AND kind = ? AND date = ?', aId, 'rank', day);
   const capTier = settleGame.rankDailyStatus(aId);
   db.run('UPDATE daily_counts SET count = 999 WHERE account_id = ? AND kind = ? AND date = ?', aId, 'rank', day);
   const overTier = settleGame.rankDailyStatus(aId);
   db.run('UPDATE daily_counts SET count = ? WHERE account_id = ? AND kind = ? AND date = ?', beforeTier, aId, 'rank', day);
-  ok('天梯每日次数不限：11-20 场 5 金、21-30 场 10 金、第31场起 20 金封顶，打到 999 场仍可继续',
-    paidTier.cost === 5 && paidTier.tier === 'paid' && paidTier.tierStart === 11
-    && lateTier.cost === 10 && lateTier.tier === 'late' && lateTier.tierStart === 21
-    && capTier.cost === 20 && capTier.tier === 'cap' && capTier.tierStart === 31
-    && overTier.played === 999 && overTier.cost === 20 && overTier.left === null
+  ok('天梯每日次数不限：11-20 场 10 金、21-30 场 20 金、31-40 场 30 金、第41场起 40 金封顶，打到 999 场仍可继续',
+    paidTier.cost === 10 && paidTier.tier === 'paid' && paidTier.tierStart === 11
+    && midTier.cost === 20 && midTier.tier === 'mid' && midTier.tierStart === 21
+    && lateTier.cost === 30 && lateTier.tier === 'late' && lateTier.tierStart === 31
+    && capTier.cost === 40 && capTier.tier === 'cap' && capTier.tierStart === 41
+    && overTier.played === 999 && overTier.cost === 40 && overTier.left === null
     && lateTier.limit === 0 && lateTier.unlimited === true && lateTier.left === null);
 
   /* 注销只删除自己；共享战绩匿名保留，不改其他玩家的已结算经济。 */

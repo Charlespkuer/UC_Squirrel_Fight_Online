@@ -514,13 +514,13 @@
       return limit > 0 ? limit : Infinity;
     }
 
-    return 20;
+    return 50;
   }
   function rankFeeNow(s) {
     const d = rankDailyNow();
     if (d) return Math.max(0, Number(d.cost) || 0);
     const played = Number(s && s.joinRankCount) || 0;
-    return played < 10 ? 0 : played < 20 ? 5 : played < 30 ? 10 : 20;
+    return played < 10 ? 0 : played < 20 ? 10 : played < 30 ? 20 : played < 40 ? 30 : 40;
   }
   function rank() {
 
@@ -570,7 +570,7 @@
 
       const seen = Number.isFinite(limit) ? '今日已赛 ' + played + '/' + limit + '。' : '今日已赛 ' + played + ' 场（每日次数不限）。';
       const text = played === 0
-        ? '每天前10场免费；第11-20场每场扣除5金松果，第21-30场每场扣除10金松果，第31场起每场扣除20金松果（不再上涨）。\n' + seen
+        ? '每天前10场免费；第11-20场每场扣除10金松果，第21-30场每场扣除20金松果，第31-40场每场扣除30金松果，第41场起每场扣除40金松果（不再上涨）。\n' + seen
         : '本日免费场已打完，本场将扣除' + fee + '金松果。\n' + seen;
 
       if (window.SfChallenge && SfChallenge.openOriginalConfirm
@@ -695,9 +695,9 @@
       if (rankAttempt) return;
       State.tickEnergy();
       if (s.level < 30) { alert('\u5929\u68af\u8d5b\u9700\u8981\u8fbe\u523030\u7ea7\u3002'); return; }
-      if (s.joinRankCount >= 20) { alert('\u4eca\u5929\u5df2\u7ecf\u53c2\u52a020\u573a\uff0c\u660e\u5929\u518d\u6765\u5427\uff01'); return; }
-      const fee = s.joinRankCount < 10 ? 0 : 5;
-      if (s.goldPoint < fee) { alert('\u7b2c11\u81f320\u573a\u6bcf\u573a\u9700\u89815\u91d1\u677e\u679c\uff0c\u5f53\u524d\u91d1\u677e\u679c\u4e0d\u8db3\u3002'); return; }
+      if (s.joinRankCount >= 50) { alert('\u4eca\u5929\u5df2\u7ecf\u53c2\u52a050\u573a\uff0c\u660e\u5929\u518d\u6765\u5427\uff01'); return; }
+      const fee = rankFeeNow(s);
+      if (s.goldPoint < fee) { alert('\u91d1\u677e\u679c\u4e0d\u8db3\uff0c\u65e0\u6cd5\u7ee7\u7eed\u6311\u6218\u5929\u68af\u3002'); return; }
       const classicFlow = !!(window.UI && UI.currentUiMode && UI.currentUiMode() === 'classic' &&
         window.SfChallenge && SfChallenge.goArenaPage);
       const attempt = { owner: s, date: State.localDate(), fee, settled: false };

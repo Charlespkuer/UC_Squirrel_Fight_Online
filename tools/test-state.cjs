@@ -536,6 +536,22 @@ test('随机对手按人机等级分档配装，橙装使用字典 ID', () => {
       assert.ok(info && Number(info.useLevel) <= 17, '好友补装备超过 17 级：' + (info && info.useLevel));
     }
   }
+  for (const lv of [40, 41, 59, 60, 90]) {
+    const minSet = lv > 40 ? 25 : 0;
+    const minTool = Math.max(1, Math.min(11, Math.floor((lv - 2) / 8) + (lv > 40 ? 1 : 0)));
+    for (let i = 0; i < 20; i++) {
+      const foe = S.genAI(lv, '', { levelJitter: 0 });
+      for (const gear of foe.gears || []) {
+        const set = g.gearSetMap.getValue(S.gearInst(gear.id).setId);
+        assert.ok(set && Number(set.level) >= minSet, lv + ' 级 AI 的套装档位过低：' + JSON.stringify(set));
+      }
+      for (const item of [...foe.weapons, ...foe.skills]) {
+        const [id, lvTool] = String(item).split(':').map(Number);
+        if ([6, 13].includes(id)) continue;
+        assert.ok(lvTool >= minTool, lv + ' 级 AI 的武技档位 ' + lvTool + ' 低于 ' + minTool);
+      }
+    }
+  }
 });
 
 /* 用户 2026-11 口径：人机随机昵称不超过 7 个汉字；「前缀+核心+称号」的组合词

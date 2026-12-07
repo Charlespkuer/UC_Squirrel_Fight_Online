@@ -212,6 +212,25 @@ test('Android 图标：自适应前景缩进 60/108 安全区，旧版图标留�
   assert.doesNotMatch(apkBuild, /icons['"],\s*['"]android/, '不能再让旧的 icons/android 覆盖清单生成的图标');
 });
 
+test('Web PWA 图标使用独立松鼠资源，旧地址保留兼容且桌面 favicon 一致', () => {
+  const html = read('scripts/index-online.html');
+  assert.match(html, /rel="manifest" href="images\/ui\/web\/squirrel\.webmanifest"/, 'PWA 要使用新的 manifest 地址绕开旧缓存');
+  assert.match(html, /rel="apple-touch-icon" href="images\/ui\/web\/squirrel-icon-180\.png"/, 'iOS 要使用新的松鼠 Touch Icon');
+  assert.match(html, /rel="icon" type="image\/png" href="images\/ui\/characters\/squirrel-classic\.png"/, '桌面 favicon 也要是松鼠');
+  const manifest = JSON.parse(read('images/ui/web/squirrel.webmanifest'));
+  assert.ok(manifest.icons.length >= 2, 'manifest 要同时覆盖 Android 小图标与大图标');
+  for (const icon of manifest.icons) {
+    const file = 'images/ui/web/' + icon.src;
+    assert.ok(fs.existsSync(path.join(ROOT, file)), '缺少图标资源：' + file);
+    assert.ok(icon.sizes === '192x192' || icon.sizes === '512x512', '图标尺寸声明异常：' + icon.sizes);
+  }
+  for (const name of ['icon-180.png', 'icon-192.png', 'icon-512.png']) {
+    const next = fs.readFileSync(path.join(ROOT, 'images/ui/web/squirrel-' + name));
+    const old = fs.readFileSync(path.join(ROOT, 'images/ui/web/' + name));
+    assert.ok(next.equals(old), '新旧地址要保留同一份松鼠图：' + name);
+  }
+});
+
 console.log('');
 if (failed) { console.log(`${passed} passed, ${failed} failed`); process.exit(1); }
 console.log(`全部通过：${passed}/${passed}`);

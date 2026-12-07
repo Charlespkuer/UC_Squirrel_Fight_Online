@@ -151,6 +151,18 @@ test('界面渲染：每条环境胶囊都带 data-tip（悬停可看）', () =>
   assert.equal(raw, 1, '除了包装函数内部，不该再有裸的 C().modal 调用（否则里面的提示绑不上）');
 });
 
+test('Buff 详情气泡随竖屏视口收缩，长文本留在可滚动区域内', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css', 'tower.css'), 'utf8').replace(/\r\n/g, '\n');
+  const base = css.match(/\.tower-tip-float\s*\{([^}]*)\}/);
+  assert.ok(base, '应有 Buff 详情气泡样式');
+  assert.match(base[1], /max-width:\s*min\(620px, calc\(100vw - 24px\)\)/, '宽度不能超过视口');
+  assert.match(base[1], /max-height:\s*calc\(100dvh - 24px\)/, '高度跟随动态视口');
+  assert.match(base[1], /overflow:\s*auto/, '长文本可以滚动');
+  const portrait = css.match(/@media \(orientation: portrait\)\s*\{\s*\.tower-tip-float\s*\{([^}]*)\}/);
+  assert.ok(portrait, '竖屏要有独立的气泡尺寸');
+  assert.match(portrait[1], /font-size:\s*clamp\(14px, 3\.8vw, 18px\)/, '字号随屏宽收缩且保持可读');
+});
+
 test('成就提示与过程飘字分队列：旧档里的成就对象不会再显示 [object Object]', () => {
   const c = setup();
   const run = c.Tower._debugRun('endless');

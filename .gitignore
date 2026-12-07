@@ -21,6 +21,13 @@ save/
 # 前面的 / 表示只匹配仓库根这一个文件，不会误伤 scripts/ 里的正式副本。
 /启动游戏.command
 
+# 本机临时脚本（_run_tests.ps1 这类一次性跑测脚本）不进仓库
+/_*.ps1
+/_*.py
+/_*.cjs
+/_*.js
+/_*.sh
+
 # 依赖与构建产物（本仓库无构建步骤，这些只在本地/CI 出现）
 node_modules/
 package-lock.json

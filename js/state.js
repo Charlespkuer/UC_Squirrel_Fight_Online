@@ -5362,7 +5362,7 @@
   const AI_TOOL_MIN_TRUE_LEVEL = 11;
   function aiToolMinLevel(level) {
     const lv = Math.max(1, Math.floor(Number(level) || 0));
-    return Math.max(1, Math.min(AI_TOOL_MIN_TRUE_LEVEL, Math.floor((lv - 2) / 8)));
+    return Math.max(1, Math.min(AI_TOOL_MIN_TRUE_LEVEL, Math.floor((lv - 2) / 8) + (lv > 40 ? 1 : 0)));
   }
 
 
@@ -5370,7 +5370,7 @@
   function aiGearMinLevel(level) {
     const lv = Math.max(1, Math.floor(Number(level) || 0));
     if (lv >= 60) return 25;
-    if (lv >= 40) return 20;
+    if (lv > 40) return 25;
     return 0;
   }
 
