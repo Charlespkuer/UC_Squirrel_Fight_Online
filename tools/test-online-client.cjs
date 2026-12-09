@@ -8,7 +8,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   const c={URL,AbortController,Promise,console,
     __TAURI_INTERNALS__:{invoke:async()=>({id:'a'.repeat(64),platform:'windows',provider:'machine-guid'})},
     __SSDZ_ONLINE_API__:'http://140.143.142.110:5896',
-    location:{protocol:'http:',origin:'http://tauri.localhost',host:'tauri.localhost'},
+    location:{protocol:'http:',origin:'http://tauri.localhost',host:'tauri.localhost',hostname:'tauri.localhost'},
     localStorage:{getItem:k=>memory.get(k)||null,setItem:(k,v)=>memory.set(k,String(v)),removeItem:k=>memory.delete(k)},
     setTimeout(fn){timers.set(++serial,fn);return serial;},clearTimeout:id=>timers.delete(id),
     fetch:async(url,opts)=>{calls.push({url,opts});return reply(opts);},
@@ -39,6 +39,13 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   assert.equal(timers.size,1,'body read must still have a deadline');
   for(const fn of [...timers.values()])fn();
   await assert.rejects(pending,e=>e.code==='NETWORK');
+  c.__SSDZ_ONLINE_API__='https://example.com';
+  reply=opts=>({ok:true,status:200,json:()=>new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('aborted'))))});
+  const discovery=N.discover({noCache:true});
+  for(let i=0;i<8;i++)await Promise.resolve();
+  assert.equal(timers.size,1,'discovery body read must still have a deadline');
+  for(const fn of [...timers.values()])fn();
+  await assert.rejects(discovery,e=>e.code==='NETWORK');
   reply=()=>({ok:true,status:200,text:async()=>JSON.stringify({ok:true})});
   await N.health();
   const failedDevice={...c,__TAURI_INTERNALS__:{invoke:async()=>{throw Error('device bridge failed');}}};

@@ -1314,7 +1314,11 @@
         if (hidden) { e.content = e.pad = null; e.__boxKey = ''; continue; }
 
         // `__shownFrame` 换了才可能改包围盒；缩放/窗口变化由 viewKey 兜住。
-        const boxKey = viewKey + '|' + (e.clip.__shownFrame == null ? '' : e.clip.__shownFrame) +
+        let ancestorFrames = '';
+        for (let parent = e.clip.parent; parent; parent = parent.parent) {
+          ancestorFrames += '|' + (parent.__shownFrame == null ? '' : parent.__shownFrame);
+        }
+        const boxKey = viewKey + ancestorFrames + '|' + (e.clip.__shownFrame == null ? '' : e.clip.__shownFrame) +
           '|' + (e.clip.__hitBoxFrame == null ? '' : e.clip.__hitBoxFrame) +
           '|' + (e.clip.__fixedHit ? 'f' : '');
         if (e.content && e.__boxKey === boxKey) continue;

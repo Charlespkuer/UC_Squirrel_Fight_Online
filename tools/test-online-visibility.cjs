@@ -1,6 +1,5 @@
 'use strict';
-/* 临时隐身：他人看到的天梯/公开候选不可见；隐身自己的排名与周奖励按含隐身的全榜正常计算；
- * 搜索、好友、师徒、直连切磋保持可用；存档与分数不变；到期自动恢复。 */
+/* 临时隐身：普通视角排除搜索结果、公开候选和天梯；好友/师徒/留言/直连面板与私下互动默认也不可见，可见配对例外。 */
 const path = require('node:path');
 const fs = require('node:fs');
 const OUT = path.resolve(__dirname, '..', 'out');
@@ -130,36 +129,63 @@ async function main() {
     const aMsgs = await call('GET', '/api/messages', undefined, A.token);
     const leaked = aMsgs.messages.filter((m) => m.from && Number(m.from.accountId) === bId && /^rank_/.test(m.kind));
     ok('hidden: B rank attack leaves no defense report for A', rankFight.ok === true && leaked.length === 0);
+    let replayForA = null;
+    try { require('../server/game/fight').loadCombat(rankFight.combatId, aId); } catch (e) { replayForA = e.code; }
+    ok('hidden: old combat replay is blocked by current visibility', replayForA === 'NOT_FOUND');
     const revenge = require('../server/game/fight').revengeInfoFor(aId, rankFight.combatId);
     ok('hidden: B rank attack is not revengeable by A', revenge === null);
   }
 
-  let direct = null;
-  try { direct = await call('GET', '/api/fighter?snapshotId=' + encodeURIComponent(stB.snapshot.id), undefined, A.token); } catch (e) { direct = e; }
-  let byAccount = null;
-  try { byAccount = await call('GET', '/api/fighter?accountId=' + bId, undefined, A.token); } catch (e) { byAccount = e; }
-  ok('hidden: direct snapshot/account fighter view stays available for social play',
-    direct && direct.ok === true && Number(direct.accountId) === bId
-    && byAccount && byAccount.ok === true && Number(byAccount.accountId) === bId);
+  let directSnap = null, directAccount = null, visibleToHidden = null, hiddenToHidden = null;
+  try { directSnap = await call('GET', '/api/fighter?snapshotId=' + encodeURIComponent(stB.snapshot.id), undefined, A.token); } catch (e) { directSnap = e; }
+  try { directAccount = await call('GET', '/api/fighter?accountId=' + bId, undefined, A.token); } catch (e) { directAccount = e; }
+  try { visibleToHidden = await call('GET', '/api/fighter?accountId=' + aId, undefined, B.token); } catch (e) { visibleToHidden = e; }
+  try { hiddenToHidden = await call('GET', '/api/fighter?snapshotId=' + encodeURIComponent(stC.snapshot.id), undefined, B.token); } catch (e) { hiddenToHidden = e; }
+  ok('hidden: ordinary direct view blocked, hidden can view visible and hidden players',
+    directSnap.status === 404 && directAccount.status === 404
+    && visibleToHidden && visibleToHidden.ok === true && Number(visibleToHidden.accountId) === aId
+    && hiddenToHidden && hiddenToHidden.ok === true && Number(hiddenToHidden.accountId) === cId,
+    { directSnap: directSnap && directSnap.status, directAccount: directAccount && directAccount.status,
+      visible: visibleToHidden && visibleToHidden.ok, hidden: hiddenToHidden && hiddenToHidden.ok });
 
   const search = await call('GET', '/api/players?q=' + encodeURIComponent('隐乙'), undefined, A.token);
-  ok('hidden: player search finds hidden B', Array.isArray(search.results) && search.results.some((x) => Number(x.accountId) === bId));
+  ok('hidden: ordinary search excludes hidden B', Array.isArray(search.results) && !search.results.some((x) => Number(x.accountId) === bId));
   const searchCByB = await call('GET', '/api/players?q=' + encodeURIComponent('隐丙'), undefined, B.token);
   const searchCByA = await call('GET', '/api/players?q=' + encodeURIComponent('隐丙'), undefined, A.token);
-  ok('hidden: hidden B and visible A can both search hidden C', searchCByB.results.some((x) => Number(x.accountId) === cId)
-    && searchCByA.results.some((x) => Number(x.accountId) === cId));
+  ok('hidden: hidden B can search hidden C, ordinary A cannot', searchCByB.results.some((x) => Number(x.accountId) === cId)
+    && !searchCByA.results.some((x) => Number(x.accountId) === cId));
 
   const addB = await call('POST', '/api/friends', { accountId: bId }, A.token);
   const reqB = await call('GET', '/api/friends/requests', undefined, B.token);
-  ok('hidden: A can send B a friend request and B sees it',
-    addB.ok === true && addB.pending === true && reqB.requests.some((x) => Number(x.accountId) === aId));
   const addA = await call('POST', '/api/friends', { accountId: aId }, B.token);
-  ok('hidden: B can accept/add A back', addA.ok === true && addA.accepted === true);
-  await call('POST', '/api/friends', { accountId: aId }, C.token);
+  const addC = await call('POST', '/api/friends', { accountId: aId }, C.token);
   const reqA = await call('GET', '/api/friends/requests', undefined, A.token);
-  ok('hidden: hidden C friend request is visible to A', reqA.requests.some((x) => Number(x.accountId) === cId));
-  const apprA = await call('GET', '/api/apprentice/candidates', undefined, A.token);
-  ok('hidden: B appears in apprentice recruit candidates', apprA.prentices.some((x) => Number(x.accountId) === bId));
+  ok('hidden: friend requests are suppressed in both directions',
+    addB.ok === true && addB.suppressed === true && addA.suppressed === true && addC.suppressed === true
+    && reqB.requests.length === 0 && reqA.requests.length === 0,
+    { addB, addA, addC, reqB: reqB.requests.length, reqA: reqA.requests.length });
+
+  const stamp = Date.now();
+  const badgeBefore = await call('GET', '/api/messages/badge', undefined, A.token);
+  db.run('INSERT INTO messages (id,account_id,kind,from_id,from_name,text,payload,created_at) VALUES (?,?,?,?,?,?,?,?)',
+    'old-hidden-message', aId, 'friend_message', bId, '隐乙', '旧消息', '{}', stamp);
+  db.run('INSERT INTO friend_messages (id,to_id,from_id,from_name,text,created_at) VALUES (?,?,?,?,?,?)',
+    'old-hidden-board', aId, bId, '隐乙', '旧留言', stamp);
+  const oldMessages = await call('GET', '/api/messages', undefined, A.token);
+  const oldBoard = await call('GET', '/api/board', undefined, A.token);
+  const oldBadge = await call('GET', '/api/messages/badge', undefined, A.token);
+  ok('hidden: stored messages, board and unread badge exclude hidden senders',
+    !oldMessages.messages.some((m) => m.id === 'old-hidden-message')
+    && !oldBoard.messages.some((m) => m.id === 'old-hidden-board')
+    && oldBadge.total === badgeBefore.total, { messages: oldMessages.messages.length, board: oldBoard.messages.length, before: badgeBefore.total, after: oldBadge.total });
+  db.tx(() => store.runOnSave(aId, ({ save }) => {
+    save.friends = (Array.isArray(save.friends) ? save.friends : []).concat([{ name: '隐乙', accountId: bId, remoteId: bId, level: 30 }]);
+    save.friendMessages = Object.assign({}, save.friendMessages, { '隐乙': [{ text: '旧好友镜像' }] });
+  }));
+  const mirrorState = await call('GET', '/api/state', undefined, A.token);
+  ok('hidden: full save strips hidden friend mirror and friend messages',
+    !(mirrorState.save.friends || []).some((f) => Number(f.accountId || f.remoteId) === bId)
+    && !(mirrorState.save.friendMessages || {})['隐乙']);
 
   db.tx(() => {
     db.run('INSERT OR IGNORE INTO friendships(account_id,friend_id,created_at) VALUES (?,?,?)', aId, bId, Date.now());
@@ -169,15 +195,57 @@ async function main() {
   });
   const friendsA = await call('GET', '/api/friends', undefined, A.token);
   const friendsB = await call('GET', '/api/friends', undefined, B.token);
-  ok('hidden: A sees hidden B in friends; hidden B still sees A and hidden C',
-    friendsA.friends.some((x) => Number(x.accountId) === bId)
+  ok('hidden: visible A does not see hidden B in friends; hidden B still sees A and hidden C',
+    !friendsA.friends.some((x) => Number(x.accountId) === bId)
     && friendsB.friends.some((x) => Number(x.accountId) === aId)
     && friendsB.friends.some((x) => Number(x.accountId) === cId));
+
+  const apprA = await call('GET', '/api/apprentice/candidates', undefined, A.token);
+  const apprB = await call('GET', '/api/apprentice/candidates', undefined, B.token);
+  ok('hidden: recruit candidates follow mutual visibility',
+    !apprA.prentices.some((x) => Number(x.accountId) === bId)
+    && apprB.prentices.some((x) => Number(x.accountId) === cId)
+    && !apprB.prentices.some((x) => Number(x.accountId) === aId),
+    { a: apprA.prentices.map((x) => x.accountId), b: apprB.prentices.map((x) => x.accountId) });
+
+  let boardReadA, boardReadB;
+  try { await call('GET', '/api/board?accountId=' + bId, undefined, A.token); } catch (e) { boardReadA = e.status; }
+  try { boardReadB = await call('GET', '/api/board?accountId=' + aId, undefined, B.token); } catch (e) { boardReadB = e; }
+  ok('hidden: ordinary cannot read hidden board; hidden can read visible board',
+    boardReadA === 404 && boardReadB && boardReadB.ok === true,
+    { boardReadA, boardReadB: boardReadB && boardReadB.ok });
+
+  const aRev = (await call('GET', '/api/state', undefined, A.token)).rev;
+  const bRev = (await call('GET', '/api/state', undefined, B.token)).rev;
+  let sparA, sparB, boardA, boardB;
+  try { await call('POST', '/api/battle', { kind: 'friend', snapshotId: stB.snapshot.id, rev: aRev, idemKey: 'vis-spar-a' }, A.token); } catch (e) { sparA = e.status; }
+  try { require('../server/game/fight').runFriend({ accountId: bId, snapshotId: stA.snapshot.id, rev: bRev, idemKey: 'vis-spar-b' }); } catch (e) { sparB = e.code; }
+  try { await call('POST', '/api/board', { toId: bId, text: '测试' }, A.token); } catch (e) { boardA = e.status; }
+  try { await call('POST', '/api/board', { toId: aId, text: '测试' }, B.token); } catch (e) { boardB = e.status; }
+  ok('hidden: spar and leaving messages are blocked in both directions', sparA === 404 && sparB === 'NOT_FOUND' && boardA === 404 && boardB === 404,
+    { sparA, sparB, boardA, boardB });
+
+  let recruitA, recruitB;
+  try { require('../server/game/fight').runRecruit({ accountId: bId, targetAccountId: aId, rev: bRev, idemKey: 'vis-recruit-b' }); } catch (e) { recruitB = e.code; }
+  try { require('../server/game/fight').runRecruit({ accountId: aId, targetAccountId: bId, rev: aRev, idemKey: 'vis-recruit-a' }); } catch (e) { recruitA = e.code; }
+  ok('hidden: recruit is blocked in both directions', recruitA === 'NOT_FOUND' && recruitB === 'NOT_FOUND', { recruitA, recruitB });
+
+  const oneWay = require('../server/game/one-way');
+  oneWay.setVisiblePair(aId, bId);
+  const pairedSearch = await call('GET', '/api/players?q=' + encodeURIComponent('隐乙'), undefined, A.token);
+  const pairedFriends = await call('GET', '/api/friends', undefined, A.token);
+  const pairedDirect = await call('GET', '/api/fighter?accountId=' + bId, undefined, A.token);
   const friendSpar = await call('POST', '/api/battle', {
-    kind: 'friend', snapshotId: stB.snapshot.id,
-    rev: (await call('GET', '/api/state', undefined, A.token)).rev, idemKey: 'vis-hidden-friend-spar',
+    kind: 'friend', snapshotId: stB.snapshot.id, rev: aRev, idemKey: 'vis-hidden-friend-spar',
   }, A.token);
-  ok('hidden: friend spar with hidden B still works', friendSpar.ok === true);
+  const pairedMessage = await call('POST', '/api/board', { toId: bId, text: '配对可见' }, A.token);
+  ok('hidden: visible pair restores search/list/panel/spar/message',
+    pairedSearch.results.some((x) => Number(x.accountId) === bId)
+    && pairedFriends.friends.some((x) => Number(x.accountId) === bId)
+    && pairedDirect.ok === true && Number(pairedDirect.accountId) === bId
+    && friendSpar.ok === true && pairedMessage.ok === true,
+    { search: pairedSearch.results.length, friends: pairedFriends.friends.length, direct: pairedDirect.ok, spar: friendSpar.ok, board: pairedMessage.ok });
+  oneWay.clearVisiblePair(aId, bId);
 
   // 存档与天梯分数不受隐身影响
   const stB2 = await call('GET', '/api/state', undefined, B.token);

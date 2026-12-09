@@ -507,7 +507,7 @@ function resolveRoomTx(roomId) {
       const out = store.runOnSave(seat.accountId, ({ api: S, save }) => {
         try { apprentice.refreshMasterLevelInto(seat.accountId, save); } catch (_) {}
         return {
-          fighter: fighterFromState({ useProps: false, cheerAccountId: seat.accountId }),
+          fighter: fighterFromState({ useProps: false, cheerAccountId: seat.accountId, accountId: seat.accountId }),
           level: Number(save.level) || 1,
         };
       });

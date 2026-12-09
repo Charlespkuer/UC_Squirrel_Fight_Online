@@ -5444,6 +5444,20 @@
     return { ok: true, id: b.id, uid: b.uid, on: b.on };
   }
 
+  function toggleAllLimited(on) {
+    const run = endless().run;
+    if (!run) return { ok: false };
+    const rows = (run.limited || []).filter((b) => b && D().BUFF_BY_ID[b.id] && !isBrandBuff(D().BUFF_BY_ID[b.id]));
+    const want = on === undefined ? rows.some((b) => b.on === false) : !!on;
+    let skipped = 0;
+    for (const b of rows) {
+      if (D().isBladeId(b.id) && (run.bladeSacrificePending || (!want && b.forced === true))) { skipped++; continue; }
+      b.on = want;
+    }
+    save();
+    return { ok: true, on: want, skipped };
+  }
+
 
   const PICKABLE_DEFENSE = [16, 7];
   const isPickableDefense = (id) => PICKABLE_DEFENSE.indexOf(Number(id)) >= 0;
@@ -5491,18 +5505,16 @@
     if (t === '主动') return true;
     return isPickableDefense(Number(id)) || isPickableCosmos(Number(id));
   }
-  function pickCandidates(kind) {
-    const run = endless().run;
+  function rollPickCandidates(run, kind) {
     if (!run) return [];
     if (kind === 'permBuff') {
 
       const inscriptionId = activeInscriptionId('permBuff', run) || 'C37';
       const pool = (run.permanent || [])
+        .filter((b) => b && inscriptionEligible(b, run, inscriptionId))
         .map((b) => ({ id: b.id, uid: b.uid, buff: D().BUFF_BY_ID[b.id], stacks: b.stacks || 1, free: rowFreeOf(b),
           enchMul: rowEnchMulOf(b), enchants: rowEnchantsOf(b).slice() }))
-        .filter((x) => x.buff && !D().hasTag(x.buff, 'hidden'))
-
-        .filter((x) => inscriptionEligible((run.permanent || []).find((r) => r && Number(r.uid) === Number(x.uid)), run, inscriptionId));
+        .filter((x) => x.buff && !D().hasTag(x.buff, 'hidden'));
       for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
@@ -5565,6 +5577,20 @@
       const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
     }
     return pool.slice(0, 3);
+  }
+
+  function pickCandidates(kind) {
+    const run = endless().run;
+    if (!run) return [];
+    let pending = run.pendingPick && run.pendingPick.kind === kind ? run.pendingPick : null;
+    if (!pending && ['permBuff', 'brandBuff', 'limitedBuff'].indexOf(kind) >= 0) {
+      pending = (Array.isArray(run.deferredPicks) ? run.deferredPicks : []).find((x) => x && x.kind === kind) || null;
+    }
+    if (pending && Array.isArray(pending.candidates)) return pending.candidates;
+    const candidates = rollPickCandidates(run, kind);
+    // 同一次领取只发一付候选；退出重进与读档都不得重新随机。
+    if (pending) { pending.candidates = candidates; save(); }
+    return candidates;
   }
 
   function applyPickBuff(kind, id) {
@@ -7498,7 +7524,7 @@
     previewSettleTickets: (run) => previewSettleTickets(run || endless().run),
     // 联机版：服务端领奖 / 补发成功后回写本机保存的上局战报（只认同一局 id）。
     updateLastSummary,
-    pickChoice, toggleLimited, addBuff, applyInstant, openRestShop,
+    pickChoice, toggleLimited, toggleAllLimited, addBuff, applyInstant, openRestShop,
     shopState, buyShopSlot, buyRetryToken, buyShopHeal, rerollShop, sellBuff, closeShop, giveUp, claimShopEnterCoins,
 
     buyMintSlot, swapMintBuff, rerollMintShop, leaveMintShop,

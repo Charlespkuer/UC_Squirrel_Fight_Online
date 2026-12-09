@@ -4381,10 +4381,10 @@ test('需求95：本轮修复——C33 独立通道 / 锁技能生效 / 烙印�
   S.setWS('weapon', 6, 5);
   S.setWS('skill', 8, 5);
   assert.ok(T.addBuff(T._debugRun('endless'), 'C33').ok, '应当能拿到秘技通神');
-  /* 候选是「洗牌后取 3 个」，单次抽不到 8 是正常的（25% 概率）→ 多次采样再看集合。 */
-  const seen0 = new Set();
-  for (let i = 0; i < 60; i++) for (const x of T.pickCandidatesOf('skill')) seen0.add(x.id);
-  assert.ok(seen0.has(8), '候选里应当有刚学会的主动技 8：' + [...seen0].join(','));
+  /* 同一笔领取的候选固定；主动技 8 是否在首轮三张里不影响后续真实选取。 */
+  const seen0 = T.pickCandidatesOf('skill').map((x) => x.id);
+  assert.ok(seen0.length > 0, '应当有可选取的技能候选：' + seen0.join(','));
+  assert.deepEqual(T.pickCandidatesOf('skill').map((x) => x.id), seen0, '重复打开不能重抽候选');
   const picked = T.applyPickBuff('skill', 8);
   assert.ok(picked.ok, '选取应当成功：' + JSON.stringify(picked));
   const nx0 = T.nextBattle('endless');
@@ -4442,9 +4442,9 @@ test('需求95：本轮修复——C33 独立通道 / 锁技能生效 / 烙印�
   T.debugLoseBuff('C32');
   assert.equal(Object.keys(T._debugRun('endless').weaponBoost || {}).length, 0, '失去 C32 后 weaponBoost 应当清空');
   assert.ok(T.addBuff(T._debugRun('endless'), 'C33').ok, '应当能拿到秘技通神');
-  const seen5 = new Set();
-  for (let i = 0; i < 60; i++) for (const x of T.pickCandidatesOf('skill')) seen5.add(x.id);
-  assert.ok(seen5.has(8), '候选里应当有主动技 8：' + [...seen5].join(','));
+  const seen5 = T.pickCandidatesOf('skill').map((x) => x.id);
+  assert.ok(seen5.length > 0, '应当有可选取的技能候选：' + seen5.join(','));
+  assert.deepEqual(T.pickCandidatesOf('skill').map((x) => x.id), seen5, '再次获得后的候选也必须固定');
   assert.ok(T.applyPickBuff('skill', 8).ok, '选取技能应当成功');
   assert.ok(Object.keys(T._debugRun('endless').skillBoost || {}).length > 0, 'skillBoost 应当已登记');
   T.debugLoseBuff('C33');

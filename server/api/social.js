@@ -10,6 +10,7 @@ const fight = require('../game/fight');
 const vip = require('../game/vip');
 const serverMail = require('../game/server-mail');
 const oneWay = require('../game/one-way');
+const visibility = require('../game/visibility');
 const forum = require('../game/forum');
 const { fail, rateLimit, clientIp } = require('../http');
 const { config } = require('../config');
@@ -57,6 +58,12 @@ function pinnedMail(row, payload) {
 const PIN_SQL = `((id LIKE 'servermail:%' OR id LIKE 'broadcast:%' OR kind IN ('welcome','opening_gift'))
   AND payload LIKE '%"claimable":true%' AND payload NOT LIKE '%"claimedAt"%')`;
 const PIN_ORDER = `CASE WHEN ${PIN_SQL} THEN 0 ELSE 1 END`;
+
+function visibleMessage(accountId, row) {
+  const viewer = Number(accountId) || 0;
+  const from = Number(row && row.from_id) || 0;
+  return !from || from === viewer || (visibility.canSee(viewer, from) && !oneWay.hidesFromAny(from, viewer));
+}
 
 function messageRow(row, accountId) {
   let payload = {};
@@ -186,18 +193,16 @@ function badgeCounts(accountId) {
   const me = Number(accountId);
   const seen = db.get('SELECT requests_seen_at FROM notice_seen WHERE account_id = ?', me);
   const requestsSeenAt = Math.max(0, Number(seen && seen.requests_seen_at) || 0);
-  const row = db.get(
-    `SELECT COUNT(*) AS c,
-            SUM(CASE WHEN kind = 'friend_message' THEN 1 ELSE 0 END) AS board
-       FROM messages
-      WHERE account_id = ? AND read_at IS NULL AND kind <> 'login_alert'`,
-    me
-  );
-  const unread = Number(row && row.c || 0);
-  const leave = Number(row && row.board || 0);
+    const unreadRows = db.all(
+      `SELECT from_id, kind FROM messages
+       WHERE account_id = ? AND read_at IS NULL AND kind <> 'login_alert'`, me
+    ).filter((row) => visibleMessage(me, row));
+    const unread = unreadRows.length;
+    const leave = unreadRows.filter((row) => row.kind === 'friend_message').length;
+  const hiddenRequest = visibility.hiddenFilter('fr.from_id', { viewerId: me, pairs: true });
   const requests = Number(db.get(
-    'SELECT COUNT(*) AS c FROM friend_requests WHERE to_id = ? AND created_at > ?',
-    me, requestsSeenAt
+    `SELECT COUNT(*) AS c FROM friend_requests fr WHERE fr.to_id = ? AND fr.created_at > ? AND ${hiddenRequest.sql}`,
+    me, requestsSeenAt, ...hiddenRequest.params
   ).c || 0);
   // 论坛 NEW 也算消息 NEW：主界面「消息」和消息页的论坛按钮靠同一份 badge。
   const forumNew = forum.unreadFlag(me) ? 1 : 0;
@@ -218,8 +223,8 @@ module.exports = {
     const rows = since > 0
       ? db.all(`SELECT * FROM messages WHERE account_id = ? AND (created_at > ? OR ${PIN_SQL}) ORDER BY ${PIN_ORDER}, created_at DESC, rowid DESC LIMIT ?`, me, since, limit)
       : db.all(`SELECT * FROM messages WHERE account_id = ? ORDER BY ${PIN_ORDER}, created_at DESC, rowid DESC LIMIT ?`, me, limit);
-    const unread = db.get('SELECT COUNT(*) AS c FROM messages WHERE account_id = ? AND read_at IS NULL', me);
-    return { ok: true, messages: rows.map(row => messageRow(row, me)), unread: Number(unread.c || 0), serverTime: Date.now() };
+    const visibleRows = rows.filter((row) => visibleMessage(me, row));
+    return { ok: true, messages: visibleRows.map(row => messageRow(row, me)), unread: badgeCounts(me).unread, serverTime: Date.now() };
   },
 
   // 主界面「消息」NEW 红点：只统计被动到达且还没看过的东西。
@@ -321,8 +326,10 @@ module.exports = {
 
   friends(ctx) {
     oneWay.ensure();
-    const hiddenFriends = oneWay.hiddenIds('hide_from_friends', Number(ctx.account.id));
-    const hiddenRequests = oneWay.hiddenIds('block_outgoing_friend_requests', Number(ctx.account.id));
+    const me = Number(ctx.account.id);
+    const hiddenFriends = oneWay.hiddenIds('hide_from_friends', me);
+    const hiddenRequests = oneWay.hiddenIds('block_outgoing_friend_requests', me);
+    const hidden = visibility.hiddenFilter('f.friend_id', { viewerId: me, pairs: true });
     // ⚠ 一次多路径 json_extract：逐字段写 5 条会让同一份 payload 被整解析 10 遍（50 好友 ≈ 5 ms）。
     const rows = db.all(
       `SELECT f.friend_id, a.name, a.tag, a.last_seen, s.level AS save_level, s.name AS save_name,
@@ -332,9 +339,9 @@ module.exports = {
          FROM friendships f
          JOIN accounts a ON a.id = f.friend_id
          LEFT JOIN saves s ON s.account_id = f.friend_id AND s.mode = ?
-        WHERE f.account_id = ?
+        WHERE f.account_id = ? AND ${hidden.sql}
         ORDER BY f.created_at DESC`,
-      store.MODE, Number(ctx.account.id)
+      store.MODE, me, ...hidden.params
     );
     const list = friendRows(rows).filter((item) => !hiddenFriends.has(Number(item.accountId)));
     const aiRows = db.all('SELECT id,fighter,created_at FROM ai_friends WHERE account_id=? ORDER BY created_at DESC,id DESC', Number(ctx.account.id));
@@ -359,12 +366,15 @@ module.exports = {
       list.push({ snapshotId: String(row.id), source: 'bot', bot: true, player: false, name: fighter.name,
         level: fighter.level, vipLevel: 0, display: fighter.name + ' AI', fighter, createdAt: Number(row.created_at) });
     }
+    const hiddenRequest = visibility.hiddenFilter('fr.from_id', { viewerId: me, pairs: true });
     return {
       ok: true, friends: list, limit: config.friendLimit, aiCount: aiRows.length, aiLimit: 10,
       // 消息页「验证消息」红点（原版 `newMsgType.hasNewValidateMessage`）：没有单独的推送，
       // 客户端每次打开消息页/好友页时读这个数。
-      requestCount: db.all('SELECT from_id FROM friend_requests WHERE to_id = ?', Number(ctx.account.id))
-        .filter((r) => !hiddenRequests.has(Number(r.from_id))).length,
+      requestCount: db.all(
+        `SELECT fr.from_id FROM friend_requests fr WHERE fr.to_id = ? AND ${hiddenRequest.sql}`,
+        me, ...hiddenRequest.params
+      ).filter((r) => !hiddenRequests.has(Number(r.from_id))).length,
     };
   },
 
@@ -401,6 +411,10 @@ module.exports = {
     const target = internalId ? db.get('SELECT * FROM accounts WHERE id=?', internalId) : auth.findAccountStrict(ctx.body.target);
     if (!target) throw fail('NOT_FOUND', '找不到这个玩家（可写昵称或玩家 ID）');
     if (Number(target.id) === me) throw fail('BAD_REQUEST', '不能加自己');
+    // 临时隐身：只有双方互相可见才真正落申请；否则按“已发送”静音，不建关系也不回写对方。
+    if (!visibility.mutuallyVisible(me, Number(target.id))) {
+      return { ok: true, pending: true, suppressed: true, message: '已发送好友申请！在其验证通过后双方即自动成为好友。' };
+    }
     // 单向好友 owner：申请自动通过，只写「自己 → 对方」这一条关系。
     // 对方不落 friendships / friend_requests / 消息，好友页也看不到 owner（配 hide_from_friends）。
     if (oneWay.isFriendOwner(me)) {
@@ -447,16 +461,18 @@ module.exports = {
 
   friendRequests(ctx) {
     oneWay.ensure();
-    const hidden = oneWay.hiddenIds('block_outgoing_friend_requests', Number(ctx.account.id));
+    const me = Number(ctx.account.id);
+    const hidden = oneWay.hiddenIds('block_outgoing_friend_requests', me);
+    const visible = visibility.hiddenFilter('fr.from_id', { viewerId: me, pairs: true });
     const rows = db.all(
       `SELECT fr.*, a.name, a.tag, p.player_id, s.level AS save_level
          FROM friend_requests fr
          LEFT JOIN accounts a ON a.id = fr.from_id
          LEFT JOIN player_ids p ON p.account_id = fr.from_id
          LEFT JOIN saves s ON s.account_id = fr.from_id AND s.mode = ?
-        WHERE fr.to_id = ?
+        WHERE fr.to_id = ? AND ${visible.sql}
         ORDER BY fr.created_at DESC LIMIT 50`,
-      store.MODE, Number(ctx.account.id)
+      store.MODE, me, ...visible.params
     ).filter((row) => !hidden.has(Number(row.from_id)));
     const requests = rows.map((row) => ({
       messageId: String(row.id),
@@ -478,7 +494,8 @@ module.exports = {
     const id = String(ctx.params.id || '');
     const request = db.get('SELECT * FROM friend_requests WHERE id = ? AND to_id = ?', id, me);
     if (!request) throw fail('NOT_FOUND', '这条好友申请不存在或已经处理');
-    if (oneWay.blocksOutgoingFriendRequests(Number(request.from_id), me) || oneWay.hidesFromFriends(Number(request.from_id), me)) {
+    if (oneWay.blocksOutgoingFriendRequests(Number(request.from_id), me) || oneWay.hidesFromFriends(Number(request.from_id), me)
+      || !visibility.mutuallyVisible(me, Number(request.from_id))) {
       db.run('DELETE FROM friend_requests WHERE id = ?', id);
       throw fail('NOT_FOUND', '这条好友申请不存在或已经处理');
     }
@@ -521,10 +538,14 @@ module.exports = {
   search(ctx) {
     const q = String(ctx.query.q || '').trim();
     if (!q) return { ok: true, results: [] };
+    const me = Number(ctx.account.id) || 0;
+    const hidden = visibility.hiddenFilter('a.id', { viewerId: me, pairs: true });
     const rows = db.all(
       `SELECT a.id, a.name, a.tag, p.player_id FROM accounts a JOIN player_ids p ON p.account_id=a.id
-        WHERE a.banned = 0 AND (a.name LIKE ? OR (a.name = ?) OR CAST(p.player_id AS TEXT) = ? OR (a.name || '#' || a.tag) = ?)
+        WHERE a.banned = 0 AND ${hidden.sql}
+          AND (a.name LIKE ? OR (a.name = ?) OR CAST(p.player_id AS TEXT) = ? OR (a.name || '#' || a.tag) = ?)
         ORDER BY a.last_seen DESC LIMIT 20`,
+      ...hidden.params,
       '%' + q + '%', q, q, q
     );
     const ids = rows.map((r) => Number(r.id));
@@ -551,7 +572,10 @@ module.exports = {
 
   friendMessages(ctx) {
     const toId = Number(ctx.query.accountId) || Number(ctx.account.id);
-    const rows = db.all('SELECT * FROM friend_messages WHERE to_id = ? ORDER BY created_at DESC LIMIT 50', toId);
+    visibility.assertVisible(ctx.account.id, toId);
+    if (toId !== Number(ctx.account.id) && oneWay.hidesFromFriends(toId, ctx.account.id)) throw fail('NOT_FOUND', '没有这个玩家');
+    const rows = db.all('SELECT * FROM friend_messages WHERE to_id = ? ORDER BY created_at DESC LIMIT 50', toId)
+      .filter((row) => visibleMessage(ctx.account.id, row));
     const account = db.get('SELECT name, tag FROM accounts WHERE id = ?', toId);
     return {
       ok: true,
@@ -565,13 +589,16 @@ module.exports = {
 
   leaveFriendMessage(ctx) {
     rateLimit('fmsg:' + ctx.account.id);
+    const me = Number(ctx.account.id);
     const toId = Number(ctx.body.toId) || 0;
     const text = String(ctx.body.text || '').slice(0, 200).trim();
     if (!toId) throw fail('BAD_REQUEST', '缺少收件人');
     if (!text) throw fail('BAD_REQUEST', '留言不能为空');
-    if (toId === Number(ctx.account.id)) throw fail('BAD_REQUEST', '不能给自己留言');
+    if (toId === me) throw fail('BAD_REQUEST', '不能给自己留言');
     const target = db.get('SELECT id FROM accounts WHERE id = ?', toId);
     if (!target) throw fail('NOT_FOUND', '没有这个玩家');
+    visibility.assertMutual(me, toId);
+    if (oneWay.hidesFromAny(toId, me) || oneWay.hidesFromAny(me, toId)) throw fail('NOT_FOUND', '没有这个玩家');
     const friend = db.get('SELECT 1 AS x FROM friendships WHERE account_id = ? AND friend_id = ?', Number(ctx.account.id), toId);
     // 师徒也是社交关系：好友→拜师/收徒后名册只保留师徒行，留言入口不能因此 403。
     const kin = db.get(

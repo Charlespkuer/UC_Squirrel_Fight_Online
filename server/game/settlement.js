@@ -92,8 +92,7 @@ function weekEndKey(week) {
 // 换周前按旧周实时数据算一份“周日 23:59 的最终名次”；不能复用 `divisionRows()`，
 // 它一进来就先 `ensureBots()`，会把人机分数先重置成新周。
 function finalRows(week, division, includeHidden) {
-  const hiddenSql = visibility.hiddenSqlFor('r.account_id', includeHidden);
-  const hiddenParams = visibility.hiddenParamsFor(includeHidden);
+  const hidden = visibility.hiddenFilter('r.account_id', { includeHidden });
   const players = db.all(
     `SELECT r.account_id, r.score, r.wins, r.losses, a.name, a.tag, sv.level
        FROM ratings r
@@ -102,8 +101,8 @@ function finalRows(week, division, includeHidden) {
       WHERE r.season = ? AND a.banned = 0
         AND sv.level BETWEEN ? AND ?
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = r.account_id)
-        AND ${hiddenSql}`,
-    week, division.lo, division.hi, ...hiddenParams
+        AND ${hidden.sql}`,
+    week, division.lo, division.hi, ...hidden.params
   );
   const rows = players.map((r) => ({
     bot: false, botId: '', accountId: Number(r.account_id), name: String(r.name),
@@ -188,7 +187,7 @@ const WEEK_RATE_MIN_BATTLES = 100;
 // 换周前抓「每段前 10」：只算真人，排除隐身 / 开发者 / 模拟号 / 封禁；按积分→胜场→账号号排序。
 // 必须先读后写：在换周那笔 DELETE 之前调用，结果同时用于积分快照与论坛周报。
 function weekTopRows(week) {
-  const now = Date.now();
+  const hidden = visibility.hiddenFilter('r.account_id', {});
   const rows = db.all(
     `SELECT r.account_id, r.score, r.wins, a.name, sv.level
        FROM ratings r
@@ -198,9 +197,9 @@ function weekTopRows(week) {
         AND a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = r.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = r.account_id)
-        AND ${visibility.notHiddenSql('r.account_id')}
+        AND ${hidden.sql}
       ORDER BY r.score DESC, r.wins DESC, r.account_id ASC`,
-    String(week), now
+    String(week), ...hidden.params
   );
   const grouped = new Map();
   for (const row of rows) {
@@ -283,6 +282,7 @@ function safeWeekBoard(label, fn, fallback) {
 // 等级榜同级按存档更新时间（≈最近活跃）再按账号号，避免每次都是同一批人。
 function weekPlayerBoard(week) {
   const now = Date.now();
+  const hidden = visibility.hiddenFilter('s.account_id', {});
   const total = countPlayerAccounts();
   const prevWeek = previousWeekKey(week);
   let previous = 0, known = false;
@@ -305,10 +305,10 @@ function weekPlayerBoard(week) {
         AND a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = s.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = s.account_id)
-        AND NOT EXISTS (SELECT 1 FROM hidden_accounts h WHERE h.account_id = s.account_id AND h.hidden_until > ?)
+        AND ${hidden.sql}
       ORDER BY s.level DESC, s.updated_at DESC, s.account_id ASC
       LIMIT 10`,
-    now
+    ...hidden.params
   ).map((row, i) => ({
     rank: i + 1, accountId: Number(row.account_id), name: String(row.name), level: Math.max(1, Number(row.level) || 1),
   }));
@@ -326,6 +326,7 @@ function weekPlayerBoard(week) {
 // 只认 `battle`（不含练功木桩），胜率分母与分子同源，避免两个统计口径对不上。
 function weekBattleBoard(week) {
   const end = weekEndKey(week);
+  const hidden = visibility.hiddenFilter('x.account_id', {});
   const rows = db.all(
     `SELECT x.account_id, x.battles, x.wins, a.name, sv.level
        FROM (
@@ -341,8 +342,8 @@ function weekBattleBoard(week) {
       WHERE a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = x.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = x.account_id)
-        AND ${visibility.notHiddenSql('x.account_id')}`,
-    String(week), end, Date.now()
+        AND ${hidden.sql}`,
+    String(week), end, ...hidden.params
   );
   const players = rows.map((row) => {
     const battles = Math.max(0, Number(row.battles) || 0);
@@ -363,6 +364,7 @@ function weekBattleBoard(week) {
 
 function weekLotteryBoard(week) {
   const end = weekEndKey(week);
+  const hidden = visibility.hiddenFilter('d.account_id', {});
   return db.all(
     `SELECT d.account_id, SUM(d.count) AS draws, a.name, sv.level
        FROM daily_counts d
@@ -372,12 +374,12 @@ function weekLotteryBoard(week) {
         AND a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = d.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts v WHERE v.account_id = d.account_id)
-        AND ${visibility.notHiddenSql('d.account_id')}
+        AND ${hidden.sql}
       GROUP BY d.account_id
       HAVING SUM(d.count) > 0
       ORDER BY draws DESC, d.account_id ASC
       LIMIT 3`,
-    String(week), end, Date.now()
+    String(week), end, ...hidden.params
   ).map((row, i) => ({
     rank: i + 1, accountId: Number(row.account_id), name: String(row.name),
     level: Math.max(1, Number(row.level) || 1), draws: Math.max(0, Number(row.draws) || 0),
@@ -387,6 +389,7 @@ function weekLotteryBoard(week) {
 // 无尽塔最高层：优先取 `tower_bests`（结算时落库），旧账号再回退到 `towerWeek.runs` 里留存的对局。
 // 对局过程只在本机，服务端能看到的只有结算提交的层数；`towerWeek.runs` 只留最近 32 局。
 function weekTowerBoard() {
+  const hidden = visibility.hiddenFilter('s.account_id', {});
   const rows = db.all(
     `SELECT s.account_id, s.level, s.updated_at, s.payload, a.name, tb.best_layer AS stored_best
        FROM saves s
@@ -396,8 +399,8 @@ function weekTowerBoard() {
         AND a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = s.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = s.account_id)
-        AND ${visibility.notHiddenSql('s.account_id')}`,
-    Date.now()
+        AND ${hidden.sql}`,
+    ...hidden.params
   );
   const players = [];
   for (const row of rows) {
@@ -433,6 +436,7 @@ function towerBestTop10() {
 
 // 对局由客户端结算，服务端只保证去重和按收到的周统计，数值不可独立复算。
 function towerWeekBoards(week) {
+  const hidden = visibility.hiddenFilter('r.account_id', {});
   const rows = db.all(
     `SELECT r.*, s.level, s.payload, a.name FROM tower_run_results r
        JOIN saves s ON s.account_id = r.account_id AND s.mode = 'classic'
@@ -440,8 +444,8 @@ function towerWeekBoards(week) {
       WHERE r.week = ? AND a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = r.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = r.account_id)
-        AND ${visibility.notHiddenSql('r.account_id')}`,
-    String(week), Date.now()
+        AND ${hidden.sql}`,
+    String(week), ...hidden.params
   );
   const players = new Map();
   for (const row of rows) {
@@ -793,8 +797,9 @@ function divisionRows(division, viewerAccountId) {
   const cacheKey = w + '|' + String(d.key) + '|' + (viewerHidden ? 1 : 0);
   const cached = divisionCache.get(cacheKey);
   if (cached && Date.now() - cached.at < DIVISION_TTL_MS) return cached.rows;
-  const hiddenSql = visibility.hiddenSqlFor('r.account_id', viewerHidden);
-  const hiddenParams = visibility.hiddenParamsFor(viewerHidden);
+  const hidden = visibility.hiddenFilter('r.account_id', {
+    viewerId: viewerAccountId, includeHidden: viewerHidden,
+  });
   const players = db.all(
     `SELECT r.account_id, r.score, r.wins, r.losses, a.name, a.tag, sv.level
        FROM ratings r
@@ -803,8 +808,8 @@ function divisionRows(division, viewerAccountId) {
       WHERE r.season = ? AND a.banned = 0
         AND sv.level BETWEEN ? AND ?
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = r.account_id)
-        AND ${hiddenSql}`,
-    w, d.lo, d.hi, ...hiddenParams
+        AND ${hidden.sql}`,
+    w, d.lo, d.hi, ...hidden.params
   );
   const rows = players.map((r) => ({
     bot: false, botId: '', accountId: Number(r.account_id), name: String(r.name),

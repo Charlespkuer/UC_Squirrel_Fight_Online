@@ -936,6 +936,12 @@
     idle: 'rest', common: 'common_attack', skill: 'skill_attack', hit: 'hitMe',
     dodge: 'runAround', back: 'runBack', die: 'die', win: 'win', counter: 'beatBack',
   };
+  const DODGE_TEXT_SYM = '6431';
+  const DODGE_TEXT_POSE = [
+    { y: 4.75, opacity: 0.140625 },
+    { y: -17.75, opacity: 0.5703125 },
+    { y: -40.25, opacity: 1 },
+  ];
 
   const NPC_HIT_FRAME = {
     tl_common_attack: 6, tl_skill_attack: 10,
@@ -954,6 +960,18 @@
   function npcEffectName(npc, key) {
     if (!npc || npc === 'wood') return null;
     return npc + '_effect_' + key;
+  }
+  async function playNpcDodgeEffect(holder) {
+    const clip = holder && holder.attachChild ? holder.attachChild(DODGE_TEXT_SYM, 1, 'npcDodge') : null;
+    if (!clip) return;
+    await playClip(clip, { onFrame: (n) => {
+      const pose = DODGE_TEXT_POSE[Math.min(DODGE_TEXT_POSE.length - 1, n - 1)];
+      if (clip.setExtraTransform) clip.setExtraTransform('matrix(1.66,0,0,1.66,' + (138.2 - n * 2.45) + ',' + pose.y + ')');
+      if (clip.g && clip.g.style) clip.g.style.opacity = String(pose.opacity);
+    } });
+    await wait(200);
+    if (clip.destroy) clip.destroy();
+    else if (clip.g && clip.g.parentNode) clip.g.parentNode.removeChild(clip.g);
   }
   // 图集动画这一帧该画哪一张。
   // 三侠的待机/攻击/受击都走这条路径，玩家看到的就是“回合开始（或新动作起手）
@@ -1335,11 +1353,13 @@
         const h = hooks || {};
         const dodge = !!(r && r.dodge);
         const name = npcAnimName(npcType, dodge ? 'dodge' : 'hit');
-        effect(dodge ? 'runAround' : 'hitMe');
+        const dodgeEffect = dodge ? playNpcDodgeEffect(holder) : null;
+        if (!dodge) effect('hitMe');
         let backed = false;
         const frames = Engine.anim(name) || [];
         const backAt = Math.max(1, frames.length - 1);
         await play(name, { onFrame: (n) => { if (!backed && n >= backAt) { backed = true; if (h.back) h.back(); } } });
+        if (dodgeEffect) await dodgeEffect;
         if (!backed && h.back && live && !live.skipped) h.back();
       },
       async attackBack(hooks) {
@@ -1419,10 +1439,12 @@
         const h = hooks || {};
         npcPause(api);
         if (r && r.dodge) {
+          const dodgeEffect = playNpcDodgeEffect(holder);
           npcPose(api, { dx: -24, dy: 0, rotate: -5 });
           await wait(110);
           npcPose(api, { dx: -34, dy: 0, rotate: -7 });
           await wait(120);
+          await dodgeEffect;
         } else {
           for (let i = 0; i < 4; i++) {
             npcPose(api, { dx: i % 2 ? 5 : -5, dy: i % 2 ? 1 : -1, rotate: i % 2 ? 2 : -2 });

@@ -5,7 +5,20 @@
 
 const runtime = require('./runtime');
 const cheer = require('./cheer');
+const oneWay = require('./one-way');
+const visibility = require('./visibility');
 const nickname = require('../../js/nickname');
+
+function masterLevelOf(save, accountId) {
+  const master = save && save.master;
+  if (!master) return 0;
+  const level = Math.max(0, Number(master.level) || 0);
+  const masterId = master.bot ? 0 : Number(master.accountId) || 0;
+  if (!masterId) return level;
+  const viewer = Number(accountId) || 0;
+  if (!viewer || oneWay.hidesFromPrentices(masterId, viewer) || !visibility.canSee(viewer, masterId)) return 0;
+  return level;
+}
 
 function State() { return globalThis.State; }
 
@@ -35,7 +48,7 @@ function fighterFromState(opts) {
     skills: (S.mySkills() || []).map((x) => ({ id: x.id, level: x.level })),
     gears: S.normalizeFoeGears(usedGears),
     effects: S.equipmentEffects(),
-    masterLevel: s.master ? Math.max(0, Number(s.master.level) || 0) : 0,
+    masterLevel: masterLevelOf(s, o.accountId),
     npcType: o.npcType || null,
     isPrentice: o.isPrentice === true,
   };

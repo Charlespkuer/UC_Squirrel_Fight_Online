@@ -35,7 +35,8 @@ module.exports = {
     const payload = init.payload;
     /* 只把实时师徒面板写进这次响应，不落库：客户端打开关卡确认页时就能看到
      * 徒弟当前等级；真正写师父存档镜像是关卡/征战开打时由 applyPrenticeStatsInto 做。 */
-    try { apprentice.applyPrenticeStatsInto(payload, apprentice.livePrenticeStats(accountId)); } catch (_) {}
+    try { apprentice.applyPrenticeStatsInto(payload, apprentice.livePrenticeStats(accountId), accountId); } catch (_) {}
+    visibility.filterFriendMirrors(payload, accountId);
     // 服务端奖励邮件（开服奖励等，见 server/game/server-mail.js）：等级到了就补投一封待领取邮件。
     // 投递幂等；模板写错或道具表异常都不能把登录带崩，只记一条警告。
     try { serverMail.deliver(accountId, payload.level); } catch (e) {

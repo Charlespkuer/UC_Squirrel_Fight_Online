@@ -66,7 +66,7 @@ function ensureCurrent(accountId, mode, source) {
     const st = globalThis.State && globalThis.State.state ? globalThis.State.state() : null;
     if (st) require('./apprentice').refreshMasterLevelInto(accountId, st);
   } catch (_) {}
-  try { fighter = fighterFromState({ useProps: false }); } catch (_) { return { snapshot: null, created: false, revision: 0 }; }
+  try { fighter = fighterFromState({ useProps: false, accountId }); } catch (_) { return { snapshot: null, created: false, revision: 0 }; }
   const level = Math.max(1, Math.round(Number(fighter.level) || 1));
   const fp = fighterFingerprint(fighter);
   const current = currentSnapshot(accountId, m);
@@ -130,9 +130,8 @@ function candidates(mode, opts) {
   const hi = o.maxLevel != null ? Math.min(90, Number(o.maxLevel)) : level + levelSpread;
   const recent = (o.recentIds || []).map(Number).filter(Boolean);
   const idleCut = Date.now() - config.opponentIdleDays * 86400000;
-  const viewerHidden = o.viewerHidden != null ? !!o.viewerHidden : visibility.isHidden(selfId);
-  const params = [m, selfId, lo, hi, idleCut, o.includeInactiveSimulated ? 1 : 0];
-  if (!viewerHidden) params.push(Date.now());
+  const hidden = visibility.hiddenFilter('b.account_id', { viewerId: selfId });
+  const params = [o.week || o.season || '', m, selfId, lo, hi, idleCut, o.includeInactiveSimulated ? 1 : 0, ...hidden.params];
 
   let sql = `SELECT b.id, b.account_id, b.level, b.revision,
                     a.name AS acc_name, a.tag AS acc_tag, a.last_seen AS acc_last,
@@ -149,9 +148,7 @@ function candidates(mode, opts) {
                AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = b.account_id)
                AND (a.last_seen >= ? OR (? = 1 AND EXISTS
                    (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = a.id)))
-               AND ${visibility.hiddenSqlFor('b.account_id', viewerHidden)}`;
-  // 参数顺序按 SQL 里出现的先后：week 在最前面（LEFT JOIN 条件），然后 mode/self/level/levelCut。
-  params.unshift(o.week || o.season || '');
+               AND ${hidden.sql}`;
   const rows = db.all(sql, ...params);
   const list = rows.map((row) => ({
     snapshotId: String(row.id),
@@ -171,18 +168,17 @@ function candidates(mode, opts) {
 
 function historical(mode, opts) {
   const o = opts || {};
-  const viewerHidden = o.viewerHidden != null ? !!o.viewerHidden : visibility.isHidden(o.excludeAccountId);
+  const hidden = visibility.hiddenFilter('b.account_id', { viewerId: o.excludeAccountId });
   const params = [mode || 'classic', Number(o.excludeAccountId || 0), Number(o.minLevel || 1), Number(o.maxLevel || 90),
-    Date.now() - config.opponentIdleDays * 86400000, o.includeInactiveSimulated ? 1 : 0];
-  if (!viewerHidden) params.push(Date.now());
-  params.push(Number(o.limit || 10));
+    Date.now() - config.opponentIdleDays * 86400000, o.includeInactiveSimulated ? 1 : 0,
+    ...hidden.params, Number(o.limit || 10)];
   const rows = db.all(
     `SELECT b.id, b.account_id, b.level, a.name AS acc_name, a.tag AS acc_tag FROM battle_snapshots b
      JOIN accounts a ON a.id = b.account_id
       WHERE b.mode = ? AND b.is_current = 0 AND b.account_id <> ? AND b.level BETWEEN ? AND ? AND a.banned = 0
         AND (a.last_seen >= ? OR (? = 1 AND EXISTS
             (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = a.id)))
-        AND ${visibility.hiddenSqlFor('b.account_id', viewerHidden)}
+        AND ${hidden.sql}
      ORDER BY b.created_at DESC LIMIT ?`,
     ...params
   );

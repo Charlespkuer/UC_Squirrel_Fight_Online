@@ -2355,8 +2355,8 @@
       const g = byType[i];
 
       stopAt(tab, g ? 1 : 2);
-      const set = (name, str) => { const c = clipOf(tab, name); if (c && t) t.setText(c, str == null ? '' : String(str)); };
-      set('t_name', g ? gearName(g) : '');
+      const set = (name, str, opts) => { const c = clipOf(tab, name); if (c && t) t.setText(c, str == null ? '' : String(str), opts); };
+      set('t_name', g ? gearName(g) : '', { noClip: true });
       set('t_base', baseText(i, g));
       set('t_addr', addrText(g));
       set('stone', gemText(g));
@@ -2412,29 +2412,21 @@
   };
 
   const FRIEND_GEAR_ICON_DX = 5.4;
-  // 装备名居中挂在图标卡面正上方：字段本身是左对齐，按 c1 的实测中心改 text-anchor。
-  // 最小 DOM / 屏外挂载时 rect 全为 0，此时保持原样，不能把 x 算成 0。
-  // 重复 fill（再次点「查看装备」）会再进来一次：用 getScreenCTM 把 x 精确换到舞台坐标，
-  // 已居中（dx < 0.02）就直接返回，避免每次 fill 漂一点点。
+  // 装备名与图标在同一 SVG 坐标系内对齐，只写绝对 x，重复 fill 不累积偏移。
+  // 不用屏幕矩阵：安卓 WebView 对祖先 CSS 缩放的屏幕坐标换算不一致。
   function centerTextOverSlot(tab, nodes, field) {
     const slot = clipOf(tab, field);
     const sg = slot && (slot.g || slot);
     const first = nodes[0];
-    const svg = first && first.ownerSVGElement;
-    if (!sg || !svg || typeof sg.getBoundingClientRect !== 'function') return;
-    if (typeof first.getScreenCTM !== 'function') return;
-    const sr = svg.getBoundingClientRect();
-    const ir = sg.getBoundingClientRect();
-    const m = first.getScreenCTM();
-    if (!(sr.width > 0) || !(ir.width > 0) || !m || !m.a) return;
-    const vb = String(svg.getAttribute('viewBox') || '0 0 320 196').split(/\s+/).map(Number);
-    const k = sr.width / (vb[2] || 320);
-    const cx = (ir.left + ir.width / 2 - sr.left) / k;
-    const x0 = Number(first.getAttribute('x')) || 0;
-    const dx = cx - (m.a * x0 + m.e - sr.left) / k;
-    if (String(first.getAttribute('text-anchor') || 'start') === 'middle' && Math.abs(dx) < 0.02) return;
-    // dx 是舞台单位；字段局部单位 = 舞台单位 / (m.a/k)。
-    const x = Math.round((x0 + dx * k / m.a) * 100) / 100;
+    if (!sg || !first || !sg.getBBox || !sg.getCTM || !first.getCTM) return;
+    let box, transform;
+    try {
+      box = sg.getBBox();
+      transform = first.getCTM().inverse().multiply(sg.getCTM());
+    } catch (e) { return; }
+    if (!box || !(box.width > 0) || !transform) return;
+    const x = Math.round((transform.a * (box.x + box.width / 2) + transform.c * (box.y + box.height / 2) + transform.e) * 100) / 100;
+    if (!Number.isFinite(x)) return;
     for (const n of nodes) {
       n.setAttribute('text-anchor', 'middle');
       n.setAttribute('x', String(x));

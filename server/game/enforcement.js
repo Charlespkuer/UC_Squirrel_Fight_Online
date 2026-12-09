@@ -5,6 +5,7 @@
 // 测试号（dev/sim/hidden）不参与自动处置；手动解封见 server/admin-enforcement.js。
 
 const db = require('../db');
+const visibility = require('./visibility');
 
 const QQ_GROUP = process.env.ENFORCEMENT_QQ_GROUP || '1128710765';
 const ENABLED = process.env.ENFORCEMENT_ENABLED !== '0';
@@ -92,7 +93,7 @@ function excludedIds(at) {
   const ids = new Set();
   for (const r of db.all('SELECT account_id FROM dev_accounts')) ids.add(Number(r.account_id));
   for (const r of db.all('SELECT account_id FROM simulated_accounts')) ids.add(Number(r.account_id));
-  for (const r of db.all('SELECT account_id FROM hidden_accounts WHERE hidden_until > ?', at)) ids.add(Number(r.account_id));
+  for (const id of visibility.hiddenIdsAt(at)) ids.add(id);
   return ids;
 }
 function writeWatch(accountId, risk, at) {
@@ -198,10 +199,11 @@ function evaluate(at) {
     WHERE ai.ip <> '' AND b.id <> ai.account_id
     GROUP BY ai.account_id`)
     .map((r) => [Number(r.account_id), Number(r.n) || 0]));
+  const hidden = visibility.hiddenFilter('a.id', {});
   const accounts = db.all(`SELECT a.id,a.name,a.tag,a.banned,a.created_at FROM accounts a
     WHERE a.banned = 0 AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id=a.id)
       AND NOT EXISTS (SELECT 1 FROM simulated_accounts s WHERE s.account_id=a.id)
-      AND NOT EXISTS (SELECT 1 FROM hidden_accounts h WHERE h.account_id=a.id AND h.hidden_until > ?)`, at);
+      AND ${hidden.sql}`, ...hidden.params);
   const out = [];
   for (const a of accounts) {
     const id = Number(a.id);

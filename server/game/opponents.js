@@ -84,8 +84,7 @@ function resolve(id, owner, kind) {
   }
   if (value.owner !== Number(owner)) throw error('FORBIDDEN', '这个对手不属于当前账号');
   if (kind && value.kind !== kind) throw error('BAD_REQUEST', '对手用途不匹配，请刷新列表');
-  if (value.accountId && Number(value.accountId) !== Number(owner)
-    && visibility.isHidden(value.accountId) && !visibility.isHidden(owner))
+  if (value.accountId && !visibility.canSee(owner, value.accountId))
     throw error('NOT_FOUND', '对手不可挑战');
   return { ...value, fighter: fighterFromSnapshot(value.fighter), public: describe(value, false) };
 }
@@ -97,7 +96,7 @@ function resolveSnapshotRef(id, owner, meLevel, kind) {
   if (Number(snap.accountId) === Number(owner)) throw error('BAD_REQUEST', '不能挑战自己的快照');
   const acc = db.get('SELECT name, tag, banned FROM accounts WHERE id = ?', Number(snap.accountId));
   if (!acc || Number(acc.banned)) throw error('NOT_FOUND', '对手不可挑战');
-  if (visibility.isHidden(snap.accountId) && !visibility.isHidden(owner)) throw error('NOT_FOUND', '对手不可挑战');
+  if (!visibility.canSee(owner, snap.accountId)) throw error('NOT_FOUND', '对手不可挑战');
   const level = Number(snap.level) || 0;
   if (meLevel && Math.abs(level - Number(meLevel)) > config.opponentLevelSpread)
     throw error('BAD_REQUEST', '对手快照不在匹配范围，请刷新列表');
@@ -122,10 +121,10 @@ function resolveTarget(id, owner, kind, meLevel) {
 }
 
 function randomPlayers(owner, level, excluded, bounds) {
-  const viewerHidden = visibility.isHidden(owner);
+  const hidden = visibility.hiddenFilter('b.account_id', { viewerId: owner });
   const params = [Number(owner), Math.max(1, bounds ? bounds.minLevel : level-config.opponentLevelSpread),
-    Math.min(90, bounds ? bounds.maxLevel : level+config.opponentLevelSpread), Date.now()-config.opponentIdleDays*86400000];
-  if (!viewerHidden) params.push(Date.now());
+    Math.min(90, bounds ? bounds.maxLevel : level+config.opponentLevelSpread), Date.now()-config.opponentIdleDays*86400000,
+    ...hidden.params];
   const rows = db.all(`SELECT b.id,b.account_id,b.level,b.revision,b.is_current,a.name,a.tag,
       sv.vip_level AS vip_level, sv.vip_until AS vip_until
     FROM battle_snapshots b JOIN accounts a ON a.id=b.account_id
@@ -134,7 +133,7 @@ function randomPlayers(owner, level, excluded, bounds) {
       AND b.revision = (SELECT MAX(x.revision) FROM battle_snapshots x
         WHERE x.account_id=b.account_id AND x.mode=b.mode AND x.level=b.level)
       AND (a.last_seen>=? OR EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id=a.id))
-      AND ${visibility.hiddenSqlFor('b.account_id', viewerHidden)}
+      AND ${hidden.sql}
     ORDER BY b.account_id,b.level`,
     ...params);
   const groups = new Map(), banned = new Set(excluded.map(Number));

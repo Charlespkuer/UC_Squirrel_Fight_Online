@@ -10,6 +10,7 @@ const snapshots = require('./snapshot');
 const vip = require('./vip');
 const cheer = require('./cheer');
 const oneWay = require('./one-way');
+const visibility = require('./visibility');
 const { fighterFromSnapshot, fighterFromState } = require('./fighter');
 const { config, localDate } = require('../config');
 
@@ -43,7 +44,7 @@ function rowsForMaster(masterId) {
      WHERE ap.master_id = ? AND ap.status = ?
      ORDER BY ap.since, ap.prentice_id`,
     Number(masterId), ACTIVE
-  ).filter((row) => !hidden.has(Number(row.prentice_id)));
+  ).filter((row) => !hidden.has(Number(row.prentice_id)) && visibility.canSee(masterId, row.prentice_id));
 }
 function accountOf(accountId) {
   return db.get('SELECT id,name,tag,banned FROM accounts WHERE id = ?', Number(accountId));
@@ -91,7 +92,7 @@ function liveFighterOfAccount(accountId, save) {
   if (!data) return fighterOfAccount(accountId);
   try {
     // 只取面板：不要走 withState 的 export/parse（整档序列化，师徒页一次要算好几个）。
-    return runtime.withStateRead(data, () => fighterFromState({ useProps: false })) || fighterOfAccount(accountId);
+    return runtime.withStateRead(data, () => fighterFromState({ useProps: false, accountId })) || fighterOfAccount(accountId);
   } catch (_) {
     return fighterOfAccount(accountId);
   }
@@ -115,17 +116,58 @@ function livePrenticeStats(masterId) {
   return out;
 }
 
+// 有 active 师徒行、但师父当前看不见的徒弟（临时/单向隐身）。这些行必须从
+// `save.prentices` 镜像里摘掉，否则关卡 `stagePrentice()` 仍会把隐身徒弟派上场。
+function hiddenPrenticeIds(masterId, save) {
+  const visible = new Set(rowsForMaster(masterId).map((row) => Number(row.prentice_id)));
+  const oneWayHidden = oneWay.hiddenIds('hide_from_master', Number(masterId));
+  const out = new Set();
+  for (const row of db.all('SELECT prentice_id FROM apprenticeships WHERE master_id = ? AND status = ?',
+    Number(masterId), ACTIVE)) {
+    const id = Number(row.prentice_id);
+    if (id > 0 && !visible.has(id)) out.add(id);
+  }
+  // 解除关系后的旧镜像也按当前账号可见性过滤，不能继续进关卡。
+  for (const row of (save && Array.isArray(save.prentices) ? save.prentices : [])) {
+    const id = Number(row && (row.realId || row.accountId)) || 0;
+    if (id > 0 && (oneWayHidden.has(id) || !visibility.canSee(masterId, id))) out.add(id);
+  }
+  return out;
+}
+
 const MIRROR_STAT_KEYS = ['name', 'level', 'power', 'agility', 'speed', 'hp', 'weapons', 'skills', 'gears', 'tag'];
-function applyPrenticeStatsInto(save, statsById) {
-  if (!save || !statsById || !statsById.size) return false;
-  if (!Array.isArray(save.prentices)) save.prentices = [];
+function applyPrenticeStatsInto(save, statsById, masterId) {
+  if (!save) return false;
+  const visibleStats = statsById || new Map();
   let changed = false;
+  if (masterId) {
+    const master = save.master;
+    const masterAccountId = master && !master.bot ? Number(master.accountId) || 0 : 0;
+    if (masterAccountId > 0 && (oneWay.hidesFromPrentices(masterAccountId, masterId)
+      || !visibility.canSee(masterId, masterAccountId))) {
+      save.master = null;
+      changed = true;
+    }
+    const hidden = hiddenPrenticeIds(masterId, save);
+    if (hidden.size) {
+      const list = Array.isArray(save.prentices) ? save.prentices : [];
+      const next = list.filter((p) => {
+        const id = Number(p && (p.realId || p.accountId)) || 0;
+        return !id || !hidden.has(id);
+      });
+      if (next.length !== list.length) {
+        save.prentices = next;
+        changed = true;
+      }
+    }
+  }
+  if (!Array.isArray(save.prentices)) save.prentices = [];
   const known = new Set();
   for (const p of save.prentices) {
     if (!p) continue;
     const id = Math.max(0, Number(p.realId || p.accountId) || 0);
     if (id) known.add(id);
-    const stats = id ? statsById.get(id) : null;
+    const stats = id ? visibleStats.get(id) : null;
     if (!stats) continue;
     for (const key of MIRROR_STAT_KEYS) {
       if (!(key in stats)) continue;
@@ -137,7 +179,7 @@ function applyPrenticeStatsInto(save, statsById) {
   /* 旧关系/旧存档可能只有 apprenticeships 行、没有师父存档镜像；缺行时补上，
    * 否则 stagePrentice() 看不到这个徒弟，关卡永远只让师父上阵。 */
   const cap = capFor(save.level);
-  for (const [id, stats] of statsById) {
+  for (const [id, stats] of visibleStats) {
     if (known.has(id) || save.prentices.length >= cap) continue;
     save.prentices.push({
       name: stats.name, level: stats.level, exp: 0,
@@ -154,14 +196,16 @@ function applyPrenticeStatsInto(save, statsById) {
 
 function masterView(prenticeId) {
   const row = rowFor(prenticeId);
-  if (row && row.master_kind === 'account' && oneWay.hidesFromPrentices(row.master_id, prenticeId)) return null;
+  if (row && row.master_kind === 'account'
+    && (oneWay.hidesFromPrentices(row.master_id, prenticeId) || !visibility.canSee(prenticeId, row.master_id))) return null;
   if (!row) {
     // 旧档/关系表被清掉时，存档里的 `master` 也要能显示出来（否则界面会以为没有师父，
     // 但服务端又因为 `save.master` 拒绝重新拜师）。
     const save = store.peek(prenticeId);
     if (!save || !save.master) return null;
     const masterAccountId = Math.max(0, Number(save.master.accountId) || 0);
-    if (masterAccountId > 0 && oneWay.hidesFromPrentices(masterAccountId, prenticeId)) return null;
+    if (masterAccountId > 0
+      && (oneWay.hidesFromPrentices(masterAccountId, prenticeId) || !visibility.canSee(prenticeId, masterAccountId))) return null;
     const stats = displayStats((masterAccountId ? liveFighterOfAccount(masterAccountId) : null) || save.master);
     const snap = masterAccountId ? snapshots.currentSnapshot(masterAccountId, 'classic') : null;
     return Object.assign(stats, {
@@ -358,6 +402,7 @@ function recruitCandidates(accountId, save) {
   for (const row of rows) {
     const id = Number(row.id);
     if (hidden.has(id)) continue;
+    if (!visibility.mutuallyVisible(Number(accountId), id)) continue;
     if (sameDevice.has(id)) continue;
     if (masterRow && Number(masterRow.master_id) === id) continue;
     if (mine && Number(mine.id) === id) continue;
@@ -388,13 +433,48 @@ function candidates(accountId) {
   };
 }
 
+// 当前真人师父若对徒弟不可见（临时隐身/单向隐身），返回其账号 id；否则 0。
+// 这种师父不该再用 save.master 把徒弟锁在「已经有师父」状态里。
+function invisibleMasterId(prenticeId, save) {
+  const row = rowFor(prenticeId);
+  const data = save || store.peek(prenticeId);
+  const masterId = row && row.master_kind === 'account' ? Number(row.master_id)
+    : (data && data.master && !data.master.bot ? Number(data.master.accountId) || 0 : 0);
+  if (!(masterId > 0)) return 0;
+  return (oneWay.hidesFromPrentices(masterId, prenticeId) || !visibility.canSee(prenticeId, masterId)) ? masterId : 0;
+}
+
+function removePrenticeFromSave(masterId, prenticeId, prenticeName) {
+  const id = Number(prenticeId);
+  if (!(Number(masterId) > 0) || !(id > 0)) return false;
+  let changed = false;
+  try {
+    store.runOnSave(masterId, ({ save }) => {
+      const list = Array.isArray(save.prentices) ? save.prentices : [];
+      const next = list.filter((p) => {
+        if (!p) return false;
+        const pid = Number(p.realId || p.accountId) || 0;
+        if (pid) return pid !== id;
+        return !prenticeName || String(p.name || '') !== String(prenticeName);
+      });
+      if (next.length === list.length) return false;
+      save.prentices = next;
+      changed = true;
+      return true;
+    });
+  } catch (_) { return false; }
+  return changed;
+}
+
 // 拜人机为师。候选由服务端按「账号 + 日期」确定性生成，客户端只交下标。
 function setBotMaster(accountId, index, rev) {
   const idx = Math.max(0, Math.min(2, Math.trunc(Number(index) || 0)));
   return db.tx(() => {
     const save = store.peek(accountId);
     if (!save) throw error('CONFLICT', '还没有存档');
-    if (masterView(accountId) || save.master) throw error('CONFLICT', '已经有师父了，先出师再拜师');
+    const current = masterView(accountId);
+    const hiddenMaster = current ? 0 : invisibleMasterId(accountId, save);
+    if (current || (save.master && !hiddenMaster)) throw error('CONFLICT', '已经有师父了，先出师再拜师');
     const cand = botMasterCandidates(accountId, save)[idx];
     if (!cand) throw error('BAD_REQUEST', '师父候选已失效，请刷新');
     const out = store.runOnSave(accountId, ({ api: S }) => {
@@ -409,18 +489,26 @@ function setBotMaster(accountId, index, rev) {
          since=excluded.since, since_date=excluded.since_date, status='active', last_tribute_date=''`,
       Number(accountId), JSON.stringify(cand), Date.now(), localDate()
     );
+    if (hiddenMaster) removePrenticeFromSave(hiddenMaster, accountId, save.name || '');
     return { ok: true, result: out.value, rev: out.rev, patch: out.patch, master: masterView(accountId) };
   });
 }
 
-function recruitFoe(targetAccountId) {
+function recruitFoe(targetAccountId, viewerId) {
   const target = accountOf(targetAccountId);
   if (!target) throw error('NOT_FOUND', '找不到这个玩家');
   const row = rowFor(targetAccountId);
   if (row && row.master_kind === 'account') {
-    const snap = snapshots.currentSnapshot(row.master_id, 'classic');
-    if (!snap || !snap.fighter) throw error('CONFLICT', '对方的师父还没有战斗快照，稍后再试');
-    return { fighter: fighterFromSnapshot(snap.fighter), via: 'master', masterAccountId: Number(row.master_id), snapshotId: snap.id };
+    const masterId = Number(row.master_id);
+    // 旧师父对收徒方不可见、或该师父对徒弟单向隐身时改打徒弟本人：
+    // 不能让隐身账号的面板从收徒战里漏出来。
+    const masterHidden = (viewerId && !visibility.canSee(viewerId, masterId))
+      || oneWay.hidesFromPrentices(masterId, targetAccountId);
+    if (!masterHidden) {
+      const snap = snapshots.currentSnapshot(masterId, 'classic');
+      if (!snap || !snap.fighter) throw error('CONFLICT', '对方的师父还没有战斗快照，稍后再试');
+      return { fighter: fighterFromSnapshot(snap.fighter), via: 'master', masterAccountId: masterId, snapshotId: snap.id };
+    }
   }
   if (row && row.master_kind === 'bot') {
     let f = null;
@@ -491,26 +579,23 @@ function backfillFriendships() {
 }
 
 // 收徒成功：把师徒关系落到两边的存档与师徒表（旧师父那边同步摘掉）。
-function commitRecruit(masterId, targetId, won, masterName, combatId) {
+function commitRecruit(masterId, targetId, won, masterName, combatId, via) {
   const target = accountOf(targetId);
   if (!target) return { ok: false };
+  const targetRow = rowFor(targetId);
   if (!won) {
+    const guardedByMaster = via !== 'self' && targetRow && targetRow.master_kind !== 'bot';
     notify(targetId, 'apprentice', '【' + (masterName || '对手') + '】想收你为徒，但被' +
-      (rowFor(targetId) && rowFor(targetId).master_kind !== 'bot' ? '你的师父' : '你') + '打退了。',
+      (guardedByMaster ? '你的师父' : '你') + '打退了。',
       { combatId, fromId: masterId, fromName: masterName, payload: { win: true } });
     return { ok: true, recruited: false };
   }
-  const old = rowFor(targetId);
+  const old = targetRow;
   const masterSave = store.peek(masterId);
   const masterFighter = masterSave ? liveFighterOfAccount(masterId) : null;
   if (old && old.master_kind === 'account' && Number(old.master_id) > 0) {
     const oldMasterId = Number(old.master_id);
-    try {
-      store.runOnSave(oldMasterId, ({ save }) => {
-        save.prentices = (Array.isArray(save.prentices) ? save.prentices : [])
-          .filter((p) => !p || (Number(p.realId || p.accountId) !== Number(targetId) && String(p.name || '') !== String(target.name)));
-      });
-    } catch (_) { /* 旧师父存档异常不阻断收徒 */ }
+    removePrenticeFromSave(oldMasterId, targetId, target.name);
     notify(oldMasterId, 'apprentice', '你的徒弟【' + target.name + '】被【' + (masterName || '别人') + '】收走了。', {
       combatId, fromId: masterId, fromName: masterName,
     });
@@ -536,10 +621,18 @@ function commitRecruit(masterId, targetId, won, masterName, combatId) {
 
   let masterOut = null;
   const masterRow = rowFor(targetId);
+  // 名额按「师父看得见的徒弟」算：隐藏的旧徒弟不占位，也要从存档镜像里摘掉，
+  // 否则预检看到 2 个、结算却按 3 个判满（见 addPrentice 的 cap 检查）。
+  const visible = new Set(rowsForMaster(masterId).map((row) => Number(row.prentice_id)));
   masterOut = store.runOnSave(masterId, ({ api: S, save: s }) => {
 
-    s.prentices = (Array.isArray(s.prentices) ? s.prentices : [])
-      .filter((p) => !p || (Number(p.realId || p.accountId) !== Number(targetId) && String(p.name || '') !== String(target.name)));
+    s.prentices = (Array.isArray(s.prentices) ? s.prentices : []).filter((p) => {
+      if (!p) return false;
+      const pid = Number(p.realId || p.accountId) || 0;
+      if (!pid) return true;
+      if (pid === Number(targetId)) return false;
+      return visible.has(pid);
+    });
 
     const cap = typeof S.apprenticeCap === 'function' ? S.apprenticeCap(s.level) : 3;
     while (s.prentices.length >= cap) {
@@ -602,6 +695,7 @@ function kickPrentice(accountId, targetAccountId, rev) {
     const row = db.get('SELECT * FROM apprenticeships WHERE prentice_id = ? AND master_id = ? AND status = ?',
       Number(targetAccountId), Number(accountId), ACTIVE);
     if (!row) throw error('NOT_FOUND', '没有这个徒弟');
+    visibility.assertMutual(accountId, targetAccountId);
     const target = accountOf(targetAccountId);
     const out = store.runOnSave(accountId, ({ save: s }) => {
       s.prentices = (Array.isArray(s.prentices) ? s.prentices : [])
@@ -682,7 +776,8 @@ function notify(accountId, kind, text, opts) {
 function currentMasterLevel(prenticeId, save) {
   const row = rowFor(prenticeId);
   if (row) {
-    if (row.master_kind === 'account' && oneWay.hidesFromPrentices(row.master_id, prenticeId)) return 0;
+    if (row.master_kind === 'account'
+      && (oneWay.hidesFromPrentices(row.master_id, prenticeId) || !visibility.canSee(prenticeId, row.master_id))) return 0;
     if (row.master_kind === 'bot') {
       try {
         const f = JSON.parse(row.master_json || 'null');
@@ -696,7 +791,7 @@ function currentMasterLevel(prenticeId, save) {
   }
   const masterAccountId = Math.max(0, Number(save && save.master && save.master.accountId) || 0);
   if (masterAccountId > 0) {
-    if (oneWay.hidesFromPrentices(masterAccountId, prenticeId)) return 0;
+    if (oneWay.hidesFromPrentices(masterAccountId, prenticeId) || !visibility.canSee(prenticeId, masterAccountId)) return 0;
     const m = db.get('SELECT level FROM saves WHERE account_id = ? AND mode = ?', masterAccountId, store.MODE);
     if (m) return Math.max(1, Number(m.level) || 1);
   }
@@ -715,8 +810,9 @@ function refreshMasterLevelInto(prenticeId, save) {
 
 function refreshMasterLevel(prenticeId) {
   const out = store.runOnSave(prenticeId, ({ save }) => {
-    const did = refreshMasterLevelInto(prenticeId, save);
-    return { changed: did, master: save.master || null };
+    const changed = refreshMasterLevelInto(prenticeId, save);
+    const filtered = applyPrenticeStatsInto(save, null, prenticeId);
+    return { changed: changed || filtered, master: save.master || null };
   }, { snapshotSource: 'master-refresh' });
   return {
     ok: true,

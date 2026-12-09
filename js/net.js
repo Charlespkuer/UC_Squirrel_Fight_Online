@@ -139,25 +139,24 @@
     return out;
   }
 
-  function probeOnce(base, timeoutMs, path) {
+  async function probeOnce(base, timeoutMs, path) {
     const url = base + (path || '/api/health');
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, Math.max(800, timeoutMs || 1500)) : null;
-    return fetch(url, {
-      method: 'GET',
-      headers: { accept: 'application/json' },
-      signal: controller ? controller.signal : undefined,
-      cache: 'no-store',
-    }).then((res) => {
-      if (timer) clearTimeout(timer);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.json().catch(() => ({})).then((data) => {
-        // 200 但返回 HTML/错误 JSON 的地址不能当成「服务器可用」；
-        // 否则登录页会显示已连接，点登录才发现协议不对。
-        if (!data || data.ok !== true) throw new Error('服务器没有返回有效的联机数据');
-        return data;
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        signal: controller ? controller.signal : undefined,
+        cache: 'no-store',
       });
-    }, (e) => { if (timer) clearTimeout(timer); throw e; });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json().catch(() => ({}));
+      // 200 但返回 HTML/错误 JSON 的地址不能当成「服务器可用」；
+      // 否则登录页会显示已连接，点登录才发现协议不对。
+      if (!data || data.ok !== true) throw new Error('服务器没有返回有效的联机数据');
+      return data;
+    } finally { if (timer) clearTimeout(timer); }
   }
 
 

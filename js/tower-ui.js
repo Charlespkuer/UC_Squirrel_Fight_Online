@@ -1009,7 +1009,10 @@
       '<h4>永久增益 <span class="buff-slot-count">' + (run.permUsed == null ? perm.length : run.permUsed) + '/' + cap + '</span>' +
       (replaceTarget ? '<span class="replace-hint">选一个要拿掉的（再点增益卡确认）</span>' : '') + '</h4>' +
       '<div class="buff-tags">' + permHtml + '</div>' + progHtml + halfHtml +
-      '<h4>限次增益 <span class="buff-slot-count">点一下开关</span></h4>' +
+      '<h4>限次增益 <span class="buff-slot-count">点一下开关</span>' +
+      (lim.some((b) => !Tower.isBrandBuff(TowerData.BUFF_BY_ID[b.id])) ? ' <button type="button" class="uc-button small ' +
+        (lim.some((b) => !Tower.isBrandBuff(TowerData.BUFF_BY_ID[b.id]) && b.on === false) ? 'enable-all' : 'gold') + '" data-toggle-all>' +
+        (lim.some((b) => !Tower.isBrandBuff(TowerData.BUFF_BY_ID[b.id]) && b.on === false) ? '全部开启' : '全部关闭') + '</button>' : '') + '</h4>' +
       '<div class="buff-tags">' + limHtml + '</div></div>';
   }
   function debuffPanel(debuffs) {
@@ -2961,6 +2964,13 @@
         openEndless();
       };
     });
+    p.querySelectorAll('[data-toggle-all]').forEach((el) => {
+      el.onclick = () => {
+        const res = Tower.toggleAllLimited();
+        if (res && res.skipped) notice('渴血之剑正在献祭或强制苏醒，未切换。');
+        openEndless();
+      };
+    });
     p.querySelectorAll('[data-replace]').forEach((el) => {
       el.onclick = () => {
         replaceTarget = replaceTarget === el.dataset.replace ? null : el.dataset.replace;
@@ -3821,7 +3831,7 @@
       cls: 'tower-board',
       pageClass: 'tower-shop-page',
       left: (!revisit && !shop.rest)
-        ? '<span class="footer-left">' + C().btn('结算离场', 'settle', 'small gold') + '</span>' : '',
+        ? '<span class="footer-left">' + C().btn('结算离场', 'settle', 'gold') + '</span>' : '',
       right: '<span class="footer-right">' + C().btn(revisit || shop.rest ? '返回' : '继续挑战', 'leave', 'gold') + '</span>',
     }, ct ? { noTabs: true, pageClass: 'classic-tower tower-shop-page', homeLabel: '返回' } : {}));
     back(p, () => openEndless(), '返回');

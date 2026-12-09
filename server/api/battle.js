@@ -8,6 +8,7 @@ const opponents = require('../game/opponents');
 const chests = require('../game/chests');
 const settlement = require('../game/settlement');
 const apprentice = require('../game/apprentice');
+const visibility = require('../game/visibility');
 const vip = require('../game/vip');
 const { fail, clientIp, rateLimit, pace } = require('../http');
 const { config } = require('../config');
@@ -178,11 +179,13 @@ module.exports = {
       }
       const snap = snapshots.snapshotById(target);
       if (!snap) throw fail('NOT_FOUND', '这个快照不存在');
+      visibility.assertVisible(ctx.account.id, snap.accountId);
       const f = require('../game/fighter').fighterFromSnapshot(snap.fighter);
       return { ok: true, fighter: f, level: snap.level, vipLevel: vip.levelOf(snap.accountId), snapshotId: snap.id, source: 'player', player: true, bot: false, accountId: snap.accountId };
     }
     const accountId = Number(ctx.query.accountId || 0);
     if (!accountId) throw fail('BAD_REQUEST', '缺少 accountId 或 snapshotId');
+    visibility.assertVisible(ctx.account.id, accountId);
     const snap = snapshots.currentSnapshot(accountId, 'classic');
     // 同一个存档既用来现算实时面板，也用来读今日胜率 / 场次，避免重复读库。
     const save = store.peek(accountId);

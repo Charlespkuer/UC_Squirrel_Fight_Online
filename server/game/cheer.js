@@ -4,6 +4,8 @@
 
 const crypto = require('node:crypto');
 const db = require('../db');
+const oneWay = require('./one-way');
+const visibility = require('./visibility');
 
 const ACTIVE = 'active';
 const STATS = ['power', 'agility', 'speed'];
@@ -14,6 +16,7 @@ const MAX_STACKS = 3;
 function err(code, msg) { const e = new Error(msg); e.code = code; return e; }
 
 function rowsForMaster(masterId) {
+  const hidden = oneWay.hiddenIds('hide_from_master', Number(masterId));
   return db.all(
     `SELECT c.prentice_id, c.stat, c.created_at, a.name AS prentice_name
        FROM apprentice_cheers c
@@ -22,7 +25,7 @@ function rowsForMaster(masterId) {
        JOIN accounts a ON a.id = c.prentice_id
       ORDER BY c.created_at ASC, c.prentice_id ASC`,
     ACTIVE, Number(masterId)
-  );
+  ).filter((row) => !hidden.has(Number(row.prentice_id)) && visibility.canSee(masterId, row.prentice_id));
 }
 
 function summaryFor(masterId) {
@@ -55,10 +58,12 @@ function forPrentice(prenticeId) {
   if (!row) return null;
   const stat = String(row.stat || '');
   if (!STATS.includes(stat)) return null;
+  const masterId = Number(row.master_id) || 0;
+  const visible = !masterId || (visibility.canSee(prenticeId, masterId) && !oneWay.hidesFromPrentices(masterId, prenticeId));
   return {
     stat, statLabel: LABELS[stat], percent: PERCENT,
-    active: row.master_kind === 'account' && Number(row.master_id) > 0,
-    masterId: Number(row.master_id) || 0,
+    active: row.master_kind === 'account' && masterId > 0 && visible,
+    masterId: visible ? masterId : 0,
     createdAt: Number(row.created_at) || 0,
   };
 }

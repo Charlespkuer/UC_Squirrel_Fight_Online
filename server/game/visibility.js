@@ -1,35 +1,37 @@
 'use strict';
-// server/game/visibility.js — 临时隐身账号
-// 影响其他玩家看到的天梯榜/公开匹配/直连挑战候选；隐身账号自己的榜仍包含所有隐身账号
-// （见 settlement.divisionRows 的 viewer 口径）。搜索、好友、师徒等社交关系不受隐身影响。
-// `hidden_until` 到点自动失效，读路径一律用 hidden_until > now 判断，不需要定时任务。
+// server/game/visibility.js — 账号临时隐身（hidden_until 到点自动失效）。
+// 公共面（天梯/名次/周报/匹配候选/征战助战）普通视角排除隐身，隐身视角含全体，可见配对不参与。
+/* 社交面（搜索/好友/师徒/留言/直连面板）另允许可见配对互相可见。
+ * 查看用 canSee；好友申请/切磋/收徒/留言这类私下互动用 mutuallyVisible（双方都看得见）。
+ * 只改他人视图，不改存档、评分与关系；论坛与同房间队伍属于显式共享场景，不在此列。 */
 
 const db = require('../db');
+const oneWay = require('./one-way');
 
 const MAX_DAYS = 365;
+const NOT_FOUND_TEXT = '没有这个玩家';
 
 function nowMs(now) {
   const t = now == null ? Date.now() : Number(now);
   return Number.isFinite(t) ? t : Date.now();
 }
 
-function isHidden(accountId, now) {
+function hiddenRow(accountId, now) {
   const id = Number(accountId) || 0;
-  if (!id) return false;
-  return !!db.get('SELECT 1 AS x FROM hidden_accounts WHERE account_id = ? AND hidden_until > ?', id, nowMs(now));
+  if (!id) return null;
+  return db.get(
+    'SELECT hidden_until, reason, created_at, updated_at FROM hidden_accounts WHERE account_id = ? AND hidden_until > ?',
+    id, nowMs(now)
+  ) || null;
 }
 
-function hiddenUntil(accountId, now) {
-  const id = Number(accountId) || 0;
-  if (!id) return 0;
-  const row = db.get('SELECT hidden_until FROM hidden_accounts WHERE account_id = ? AND hidden_until > ?', id, nowMs(now));
-  return row ? Number(row.hidden_until) || 0 : 0;
+function isHidden(accountId, now) {
+  return !!hiddenRow(accountId, now);
 }
 
 function hiddenInfo(accountId, now) {
   const id = Number(accountId) || 0;
-  if (!id) return null;
-  const row = db.get('SELECT hidden_until, reason, created_at, updated_at FROM hidden_accounts WHERE account_id = ? AND hidden_until > ?', id, nowMs(now));
+  const row = hiddenRow(id, now);
   if (!row) return null;
   return {
     accountId: id,
@@ -40,27 +42,85 @@ function hiddenInfo(accountId, now) {
   };
 }
 
-// SQL 片段：`column` 必须是账号 id 列（如 `b.account_id` / `r.account_id`）。
-// 调用方要把 `Date.now()` 作为紧邻的参数传入；返回片段只含一个 `?`。
-function notHiddenSql(column) {
-  const col = String(column || '').trim();
-  if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(col)) {
-    throw new Error('visibility.notHiddenSql: 非法列名 ' + col);
-  }
-  return 'NOT EXISTS (SELECT 1 FROM hidden_accounts h WHERE h.account_id = ' + col + ' AND h.hidden_until > ?)';
+// 批量口径：enforcement / 周报这类后台任务一次取齐 active 隐身账号。
+function hiddenIdsAt(now) {
+  return new Set(db.all('SELECT account_id FROM hidden_accounts WHERE hidden_until > ?', nowMs(now))
+    .map((row) => Number(row.account_id)).filter((id) => id > 0));
 }
 
-// 隐身账号自己看榜/候选时不做过滤（含所有隐身账号，可互相看到/匹配）；
-// 非隐身视角才用 notHiddenSql。
-function hiddenSqlFor(column, viewerHidden) {
-  return viewerHidden ? '1=1' : notHiddenSql(column);
+function columnOf(column) {
+  const col = String(column || '').trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(col)) {
+    throw new Error('visibility: 非法列名 ' + col);
+  }
+  return col;
 }
-function hiddenParamsFor(viewerHidden, now) {
-  return viewerHidden ? [] : [nowMs(now)];
+
+// 公共口径：`column` 必须是账号 id 列；返回片段带一个 now 参数。
+function notHiddenSql(column) {
+  return 'NOT EXISTS (SELECT 1 FROM hidden_accounts h WHERE h.account_id = ' + columnOf(column) + ' AND h.hidden_until > ?)';
+}
+
+// 唯一 SQL 入口：返回 { sql, params }，调用方把 sql 放进 WHERE、params 按顺序展开。
+// viewerId 省略 = 匿名/公共视角（排除隐身）；pairs:true 只给社交面（搜索/好友/留言/面板）。
+function hiddenFilter(column, opts) {
+  const o = opts || {};
+  const col = columnOf(column);
+  if (o.includeHidden) return { sql: '1=1', params: [] };
+  const viewer = Number(o.viewerId) || 0;
+  const now = nowMs(o.now);
+  if (viewer && isHidden(viewer, now)) return { sql: '1=1', params: [] };
+  const base = notHiddenSql(col);
+  const peers = viewer && o.pairs === true ? oneWay.visiblePeerIds(viewer) : [];
+  if (!peers.length) return { sql: base, params: [now] };
+  return {
+    sql: '(' + base + ' OR ' + col + ' IN (' + peers.map(() => '?').join(',') + '))',
+    params: [now, ...peers],
+  };
+}
+
+// 查看类唯一判定：自己/未隐身/隐身互看/可见配对。
+function canSee(viewerId, targetId, now) {
+  const viewer = Number(viewerId) || 0;
+  const target = Number(targetId) || 0;
+  if (!target || viewer === target) return true;
+  const at = nowMs(now);
+  if (!isHidden(target, at)) return true;
+  if (!viewer) return false;
+  return isHidden(viewer, at) || oneWay.isVisiblePair(viewer, target);
+}
+
+// 私下互动：双方都得看得见对方。两边都隐身或都不隐身才算互相可见，否则只认可见配对。
+function mutuallyVisible(a, b, now) {
+  const x = Number(a) || 0;
+  const y = Number(b) || 0;
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const at = nowMs(now);
+  return isHidden(x, at) === isHidden(y, at) || oneWay.isVisiblePair(x, y);
+}
+
+function notFound() {
+  const e = new Error(NOT_FOUND_TEXT);
+  e.code = 'NOT_FOUND';
+  return e;
+}
+
+function assertVisible(viewerId, targetId, now) {
+  if (!canSee(viewerId, targetId, now)) throw notFound();
+}
+
+function assertMutual(a, b, now) {
+  if (!mutuallyVisible(a, b, now)) throw notFound();
+}
+
+function normalizeIds(accountIds) {
+  return [...new Set((Array.isArray(accountIds) ? accountIds : [accountIds])
+    .map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
 }
 
 function setHidden(accountIds, until, reason) {
-  const ids = [...new Set((Array.isArray(accountIds) ? accountIds : [accountIds]).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  const ids = normalizeIds(accountIds);
   const expireAt = Math.floor(Number(until));
   if (!ids.length) throw new Error('没有有效的账号 ID');
   if (!Number.isSafeInteger(expireAt) || expireAt <= 0) throw new Error('hidden_until 必须是毫秒时间戳');
@@ -85,7 +145,7 @@ function setHidden(accountIds, until, reason) {
 }
 
 function clearHidden(accountIds) {
-  const ids = [...new Set((Array.isArray(accountIds) ? accountIds : [accountIds]).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  const ids = normalizeIds(accountIds);
   if (!ids.length) return 0;
   let changed = 0;
   db.tx(() => {
@@ -122,7 +182,26 @@ function listHidden(opts) {
   }));
 }
 
+function filterFriendMirrors(payload, accountId) {
+  if (!payload) return;
+  const oneWayHidden = oneWay.hiddenIds('hide_from_friends', accountId);
+  const removedNames = new Set();
+  payload.friends = (Array.isArray(payload.friends) ? payload.friends : []).filter((row) => {
+    const id = Number(row && (row.accountId || row.remoteId)) || 0;
+    if (!id) return true;
+    const visible = !oneWayHidden.has(id) && canSee(accountId, id);
+    if (!visible) removedNames.add(String(row.name || ''));
+    return visible;
+  });
+  if (payload.friendMessages && typeof payload.friendMessages === 'object') {
+    for (const name of removedNames) if (name) delete payload.friendMessages[name];
+  }
+}
+
 module.exports = {
-  isHidden, hiddenUntil, hiddenInfo, notHiddenSql, hiddenSqlFor, hiddenParamsFor,
+  MAX_DAYS,
+  isHidden, hiddenInfo, hiddenIdsAt,
+  hiddenFilter, canSee, mutuallyVisible, assertVisible, assertMutual,
+  filterFriendMirrors,
   setHidden, clearHidden, listHidden,
 };

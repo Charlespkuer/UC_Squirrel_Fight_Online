@@ -250,6 +250,23 @@ for(const id of [5,6,8,9,13,14]) {
   assert.equal(rounds.filter((r) => r.attacker === 1 && r.action === 'stunned').length, 1,
     '连续两次眩晕最多只算 1 回合');
 }
+/* 固定 Math.random=0.2：熊猫进入普通技能分支且命中；该技能与大招一样击晕 1 回合。 */
+{
+  const oldRandom = Math.random;
+  Math.random = () => 0.2;
+  let rounds;
+  try {
+    rounds = S.simulate(
+      fighter({ npcType: 'xm', skills: [{ id: 22, level: 5 }], speed: 100 }),
+      fighter({ speed: 1 })
+    ).rounds;
+  } finally { Math.random = oldRandom; }
+  const hit = rounds.find((r) => r.attacker === 0 && r.action === 'skill' && r.id === 22 && r.npcSkill && !r.ult);
+  assert.ok(hit && hit.dmg > 0 && !hit.dodge, '样本里熊猫普通技能必须命中');
+  assert.equal(hit.stunApplied, true, '熊猫普通技能命中后要写出击晕标记');
+  assert.ok(rounds.some((r) => r.attacker === 1 && r.action === 'stunned'), '被命中方要实际跳过 1 回合');
+  console.log('PASS panda ordinary skill: one stunned turn on hit');
+}
 let casts=0, strips=0, freeActions=0, stunMarks=0, stunnedTurns=0;
 for(let seed=0;seed<500;seed++) {
   const rounds=run(seed,fighter({skills:[{id:8,level:15}]}),fighter({speed:200})).rounds;

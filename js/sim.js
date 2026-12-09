@@ -1324,6 +1324,7 @@
       r.action = 'skill'; r.npcSkill = true;
       const sid = skillIds[0];
       const lv = att.skills[sid];
+      r.id = sid; r.level = lv;
       let raw;
       if (att.npcType === 'tl') { raw = Math.round(effPower(att) * (0.6 + Math.random() * 0.3)); r.multiHit = 2; }
       else if (att.npcType === 'xh') {
@@ -1363,6 +1364,10 @@
         if (rr.fakeDie || def.hp <= 0 || att.hp <= 0) break;
       }
       r.dmg = total;
+      if (att.npcType === 'xm' && sid === 22 && def.hp > 0 && !r.fakeDie && !r.dodge && !r.firstDodge && !r.firstHitZero) {
+        def.stun = Math.max(def.stun, 1);
+        r.stunApplied = true;
+      }
       maybeCounter(att, def, r, 'skill');
       pushRound(r);
       return;

@@ -28,6 +28,13 @@ function refreshMasterFor(accountId, save) {
   try { apprentice.refreshMasterLevelInto(accountId, save); } catch (_) {}
 }
 
+function saveView(accountId, payload) {
+  if (!payload) return payload;
+  try { apprentice.applyPrenticeStatsInto(payload, null, accountId); } catch (_) {}
+  visibility.filterFriendMirrors(payload, accountId);
+  return payload;
+}
+
 function recordCombat(row) {
   chests.create(row);
   if (row.packet && !row.revenge && ['random', 'rank', 'stage', 'arena'].includes(row.kind)
@@ -125,12 +132,15 @@ function duplicateCombat(accountId, kind, key) {
     chest: chests.status(row.id, accountId),
     simVersion: String(row.sim_version),
     rev: Number(current.revision), patch: null,
-    save: settlement.syncIntegral(accountId, store.decode(current.payload)),
+    save: saveView(accountId, settlement.syncIntegral(accountId, store.decode(current.payload))),
   };
 }
 
 function message(accountId, kind, text, opts) {
   const o = opts || {};
+  // 收件人看不见发件人（临时隐身/单向隐身）时不留战报，避免从消息里反推出隐身账号。
+  const fromId = Number(o.fromId || 0), toId = Number(accountId);
+  if (fromId && fromId !== toId && (!visibility.canSee(toId, fromId) || oneWay.hidesFromAny(fromId, toId))) return;
   db.run(
     `INSERT INTO messages (id, account_id, kind, combat_id, from_id, from_name, text, payload, created_at)
      VALUES (?,?,?,?,?,?,?,?,?)`,
@@ -168,7 +178,7 @@ function runRandom({ accountId, snapshotId, rev, idemKey, revengeOf }) {
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
       if (!S.consumeEnergy(10)) { const e = new Error('体力不足（需要 10 点）'); e.code = 'CONFLICT'; throw e; }
       refreshMasterFor(accountId, s);
-      const me = fighterFromState({ useProps: true, cheerAccountId: accountId });
+      const me = fighterFromState({ useProps: true, cheerAccountId: accountId, accountId });
       // offer 或「查看」保存下来的原始快照号都能打：后者不受内存 offer 重启/TTL 影响。
       selected = snapshotId ? opponents.resolveTarget(snapshotId, accountId, 'random', me.level) : null;
       const foe = selected ? fighterFromSnapshot(selected.fighter) : battle.withSeed(seed, () => opponents.buildRandomFoe(S, me.level));
@@ -220,7 +230,7 @@ function runRandom({ accountId, snapshotId, rev, idemKey, revengeOf }) {
     // 被真人挑战的防守快照：给防守方留一条消息（主动挑战方自己不写消息，
     // 所以主界面 NEW 红点不会被自己的战斗点亮）。消息带快照等级与胜负，
     // 客户端按 `defense_win/defense_loss` 选胜败印章，`combatId` 走防守视角回放。
-    if (v.opponent && v.opponent.player && Number(v.opponent.accountId) > 0 && !visibility.isHidden(accountId)) {
+    if (v.opponent && v.opponent.player && Number(v.opponent.accountId) > 0) {
       const defWin = v.result.winner !== 0;
       const level = Math.max(1, Number(selected && selected.fighter && selected.fighter.level) || (v.foe && v.foe.level) || 1);
       message(v.opponent.accountId, defWin ? 'defense_win' : 'defense_loss',
@@ -253,7 +263,8 @@ function revengeInfoFor(accountId, revengeOf) {
   const row = db.get('SELECT attacker_id, defender_id, kind, winner, settlement, created_at FROM combats WHERE id = ?', id);
   if (!row || String(row.kind) !== 'rank') return null;
   // 隐身方发起的挑战不留下可复仇的战报；即使旧战报已经存在，也不让防守方进入复仇。
-  if (visibility.isHidden(Number(row.attacker_id))) return null;
+  const attackerId = Number(row.attacker_id);
+  if (visibility.isHidden(attackerId) || oneWay.hidesFromAny(attackerId, Number(accountId))) return null;
   const mine = Number(accountId);
   // 原版「被抢方可复仇」：只有被动方、原战斗输掉、且确实被抢过金杯，
   // 并且只在战报当天有效。主动挑战失败不产生复仇入口。
@@ -430,7 +441,7 @@ function runRank({ accountId, snapshotId, rev, idemKey, revengeOf }) {
     }
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
       refreshMasterFor(accountId, s);
-      const me = fighterFromState({ useProps: false, cheerAccountId: accountId });
+      const me = fighterFromState({ useProps: false, cheerAccountId: accountId, accountId });
       const result = simulate(seed, me, foeFighter);
       const win = result.winner === 0;
       if (revenge) {
@@ -512,22 +523,20 @@ function runRank({ accountId, snapshotId, rev, idemKey, revengeOf }) {
     if (!revenge) settlement.bumpDaily(accountId, 'rank', 1);
 
     const defenseLevel = Math.max(1, Number(foeFighter.level) || Number(snap.level) || 1);
-    if (!visibility.isHidden(accountId)) {
-      message(snap.accountId, won ? 'rank_loss' : 'rank_win',
-        '【' + (myName || '对手') + '】在' + (revenge ? '复仇战' : '天梯赛') + (won ? '击败了' : '输给了') + '你（你 Lv.'
-          + defenseLevel + ' 的防守快照），获得'
-          + (defenderOut.value.exp || 0) + '点经验。',
-        {
-          combatId: id, fromId: accountId, fromName: myName,
-          payload: {
-            level: defenseLevel,
-            defenderWin: !won,
-            delta: defenderOut.value.dDelta, robbed: defenderOut.value.robbed, score: defenderOut.value.newScore,
-            exp: defenderOut.value.exp || 0,
-            revenge: !!revenge, revengeCount: revenge ? revenge.count : 0,
-          },
-        });
-    }
+    message(snap.accountId, won ? 'rank_loss' : 'rank_win',
+      '【' + (myName || '对手') + '】在' + (revenge ? '复仇战' : '天梯赛') + (won ? '击败了' : '输给了') + '你（你 Lv.'
+        + defenseLevel + ' 的防守快照），获得'
+        + (defenderOut.value.exp || 0) + '点经验。',
+      {
+        combatId: id, fromId: accountId, fromName: myName,
+        payload: {
+          level: defenseLevel,
+          defenderWin: !won,
+          delta: defenderOut.value.dDelta, robbed: defenderOut.value.robbed, score: defenderOut.value.newScore,
+          exp: defenderOut.value.exp || 0,
+          revenge: !!revenge, revengeCount: revenge ? revenge.count : 0,
+        },
+      });
 
     response = {
       ok: true, combatId: id, seed, simVersion: simVersion(), me: v.me, foe: v.foe, result: v.result, opponent,
@@ -557,7 +566,7 @@ function runRank({ accountId, snapshotId, rev, idemKey, revengeOf }) {
         drop: v.drop || null,
         revengeOf: revengeOf || '',
         pickupLevel: Number(meSave.level) || 0,
-        hiddenAttacker: visibility.isHidden(accountId),
+        hiddenAttacker: visibility.isHidden(accountId) || oneWay.hidesFromAny(accountId, snap.accountId),
         revenge: revenge ? { count: revenge.count, cost: revenge.cost, cups: revenge.cups, stolen: v.stolen } : null,
       },
       attackerRev: out.rev, defenderRev: defenderOut.rev,
@@ -601,7 +610,7 @@ function runRankBot({ accountId, selected, rev, idemKey }) {
   db.tx(() => {
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
       refreshMasterFor(accountId, s);
-      const me = fighterFromState({ useProps: false, cheerAccountId: accountId });
+      const me = fighterFromState({ useProps: false, cheerAccountId: accountId, accountId });
       const result = simulate(seed, me, foeFighter);
       const win = result.winner === 0;
       if (daily.cost > 0) S.addGold(-daily.cost, { count: false });
@@ -680,7 +689,10 @@ function runRecruit({ accountId, targetAccountId, rev, idemKey }) {
   if (!meSave) { const e = new Error('还没有存档'); e.code = 'CONFLICT'; throw e; }
   const targetAccount = db.get('SELECT id, name, tag, banned FROM accounts WHERE id = ?', targetId);
   if (!targetAccount || Number(targetAccount.banned)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
-  if (oneWay.hidesFromFriends(targetId, accountId)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
+  visibility.assertMutual(accountId, targetId);
+  if (oneWay.hidesFromAny(targetId, accountId) || oneWay.hidesFromAny(accountId, targetId)) {
+    const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e;
+  }
   const targetRow = apprentice.rowFor(targetId);
   if (targetRow && targetRow.master_kind === 'account' && Number(targetRow.master_id) === Number(accountId)) {
     const e = new Error('已经是你的徒弟了'); e.code = 'CONFLICT'; throw e;
@@ -698,7 +710,7 @@ function runRecruit({ accountId, targetAccountId, rev, idemKey }) {
     const e = new Error('收徒名额已满（' + apprentice.capFor(meSave.level) + '）'); e.code = 'CONFLICT'; throw e;
   }
   // 打谁由服务端决定：有师父先打师父（原版 text7841）；没有师父才打本人。
-  const foeInfo = apprentice.recruitFoe(targetId);
+  const foeInfo = apprentice.recruitFoe(targetId, accountId);
   const foeFighter = foeInfo.fighter;
   const targetFighter = apprentice.targetStats(targetId) || { name: targetAccount.name, level: 1 };
   const cost = Math.max(0, Number(config.apprenticeRecruitCost) || 0);
@@ -718,7 +730,7 @@ function runRecruit({ accountId, targetAccountId, rev, idemKey }) {
 
       if (cost > 0) S.addGold(-cost, { count: false });
       refreshMasterFor(accountId, s);
-      const me = fighterFromState({ useProps: false, cheerAccountId: accountId });
+      const me = fighterFromState({ useProps: false, cheerAccountId: accountId, accountId });
       const result = simulate(seed, me, foeFighter);
       const win = result.winner === 0;
       const exp = win ? 20 : 0;
@@ -735,7 +747,7 @@ function runRecruit({ accountId, targetAccountId, rev, idemKey }) {
     }, { expectRev: rev, snapshotSource: 'recruit' });
     const v = out.value;
     // 关系与两边的存档在同一个事务里落地；失败只投递一条「被打退」的消息。
-    committed = apprentice.commitRecruit(accountId, targetId, v.win, myName, id);
+    committed = apprentice.commitRecruit(accountId, targetId, v.win, myName, id, foeInfo.via);
     const current = store.getRow(accountId);
     response = {
       ok: true, combatId: id, seed, simVersion: simVersion(), me: v.me, foe: v.foe, result: v.result,
@@ -754,7 +766,7 @@ function runRecruit({ accountId, targetAccountId, rev, idemKey }) {
       },
       battleId: v.battleId, rev: Number(current.revision), patch: mergePatch(out.patch, committed && committed.masterPatch),
       // 同时带整份存档：网络重试拿到 duplicate 时客户端也能一次性对齐（不会漏掉扣费/收徒）。
-      save: settlement.syncIntegral(accountId, store.decode(current.payload)),
+      save: saveView(accountId, settlement.syncIntegral(accountId, store.decode(current.payload))),
     };
     recordCombat({
       id, idemKey: idemFor(accountId, 'recruit', idemKey), kind: 'recruit', attackerId: accountId,
@@ -781,7 +793,7 @@ function runWood({ accountId, rev, idemKey }) {
   db.tx(() => {
     const out = store.runOnSave(accountId, ({ api: S, save: s }) => {
       refreshMasterFor(accountId, s);
-      const me = fighterFromState({ useProps:false });
+      const me = fighterFromState({ useProps:false, accountId });
       const result = simulate(seed, me, foe);
       const record = S.recordWoodBattle(result);
       const entry = S.recordBattle({ me, foe, result, region:0, kind:'wood', online:{ combatId:id, source:'wood', opponentId:0 } });
@@ -819,7 +831,7 @@ function runFriend({ accountId, snapshotId, rev, idemKey }) {
     db.tx(() => {
       const out = store.runOnSave(accountId, ({ api: S, save: s }) => {
         refreshMasterFor(accountId, s);
-        const me = fighterFromState({ useProps: false, cheerAccountId: accountId }), result = simulate(seed, me, foe);
+        const me = fighterFromState({ useProps: false, cheerAccountId: accountId, accountId }), result = simulate(seed, me, foe);
         const entry = S.recordBattle({ me, foe, result, region: 0, kind: 'friend', online: { combatId: id, source: 'bot', opponentId: 0 } });
         return { me, result, battleId: entry ? entry.id : null };
       }, { expectRev: rev });
@@ -849,6 +861,8 @@ function runFriend({ accountId, snapshotId, rev, idemKey }) {
       const e = new Error('只能和好友或师徒切磋'); e.code = 'FORBIDDEN'; throw e;
     }
   }
+  visibility.assertMutual(accountId, snap.accountId);
+  if (oneWay.hidesFromAny(snap.accountId, accountId)) { const e = new Error('找不到这个玩家'); e.code = 'NOT_FOUND'; throw e; }
   const foeFighter = fighterFromSnapshot(snap.fighter);
   const seed = battle.randomSeed();
   const id = newCombatId();
@@ -857,7 +871,7 @@ function runFriend({ accountId, snapshotId, rev, idemKey }) {
   db.tx(() => {
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
       refreshMasterFor(accountId, s);
-      const me = fighterFromState({ useProps: false, cheerAccountId: accountId });
+      const me = fighterFromState({ useProps: false, cheerAccountId: accountId, accountId });
       const result = simulate(seed, me, foeFighter);
       myName = String(s.name || '');
       const entry = S.recordBattle({ me, foe: foeFighter, result, region: 0, kind: 'friend', online: { combatId: id, opponentId: snap.accountId } });
@@ -908,7 +922,7 @@ function runStage({ accountId, stageId, rev, idemKey }) {
   let out, response;
   db.tx(() => {
     out = store.runOnSave(accountId, ({ api: S, save: s }) => {
-      apprentice.applyPrenticeStatsInto(s, livePrentices);
+      apprentice.applyPrenticeStatsInto(s, livePrentices, accountId);
       const G = globalThis.GData;
       const started = S.beginStageBattle(stageId);
       if (!started.ok) {
@@ -946,7 +960,7 @@ function runStage({ accountId, stageId, rev, idemKey }) {
         me.hp = Math.max(1, Math.round(Math.min(me.maxHp, Number(me.hp) || me.maxHp) * ratio));
       } else {
         refreshMasterFor(accountId, s);
-        me = fighterFromState({ useProps: false, cheerAccountId: accountId });
+        me = fighterFromState({ useProps: false, cheerAccountId: accountId, accountId });
         me.hp = Math.max(1, Math.round(me.maxHp * ratio));
       }
       const result = simulate(seed, me, foe);
@@ -1119,7 +1133,7 @@ function arenaFight({ accountId, rev, idemKey }) {
       const foeRaw = phase === 'final' ? run.finalist : phase === 'third' ? run.consolation : run.foe;
 
       refreshMasterFor(accountId, s);
-      const me = fighterFromState({ useProps: false, cheerAccountId: accountId });
+      const me = fighterFromState({ useProps: false, cheerAccountId: accountId, accountId });
       const foeF = normalizeFoe(foeRaw);
       const result = simulate(seed, me, foeF);      const win = result.winner === 0;
       let rewards;
@@ -1192,6 +1206,12 @@ function loadCombat(combatId, accountId, as) {
   const meta = cachedMeta(saved) || {};
   const isAttacker = Number(row.attacker_id) === Number(accountId);
   const isDefender = Number(row.defender_id) === Number(accountId);
+  if (isAttacker || isDefender) {
+    const otherId = isAttacker ? Number(row.defender_id) : Number(row.attacker_id);
+    if (otherId && (!visibility.canSee(accountId, otherId) || oneWay.hidesFromAny(otherId, accountId))) {
+      const e = new Error('录像不存在'); e.code = 'NOT_FOUND'; throw e;
+    }
+  }
   // 征战是四人接力：同房间成员要看得到其它座位（包括助战/人机）的战报。
   // 只放行同一 roomCode 的成员，不能凭 combatId 看陌生人的战斗。
   let spectator = false;

@@ -259,6 +259,61 @@ hr('1. 数据层：刷出区间 / 组号 / 固定价 / 运营类标签');
     for (const b of TD.opsPool) assert.ok(TD.hasTag(b, 'endless'), b.id + ' 运营类应当只属于无尽塔');
   });
 
+  check('虚空铭文可重复选择已附魔增益，即使旧存档的条目缺少 UID', () => {
+    const c = setup(7), T = c.Tower, run = T._debugRun('endless');
+    run.permanent = [{ id: 'C02', stacks: 1, slotFree: true }, { id: 'C02', stacks: 1 }];
+    run.pendingPick = { kind: 'permBuff', buffId: 'C37' };
+    const options = T.pickCandidates('permBuff');
+    assert.equal(options.length, 1);
+    assert.equal(options[0].slotFree, true);
+    assert.equal(T.applyPickBuff('permBuff', 'C02').ok, true);
+    assert.equal(run.pendingPick, null);
+    assert.equal(run.permanent[1].slotFree, undefined);
+  });
+
+  check('即时增益待领取候选在反复进入商店时保持不变', () => {
+    const c = setup(7), T = c.Tower, run = T._debugRun('endless');
+    const ui = uiHarness(c);
+    run.permanent = ['C02', 'C22', 'C11', 'C14', 'C15'].map((id, i) => ({ id, uid: i + 1, stacks: 1 }));
+    run.pendingPick = { kind: 'permBuff', buffId: 'C37' };
+    run.phase = 'shop';
+    run.shop = { layer: run.layer, slots: [] };
+    c.__seed(123);
+    c.TowerUI.openShop();
+    const first = (ui.last('modal').buttons || []).map((b) => b.label);
+    assert.equal(first.length, 3);
+    c.__seed(456);
+    c.TowerUI.openShop();
+    const second = (ui.last('modal').buttons || []).map((b) => b.label);
+    assert.deepEqual(second, first, '同一笔待领取记录不能通过进出商店重抽候选');
+    assert.equal(run.pendingPick.candidates.length, 3, '首次候选要随待领取记录保存');
+  });
+
+  check('批量切换限次增益时不改变烙印和强制苏醒的剑', () => {
+    const c = setup(7), T = c.Tower, run = T._debugRun('endless');
+    run.limited = [{ id: 'C39', uid: 1, on: true, stacks: 1, uses: 1000 }, { id: 'E01', uid: 2, on: true, stacks: 1, uses: 3 },
+      { id: 'HB01', uid: 3, on: true, stacks: 1, uses: 10, forced: true }];
+    assert.equal(T.toggleAllLimited(false).skipped, 1);
+    assert.equal(run.limited[0].on, true);
+    assert.equal(run.limited[1].on, false);
+    assert.equal(run.limited[2].on, true);
+    assert.equal(T.toggleAllLimited().on, true);
+    assert.equal(run.limited[1].on, true);
+  });
+
+  check('限次增益批量按钮按动作显示绿色开启与黄色关闭', () => {
+    const c = setup(7), T = c.Tower, run = T._debugRun('endless');
+    const ui = uiHarness(c);
+    run.limited = [{ id: 'E01', uid: 1, on: true, stacks: 1, uses: 3 }];
+    c.TowerUI.openEndless();
+    assert.match(ui.last('page').content, /class="uc-button small gold" data-toggle-all>全部关闭/);
+    T.toggleAllLimited(false);
+    c.TowerUI.openEndless();
+    assert.match(ui.last('page').content, /class="uc-button small enable-all" data-toggle-all>全部开启/);
+    const css = fs.readFileSync(path.join(ROOT, 'css/tower.css'), 'utf8').replace(/\r\n/g, '\n');
+    assert.match(css, /\[data-toggle-all\]\.enable-all\s*\{[^}]*#6fb632/);
+  });
+
   check('铸币商店池：全部无尽增益，但**不含铸币类**（防套利）', () => {
     for (const b of TD.mintPool) assert.ok(TD.hasTag(b, 'endless'), b.id + ' 不在无尽塔体系里');
     for (const id of ['E09', 'E10']) {
@@ -1564,6 +1619,9 @@ hr('8. 界面接线（UI 分流 / 战后自动进店 / 两套 API 不串味）')
       '商店底板要上移');
     assert.match(css, /\.classic-page\.tower-shop-page > \.page-footer > \.uc-button\[data-action="home"\]\s*\{[^}]*width:\s*350px[^}]*height:\s*100px/,
       '返回键 350×100，略大于继续挑战的 320×96');
+    assert.ok(String(page.opts.left || '').includes('data-action="settle"')
+      && !/uc-button[^"]*\bsmall\b/.test(String(page.opts.left || '')),
+      '试炼商店的结算离场与继续挑战使用同一档按钮尺寸');
   });
 
   check('界面冒烟：讨价还价待兑现份数显示在无尽首页', () => {

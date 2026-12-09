@@ -115,6 +115,8 @@ server/                     服务器权威（唯一真值）
   game/campaign.js          征战：四人队列 + 服务端逐人算 + 掷骰分奖
   game/snapshot.js          每级战斗快照（升级落一条、同级换装新 revision）
   game/settlement.js        天梯积分档 / 每日次数 / 周奖励 / 赛季滚动
+  game/visibility.js        临时隐身唯一判定：hiddenFilter / canSee / mutuallyVisible / assert*
+  game/one-way.js           单向好友 owner / 可见配对（one_way_visible_pairs）
   game/maintenance.js       追加型表的保留期清理（combats / 消息 / 账本 / 周积分等）
   game/backup.js            自动整库备份（VACUUM INTO + 完整性检查 + 保留期）
   api/*.js                  路由实现（account / state / battle / ladder / social / campaign）
@@ -156,6 +158,16 @@ src-tauri/src/client_update.rs  主人「一键同步更改」：下载完整包
    新增界面先查 `images/ssfight/ui/symbol-index.json` 有没有原版元件，**能复用就不要自绘**；
    原版没有的联机页（登录 / 设置 / 论坛）用经典配色自建，不要引入现代整屏图。
 
+### 隐身口径（服务端唯一真值）
+
+- 临时隐身（`hidden_accounts`）与单向隐身（`one_way_hidden_accounts`）都只改他人视图，不改存档、评分与关系；`hidden_until` 到点自动失效，读路径一律用 `hidden_until > now`，不设定时任务。
+- 公共面（天梯 / 名次 / 周报 / 随机与天梯候选 / 征战助战）：普通视角排除隐身，隐身视角含全体；`one_way_visible_pairs` 不参与公共面，避免配对改变天梯名次。
+- 社交面（搜索 / 好友 / 师徒 / 留言 / 直连面板）：普通视角排除隐身，隐身视角含全体，可见配对互相可见；好友申请 / 切磋 / 收徒 / 留言必须双向可见。
+- 入口只认 `server/game/visibility.js`：`hiddenFilter`（SQL + 参数）、`canSee`（查看）、`mutuallyVisible`（互动）、`assertVisible/assertMutual`、`hiddenIdsAt`（批量）。业务模块不要再手写 `NOT EXISTS hidden_accounts`，也不要再拼 `isHidden(a) || isHidden(b)`。
+- 消息 / 战报统一走 `server/game/fight.js` 的 `message()`：收件人看不见发件人时直接丢弃，避免从战报或复仇入口反推出隐身账号；单向隐身的任一关系面同样按不可见处理。
+- 隐身师徒关系只影响视图：隐藏的徒弟不占师父的收徒名额，也不能被关卡「先上阵」召出（`applyPrenticeStatsInto` 会把隐藏徒弟从 `save.prentices` 镜像摘掉）；隐藏的师父不阻止徒弟另拜，旧师父不可见时收徒战改打徒弟本人，不能把旧师父面板带出来。
+- 论坛与同房间队伍是显式共享场景，不参与隐身过滤；回归见 `tools/test-online-visibility.cjs`。隐身规则属于内部口径，只记在本文件与 `docs/更新记录.md`，不写入发布说明 `nextNotes`。
+
 ### 清理历史逻辑
 
 - 从实际入口追踪调用者。核对 `scripts/index-online.html`、按需加载、服务端路由和动作白名单、构建入口、跨机工具与测试。测试若只调用废弃入口，应迁到现行入口并保留业务断言。
@@ -175,6 +187,7 @@ src-tauri/src/client_update.rs  主人「一键同步更改」：下载完整包
 | 命令 | 守什么 |
 |---|---|
 | `node tools/test-online-api.cjs` | 服务器端到端：注册/登录/动作白名单/战斗/回放/天梯/好友/征战/静态 |
+| `node tools/test-online-visibility.cjs` | 隐身口径：公共面 / 社交面 / 双向互动 / 可见配对 / 到期恢复 |
 | `node tools/test-online-apprentice.cjs` | 联机师徒端到端：拜师人机 / 打师父收徒 / 真人日供 10%+10% / 逐出 / 出师 |
 | `node tools/test-online-economy.cjs` | 联机版经济收口（任务/礼包/日贡/重开/商店/碎片合成/征战令） |
 | `node tools/test-online-swap.cjs` | 防守视角交换：随机 200 场，交换两次必须回原值 |

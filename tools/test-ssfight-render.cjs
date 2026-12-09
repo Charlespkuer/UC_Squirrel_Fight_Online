@@ -979,6 +979,14 @@ async function checkClassicViewLifecycle() {
   parent.g.style.pointerEvents = 'auto'; toolkit.registerHit(parent);
   assert.equal(parent.g.style.pointerEvents, 'none', '每次注册都关闭原生事件，不能因已有路由项而早返漏设');
 
+  const moving = { __shownFrame: 0 }, movingCard = routed('moving-card', 400, 40, moving);
+  toolkit.registerHit(movingCard);
+  assert.equal(router.hit(420, 50).clip, movingCard);
+  moving.__shownFrame = 1;
+  movingCard.g.__rect = { x: 600, y: 0, left: 600, top: 0, width: 40, height: 100 };
+  assert.equal(router.hit(620, 50).clip, movingCard, '父容器换帧移动后须更新子按钮的屏幕命中框');
+  assert.equal(router.hit(420, 50), null, '旧位置不能继续命中');
+
   /* iOS 15：有的 WKWebView 只合成 click、不派发 pointerdown/up（Safari 在 SVG 上的
    * 既有行为）。路由不能因为 down 为空就把轻点丢掉 —— 否则标题页（DOM）能点、
    * 经典界面的「开始挑战」等 SVG 按钮全都没反应。鼠标仍必须按下/抬起落在同一颗上。 */
@@ -2401,6 +2409,10 @@ function checkHeroAtlasFilling() {
   assert.equal(SfFight._npcAnim('tl', 'common'), 'tl_common_attack');
   assert.equal(SfFight._npcAnim('xh', 'skill'), 'xh_skill_attack');
   assert.equal(SfFight._npcAnim('xm', 'hit'), 'xm_hitMe');
+  assert.ok(/const DODGE_TEXT_SYM = '6431'/.test(uf)
+    && /playNpcDodgeEffect\(holder\)/.test(uf)
+    && !/effect\(dodge \? 'runAround'/.test(uf),
+    '三侠保留自身闪避动作，但闪避字标统一使用 SVG 元件 6431，不再叠旧图集字标');
   const fakeFrames = [{ id: 'first' }, { id: 'second' }];
   assert.equal(SfFight._atlasPaintFrame({ frames: fakeFrames, idx: -1 }), fakeFrames[0],
     '新动作 idx=-1 时先画第一帧，不能清成空白');
@@ -2819,6 +2831,11 @@ function checkFriendViewPolish() {
   assert.match(tune, /name: \{ size: 9, center: 'c1' \}/,
     '装备名要收小字号并按 c1 实测中心居中挂在图标卡面上方');
   assert.match(st, /tuneFriendGearText\(tab\);/, '四格装备写完要调用文字收紧');
+  assert.ok(/sg\.getCTM\(\)/.test(tune) && /first\.getCTM\(\)/.test(tune) && !/getScreenCTM/.test(tune),
+    '装备名居中必须使用同一 SVG 内的局部矩阵，不能依赖安卓不一致的屏幕矩阵');
+  const fill = st.slice(st.indexOf('function fillFriendGearTabs('), st.indexOf('const FRIEND_GEAR_TEXT ='));
+  assert.match(fill, /set\('t_name',[^\n]+noClip:\s*true/,
+    '装备名不能被原字段的横向裁切整段隐藏');
   assert.match(css, /#ui:has\(>section\.sf-friend-view\)>section\.classic-home:not\(\.sf-friend-view\):not\(\.ssfight-sub\)\{visibility:hidden\}/,
     '查看敌人时只藏底页，武器/装备详情层不能一起藏掉');
 }

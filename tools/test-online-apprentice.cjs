@@ -20,6 +20,8 @@ const { start } = require('../server/index.js');
 const db = require('../server/db');
 const store = require('../server/game/store');
 const apprentice = require('../server/game/apprentice');
+const visibility = require('../server/game/visibility');
+const oneWay = require('../server/game/one-way');
 const fighter = require('../server/game/fighter');
 const snapshots = require('../server/game/snapshot');
 const { localDate } = require('../server/config');
@@ -353,7 +355,74 @@ async function main() {
   assert.equal(listC.oiling.count, 1, '新师父收到这条加油');
   assert.equal((await ap(A.token)).oiling.count, 0, '旧师父失去这条加油');
 
-  console.log('PASS 联机师徒：仅好友可收徒 / 拜师人机 / 打师父收徒 / 真人日供 10%+10% 且每人每日上限 1000+300 / 逐出 / 出师 / 徒弟加油 5% / 高等级徒弟关卡先上阵');
+  /* 8. 隐身师徒关系只影响视图：隐藏徒弟不占师父名额；隐藏师父不阻止徒弟另拜；
+   *    收徒战遇到不可见的旧师父时改打徒弟本人，不能把旧师父面板带出来。 */
+  visibility.setHidden([idB], Date.now() + 86400000, 'apprentice-hidden-test');
+  db.tx(() => store.runOnSave(idC, ({ save }) => {
+    save.goldPoint = Math.max(Number(save.goldPoint) || 0, 1000);
+    save.energy = Math.max(Number(save.energy) || 0, 100);
+  }));
+  await befriend(C, A);
+  const stC3 = await state(C.token);
+  const cRecruitA = await call('POST', '/api/apprentice/recruit', { targetAccountId: idA, rev: stC3.rev }, C.token);
+  assert.equal(cRecruitA.settlement.recruited, true, '隐藏徒弟不占名额：丙应能再收甲');
+  assert.deepEqual((await ap(C.token)).prentices.map((p) => p.accountId).sort((a, b) => a - b), [idA],
+    '丙的可见徒弟只有甲');
+  assert.ok(!(store.peek(idC).prentices || []).some((p) => Number(p.realId || p.accountId) === idB),
+    '隐藏的乙不能再占丙的存档镜像名额');
+
+  visibility.setHidden([idA], Date.now() + 86400000, 'apprentice-hidden-stage-test');
+  db.tx(() => store.runOnSave(idC, ({ save }) => {
+    save.props = Object.assign({}, save.props, { 23: 1 });
+  }));
+  const stC4 = await state(C.token);
+  const stageC = await call('POST', '/api/battle', { kind: 'stage', stageId: 1, rev: stC4.rev }, C.token);
+  assert.equal(stageC.stage && stageC.stage.role, 'master', '隐藏徒弟不能进入关卡先上阵');
+  assert.notEqual(stageC.me && stageC.me.name, '甲鼠');
+  visibility.clearHidden([idA]);
+
+  oneWay.markHiddenFromFriends(idC);
+  const stA4 = await state(A.token);
+  const aBot = await call('POST', '/api/apprentice/master', { index: 0, rev: stA4.rev }, A.token);
+  assert.equal(aBot.ok, true, '隐藏师父不阻止徒弟另拜人机师父');
+  const stA5 = await state(A.token);
+  assert.equal(stA5.save.master && stA5.save.master.bot, true, '甲应改拜人机师父');
+  assert.ok(!(store.peek(idC).prentices || []).some((p) => Number(p.realId || p.accountId) === idA),
+    '另拜后旧师父镜像里的甲要移除');
+
+  /* 前师徒关系已经删除，但旧镜像仍在：普通玩家不能从面板或关卡重新看到隐藏账号。 */
+  db.tx(() => {
+    db.run('DELETE FROM apprenticeships WHERE prentice_id = ?', idB);
+    store.runOnSave(idC, ({ save }) => {
+      save.prentices = (Array.isArray(save.prentices) ? save.prentices : []).concat([{
+        name: '隐徒旧镜像', level: 70, power: 100, agility: 100, speed: 100, hp: 1000,
+        weapons: [], skills: [], gears: [], accountId: idB, realId: idB, bot: false,
+      }]);
+      save.props = Object.assign({}, save.props, { 23: 1 });
+    });
+    store.runOnSave(idA, ({ save }) => {
+      save.master = { name: '隐师旧镜像', accountId: idB, level: 77, bot: false };
+    });
+  });
+  const formerView = await state(C.token);
+  assert.ok(!(formerView.save.prentices || []).some((p) => Number(p.realId || p.accountId) === idB),
+    '解除关系后的隐藏徒弟也必须从完整存档响应中移除');
+  const formerStage = await call('POST', '/api/battle', { kind: 'stage', stageId: 1, rev: formerView.rev }, C.token);
+  assert.equal(formerStage.stage && formerStage.stage.role, 'master', '解除关系后的隐藏徒弟也不能被关卡召唤');
+  assert.notEqual(formerStage.me && formerStage.me.name, '隐徒旧镜像');
+  const hiddenMasterView = await state(A.token);
+  assert.equal(hiddenMasterView.save.master, null, '隐藏师父不能通过完整存档响应泄露');
+  const hiddenMasterFight = db.tx(() => store.runOnSave(idA,
+    () => fighter.fighterFromState({ useProps: false, accountId: idA })).value);
+  assert.equal(hiddenMasterFight.masterLevel, 0, '隐藏师父不能通过师父驾到进入战斗');
+
+  visibility.clearHidden([idB]);
+  const fallbackFoe = apprentice.recruitFoe(idB, idA);
+  assert.equal(fallbackFoe.via, 'self', '旧师父单向隐身时收徒战改打徒弟本人');
+  assert.equal(fallbackFoe.masterAccountId, idB);
+  db.run('DELETE FROM one_way_hidden_accounts WHERE account_id = ?', idC);
+
+  console.log('PASS 联机师徒：仅好友可收徒 / 拜师人机 / 打师父收徒 / 真人日供 10%+10% 且每人每日上限 1000+300 / 逐出 / 出师 / 徒弟加油 5% / 高等级徒弟关卡先上阵 / 隐身师徒不占名额且不泄露旧师父');
 }
 
 main().then(() => { cleanup(); }, (e) => { console.error(e); cleanup(); process.exitCode = 1; });

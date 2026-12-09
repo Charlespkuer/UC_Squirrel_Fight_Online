@@ -187,9 +187,9 @@ function health() {
   const row = db.get('SELECT 1 AS ok');
   return {
     ok: true,
-    version: require('./game/runtime').boot().simVersion,
+    version: runtime.boot().simVersion,
     db: row && row.ok === 1 ? 'ok' : 'bad',
-    season: require('./game/settlement').weekKey(),
+    season: settlement.weekKey(),
     date: localDate(),
     uptime: Math.round(process.uptime()),
     serverTime: Date.now(),

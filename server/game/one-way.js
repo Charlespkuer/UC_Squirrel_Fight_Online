@@ -22,7 +22,7 @@ function ensure() {
     account_id INTEGER PRIMARY KEY,
     created_at INTEGER NOT NULL
   )`);
-  // 可见配对：这两个账号互相绕过隐身过滤，只对彼此可见。
+  // 可见配对：这两个账号互相绕过隐身过滤（含临时隐身），只对彼此可见。
   db.run(`CREATE TABLE IF NOT EXISTS one_way_visible_pairs (
     a INTEGER NOT NULL,
     b INTEGER NOT NULL,
@@ -101,6 +101,15 @@ function blocksOutgoingFriendRequests(accountId, viewerId) {
   return !!(r && Number(r.block_outgoing_friend_requests) === 1);
 }
 
+// 消息/战报没有具体关系上下文：任一关系面隐身都按「对方看不见」处理。
+function hidesFromAny(accountId, viewerId) {
+  const r = rowOf(accountId);
+  if (!r) return false;
+  if (viewerId && isVisiblePair(accountId, viewerId)) return false;
+  return Number(r.hide_from_friends) === 1 || Number(r.hide_from_master) === 1
+    || Number(r.hide_from_prentices) === 1;
+}
+
 // 单向好友 owner：`addFriend` 直接建立 owner → 对方 的一条关系，不写申请、不回写对方。
 function isFriendOwner(accountId) {
   const id = Number(accountId) || 0;
@@ -166,7 +175,7 @@ function markHiddenFromFriends(accountId) {
 
 module.exports = {
   ensure, rowOf, hiddenIds, visiblePeerIds,
-  hidesFromFriends, hidesFromMaster, hidesFromPrentices, blocksOutgoingFriendRequests,
+  hidesFromFriends, hidesFromMaster, hidesFromPrentices, blocksOutgoingFriendRequests, hidesFromAny,
   isVisiblePair, setVisiblePair, clearVisiblePair, visiblePairs,
   isFriendOwner, setFriendOwner, clearFriendOwner, friendOwners, markHiddenFromFriends,
 };

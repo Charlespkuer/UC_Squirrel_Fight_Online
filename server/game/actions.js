@@ -8,7 +8,6 @@ const path = require('node:path');
 const db = require('../db');
 const { config } = require('../config');
 const store = require('./store');
-const snapshots = require('./snapshot');
 const settlement = require('./settlement');
 
 const DEFS_PATH = path.resolve(__dirname, '..', '..', 'shared', 'actions.json');
