@@ -96,7 +96,7 @@ function tail(text, n) {
   if (failed.length) {
     for (const r of failed) {
       console.log('\n──── ' + r.file + '（exit=' + r.code + '）────');
-      console.log(tail(r.out, 25));
+      console.log(r.out);
     }
     /* GitHub Actions 注解 + job summary（沿用 CI 原来的排障口径）。 */
     for (const r of failed) {
@@ -107,7 +107,15 @@ function tail(text, n) {
       try {
         let text = '';
         for (const r of failed) {
-          text += '### ❌ ' + r.file + '（' + os.platform() + '）\n```\n' + tail(r.out, 25) + '\n```\n';
+          const allLines = String(r.out || '').replace(/\r\n/g, '\n').split('\n').filter((l) => l.length);
+          const failLines = allLines.filter((l) => /FAIL|Error|error|失败|未通过/.test(l));
+          const tailLines = allLines.slice(-5);
+          const seen = new Set();
+          const merged = [];
+          for (const l of [...failLines, ...tailLines]) {
+            if (!seen.has(l)) { seen.add(l); merged.push(l); }
+          }
+          text += '### ❌ ' + r.file + '（' + os.platform() + '）\n```\n' + merged.join('\n') + '\n```\n';
         }
         fs.appendFileSync(summaryPath, text);
       } catch (e) { /* summary 写失败不能盖住真正的失败 */ }
