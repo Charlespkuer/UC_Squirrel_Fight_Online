@@ -1824,7 +1824,12 @@
       const refresh = clipOf(page.view, 'f4');
       wireClickable(refresh, { hover: 2, press: 2, idle: 1, onFire: () => { if (!page.onlineLoading) showRandom(); } });
     }
-    OnlineUI.roster(kind).then(data => {
+    const early = kind === 'friends' && page.earlyRoster;
+    if (kind === 'friends') page.earlyRoster = null;
+    const task = early || OnlineUI.roster(kind).then(data => ({ data }));
+    task.then(result => {
+      if (result.error) throw result.error;
+      const data = result.data;
       if (current !== page || page.tab !== kind || page.onlineRequest !== request || inBattle()) return;
       page.onlineLoading = null; accept(data); if (kind === 'random') showRandom(); else showFriends();
     }).catch(error => {
@@ -2855,6 +2860,8 @@
   // 出战确认页必须先调整字段位置，再绑定热区。
   async function openGateConfirm(t, st) {
     const id = t * 6 + st;
+    const classic = window.UI && UI.classic;
+    if (classic && classic.stageRevivePrompt && classic.stageRevivePrompt(id)) return;
     const page = current;
     const view = await openSub(4);
     if (!isCurrentSub(view, page)) return;
@@ -2940,26 +2947,33 @@
     const mine = ++seq;
     destroyView();
     openTrace = 'destroyed mine=' + mine;
+    const targetTab = pendingTab || 'random';
+    const online = window.Online && Online.ready && window.OnlineUI;
+    const account = online && onlineAccountId();
+    const needRoster = targetTab === 'friends' && online &&
+      (!friendRosterCache || String(friendRosterCache.account || '') !== String(account || ''));
+    const earlyRoster = needRoster ? OnlineUI.roster('friends').then(data => ({ data }), error => ({ error })) : null;
     await SfRender.loadExtra('tags-challenge.json');
     if (mine !== seq || host.isConnected === false) { openTrace = 'stale'; return false; }
-
-    try { await SfRender.loadExtra('tags-gear.json'); } catch (e) {}
-    await loadGearTables();
-    if (mine !== seq || host.isConnected === false) { openTrace = 'stale'; return false; }
     // 直接构建目标页，避免从好友等入口先建随机页再切帧重建。
-    const view = await SfRender.mountSymbol(host, '7638', { frame: PAGE[pendingTab] || PAGE.random, label: '挑战' });
+    const view = await SfRender.mountSymbol(host, '7638', { frame: PAGE[targetTab] || PAGE.random, label: '挑战' });
     if (mine !== seq || host.isConnected === false) {
       try { view.destroy(); } catch (e) {}
       return false;
     }
     openTrace = 'mounted';
     const wantArena = pendingArenaPage || arenaPage;
-    current = { view: view, host: host, tab: 'random', page: 1, sel: 0, gateSel: 0, roster: null, rows: [], refreshRow: false, arenaPage: wantArena || 'home', sub: null };
+    current = { view: view, host: host, tab: 'random', page: 1, sel: 0, gateSel: 0, roster: null, rows: [], refreshRow: false, arenaPage: wantArena || 'home', sub: null, earlyRoster };
     pendingArenaPage = null;
     arenaPage = null;
     try { if (window.Main && Main.resizeLayout) Main.resizeLayout(); } catch (e) {}
     applySilence(view);
-    try { showTab(pendingTab || 'random'); } catch (e) { if (window.__errs) window.__errs.push('challenge showTab: ' + (e && e.message)); }
+    try { showTab(targetTab); } catch (e) { if (window.__errs) window.__errs.push('challenge showTab: ' + (e && e.message)); }
+    // 装备素材在后台补齐，只更新本次挂载的右侧立绘，不挡住名单首屏。
+    Promise.all([SfRender.loadExtra('tags-gear.json').catch(() => null), loadGearTables()]).then(() => {
+      if (mine !== seq || !current || current.view !== view || host.isConnected === false) return;
+      showUserPic(view, currentFoe());
+    }, (error) => { if (window.__errs) window.__errs.push('challenge gear: ' + (error && error.message)); });
     pendingTab = null;
     if (pendingGate != null && current) {
       const g = pendingGate; pendingGate = null;

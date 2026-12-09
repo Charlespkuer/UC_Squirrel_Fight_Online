@@ -481,6 +481,7 @@
 
   function battleBusy() {
     try { if (window.SfFight && typeof SfFight.active === 'function' && SfFight.active()) return true; } catch (e) {}
+    if (window.SfFightResult && SfFightResult.isOpen && SfFightResult.isOpen()) return true;
     return !!document.querySelector('.classic-modal-overlay, .online-login-card');
   }
 
@@ -542,6 +543,17 @@
   }
 
   let finishingCampaign = false;
+  async function confirmCampaignResult(win, missed, text) {
+    if (!window.SfFightResult) { toast(text); return true; }
+    return new Promise(resolve => {
+      SfFightResult.open({
+        kind: 'campaign', title: '征战结果', win, neutral: missed,
+        text, actions: [{ label: '确定', dismiss: true, run: () => resolve(true) }],
+        onDismiss: () => resolve(false),
+      }).then(handle => { if (!handle) resolve(false); }).catch(() => { toast(text); resolve(true); });
+    });
+  }
+
   async function finishCampaign(room) {
     if (!room || finishingCampaign) return;
     if (battleBusy()) {
@@ -575,13 +587,18 @@
         if (!reward.combatId) lines.push('BOSS 在队友回合被击败，你未出手');
         if (room.mode === 'random') lines.push('随机匹配 · 助战补位');
       }
-      // 胜利局先播原版分奖页（3437 第 5 帧）；没有 roll 数据（老房间 / 失败局 /
-      // 未参战）才回落到文字结果。分奖页不是“领奖按钮”，奖励在服务端结算时已入账。
+      // 奖励已入账；结果确认后才播放原版分奖页。
+      const canRoll = win && !reward.missed && room.roll && Array.isArray(room.roll.prizes) && room.roll.prizes.length;
+      const acknowledged = await confirmCampaignResult(win, !!reward.missed, canRoll
+        ? '队伍胜利！\n点确定后查看奖励分配。'
+        : lines.join('\n'));
+      if (!O.ready) return;
       let rolled = false;
-      if (win && !reward.missed && room.roll && Array.isArray(room.roll.prizes) && room.roll.prizes.length) {
+      if (canRoll && acknowledged) {
         try { rolled = await showCampaignRoll(room); } catch (e) { rolled = false; }
       }
       try { await O.post('/api/campaign/rooms/' + room.code + '/ack', {}); } catch (e) {}
+      if (!acknowledged) return;
       try { await campaignPage(); } catch (e) {  }
       // 征战经验升级：和战斗战果同一条升级奖励出口（服务端把 ups 数组放在 reward 里）。
       const ups = Array.isArray(reward.ups) ? reward.ups : [];
@@ -600,16 +617,8 @@
         showUps();
         return;
       }
-      const c = C();
-      if (c && c.modal) {
-        const m = c.modal('征战结果', '<p>' + lines.join('　') + '</p>', [{ label: '确定', primary: true }], { small: true });
-
-        if (m && m.element && m.element.classList) m.element.classList.add('campaign-result-dialog');
-        showUps();
-      } else {
-        toast(lines.join(' '));
-        showUps();
-      }
+      if (canRoll) toast(lines.join(' · '));
+      showUps();
     } finally {
       finishingCampaign = false;
     }
@@ -807,7 +816,7 @@
 
     async function joinQueue(boss) {
       try {
-        const out = await O.post('/api/campaign/queue', { bossId: boss.bossId });
+        const out = await postMatch('/api/campaign/queue', boss.bossId);
         if (out.patch) O.applyPatch(out.patch);
         if (out.room && out.room.status === 'done') { await finishCampaign(out.room); return; }
         if (out.room && out.room.status === 'failed') { toast('匹配失败：' + (out.room.failedReason || '没有找到队友')); await campaignPage(); return; }
@@ -819,13 +828,19 @@
 
     async function joinRandom(boss) {
       try {
-        const out = await O.post('/api/campaign/random', { bossId: boss.bossId });
+        const out = await postMatch('/api/campaign/random', boss.bossId);
         if (out.patch) O.applyPatch(out.patch);
         try { await O.syncState(); } catch (e) { O.markResync(); }
         if (out.room && out.room.status === 'done') { await finishCampaign(out.room); return; }
         if (out.already) { toast('已经有进行中的征战。'); startCampaignWatch(); await campaignPage(); return; }
         toast('随机匹配失败，请稍后再试。');
       } catch (e) { toast(O.errText(e)); }
+    }
+
+    async function postMatch(url, bossId) {
+      const closeWait = window.SfFightResult && SfFightResult.showWait ? SfFightResult.showWait() : () => {};
+      try { return await O.post(url, { bossId }); }
+      finally { closeWait(); }
     }
 
     if (document.createElement && host.appendChild) {

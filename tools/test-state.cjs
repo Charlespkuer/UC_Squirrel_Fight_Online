@@ -1855,6 +1855,24 @@ test('不使用药剂的战斗不消耗有效次数，被动技能按原字典�
   assert.equal(s.propsStates[3], 19, '只扣经验丸时属性丸不能动');
 });
 
+test('三倍经验丸只在普通挑战增益与扣次数', () => {
+  const { State, math } = game(undefined, { online: true });
+  const s = State.state();
+  s.level = 90;
+  math.random = () => 0.5;
+  const base = State.fightReward(true, { foeLevel: 1, useProps: false }).exp;
+  s.props[76] = 1;
+  assert.ok(State.useProp(76).ok);
+  assert.equal(s.props[76], undefined);
+  assert.equal(s.propsStates[76], 20);
+  assert.equal(State.gainExpWithBoost(100).exp, 100);
+  State.tickPropStates({ kind: 'exp' });
+  State.tickPropStates({ kind: 'practice' });
+  assert.equal(s.propsStates[76], 20);
+  assert.equal(State.fightReward(true, { foeLevel: 1 }).exp, base * 3);
+  assert.equal(s.propsStates[76], 19);
+});
+
 test('真化武器/技能数值严格对齐 ssfight 原表（不是真5端点线性插值）', () => {
   const g = game(), G = g.GData;
   // “有 N% 几率”类：当档绝对值

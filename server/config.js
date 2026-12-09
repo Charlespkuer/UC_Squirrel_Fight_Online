@@ -208,6 +208,8 @@ const config = {
   towerRunRetentionWeeks: int(process.env.TOWER_RUN_RETENTION_WEEKS, 4, 0, 52),
   // 单账号每天最多计入周报的对局数；正常玩家实测单日 8 局以内，防脚本刷榜/刷表。
   towerRunsPerDay: int(process.env.TOWER_RUNS_PER_DAY, 60, 0, 10000),
+  // 周报「已结算局数」只数高于这个层数的对局；积分 / 消耗榜仍按全部对局。0 = 不过滤。
+  towerReportMinLayer: int(process.env.TOWER_REPORT_MIN_LAYER, 10, 0, 10000),
   // 自动备份：默认 6 小时一次，保留 7 天；路径默认在 dataDir/backup/auto。
   backupEnabled: bool(process.env.BACKUP_ENABLED, true),
   backupIntervalMs: int(process.env.BACKUP_INTERVAL_MS, 6 * 60 * 60 * 1000, 60 * 1000, 30 * 86400000),

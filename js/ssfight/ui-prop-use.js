@@ -71,6 +71,7 @@
 
   async function paintVectorIcon(clip, id) {
     if (!clip || !clip.g || !window.SfRender || !SfRender.mountSymbol) return;
+    if (Number(id) === 84 || Number(id) === 85) return;
     const map = await propIconMap();
     const rec = map && map.byId && map.byId[String(id)];
     const sym = rec && rec.id;
@@ -80,6 +81,8 @@
     document.body.appendChild(host);
     let view = null;
     try {
+      if (rec.bundle) await SfRender.loadExtra(rec.bundle);
+      if (clip.g.isConnected === false) return;
       view = await SfRender.mountSymbol(host, sym, {
         // 87（征战令）取的是 SWF 3105 红色战令本体；用 3105/3106 的包围盒，
         // 不能套 3107 带底卡时的 47×47 舞台坐标，否则底部会裁掉约 1px。

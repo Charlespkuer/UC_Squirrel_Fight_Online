@@ -3380,6 +3380,26 @@ function checkPatrolClassicLook() {
   );
 }
 
+function checkRewardMailClaimButton() {
+  const html = fs.readFileSync(path.join(ROOT, 'scripts/index-online.html'), 'utf8').replace(/\r\n/g, '\n');
+  const msg = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-message.js'), 'utf8').replace(/\r\n/g, '\n');
+  const cu = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
+  const claim = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-claim-button.js'), 'utf8').replace(/\r\n/g, '\n');
+  const css = fs.readFileSync(path.join(ROOT, 'css/classic-refine.css'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(
+    html.indexOf('js/ssfight/ui-claim-button.js') > 0 &&
+    html.indexOf('js/ssfight/ui-claim-button.js') < html.indexOf('js/ssfight/ui-message.js') &&
+    /const TEMPLATE = `<svg/.test(claim) && /claim-idle/.test(claim) && /claim-hover/.test(claim) &&
+    /claim-label" transform="translate\(12\.5 0\)"/.test(claim) && !/<text[^>]*>领取/.test(claim) &&
+    /id="__P__label-base"/.test(claim) && /id="__P__label-face"/.test(claim) &&
+    /M20\.55,9\.15/.test(claim) && /M32\.55,12\.15/.test(claim) && !/ZCOOL/.test(claim) &&
+    /SfClaimButton\.svg\(\)/.test(msg) && /svg: claimSvg/.test(msg) && /autofocus: false/.test(msg) &&
+    /typeof b\.svg === 'string'/.test(cu) && /sf-svg-button/.test(cu) &&
+    /\.modal-buttons \.uc-button\.sf-svg-button/.test(css) && /\.claim-hover/.test(css),
+    '奖励邮件的领取键要与 4419 取消键同款的手绘描边 SVG，不能退回金色药丸或系统字体文本'
+  );
+}
+
 function checkMessageRankAndTowerCg() {
   const msg = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-message.js'), 'utf8').replace(/\r\n/g, '\n');
   const ce = fs.readFileSync(path.join(ROOT, 'js/classic-extras.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -4045,6 +4065,7 @@ function checkPendingWsChoicePersistence() {
   checkClassicTowerShell();
   checkPatrolClassicLook();
   checkMessageRankAndTowerCg();
+  checkRewardMailClaimButton();
   checkHeroAtlasFilling();
   checkBalanceAndRewardContracts();
   console.log('PASS test-ssfight-render（帧语义 / 原版素材契约 / 文本索引 / 经典切页真值、内容宿主与统一命中 / 共用反馈 / 原版战果续战与关闭生命周期 / 位图 HD 覆盖接线（含 1x 归档） / 局内战斗素材与动作映射 / 更换装备原版页）');})().catch(err => { console.error(err); process.exitCode = 1; });

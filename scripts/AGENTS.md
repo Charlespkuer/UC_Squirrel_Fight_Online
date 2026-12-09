@@ -41,9 +41,9 @@
 
 双击 `qwen4-workspace.cmd` 进入本仓库。Qwen4 负责审查改动、整理 `nextNotes` 和解读检查结果，发布脚本直接执行固定步骤。
 
-1. 运行 `scripts\release-online.cmd --dry-run --json`，检查 `targetVersion`、`notes`、`changedPaths` 和 `blockers`。正式发布会提交 `changedPaths` 中的未忽略改动。只为玩家可感知的改动补 `nextNotes`，已有发布记录保持原样。
+1. 运行 `scripts\release-online.cmd --dry-run --json`，检查 `targetVersion`、`notes`、`changedPaths` 和 `blockers`。正式发布会提交 `changedPaths` 中的未忽略改动。只为玩家可感知的改动补 `nextNotes`，已有发布记录保持原样。默认目标为当前补丁号 +1；里程碑版本在 dry-run / check / publish 都显式加 `--target-version x.y.z`，禁止用改当前版本的方式凑目标。
 2. 运行 `scripts\release-online.cmd --check --expect-version <targetVersion> --json`。它连接 GitHub、发布服务器和配对 Mac 检查前置条件。确认 `ok=true` 后使用这份检查结果。
-3. 用户明确要求发布时运行 `scripts\release-online.cmd --publish --expect-version <targetVersion> --json`。指定实际版本号，如 `1.0.105`。发布包含测试、出包和上传，为 `run_command` 配置覆盖完整流程的超时时间。以进程退出码与 `ok=true`、`phase=complete` 判断完成。
+3. 用户明确要求发布时运行 `scripts\release-online.cmd --publish --expect-version <targetVersion> --json`；指定里程碑版本时同时加 `--target-version <targetVersion>`。发布包含测试、出包和上传，为 `run_command` 配置覆盖完整流程的超时时间。以进程退出码与 `ok=true`、`phase=complete` 判断完成。
 4. 失败后按 JSON 的 `phase`、`error` 和 `log` 定位。再次运行离线计划确认 `pending` 和 `targetVersion`，修复具体原因后用 `--resume --expect-version <targetVersion> --json` 续发该版本。
 
 `--json` 将结果写到标准输出，进度和诊断写到标准错误。离线计划也会报告缺少公告等阻塞原因。凭据和签名由发布脚本直接使用，排障时查发布日志里的阶段与错误。

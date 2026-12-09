@@ -285,6 +285,14 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   assert.ok(!lossSpec.actions.some((a)=>a.label==='复活再战'),'复活用完不能再给复活再战');
   console.log('PASS stage loss with no revives left offers abandon-run');
 
+  replay.Online.post=async()=>({me:{name:'甲'},foe:{name:'乙'},result:{winner:1,rounds:[{attacker:1}]},
+    stage:{settle:{win:false,run:{needsRevive:true,revives:1}},npc:{name:'1星螳螂学徒'}}});
+  await replay.Online.battle.stage(7);
+  assert.equal(lossSpec.kind,'revive');
+  assert.equal(lossSpec.actions.map(a=>a.label).join(','),'复活再战,退出关卡');
+  assert.equal(lossSpec.actions[1].dismiss,true);
+  assert.match(lossSpec.text,/剩余复活次数 1/);
+
   /* 竞技场每场都要先摆**原版战果页**（经验 + 战斗中悬浮奖品三格），再回竞技场面板。
    * 以前没传 `resultInBattle`（`skipResultPanel` 为真），那张战果页刚画出来就被竞技场
    * 面板盖掉 —— 用户 2026-11 报的「联机竞技场战斗后完全没有收益提示」。
@@ -392,15 +400,39 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   assert.equal(confirm.owner,host);assert.match(confirm.text,/狡兔/);
   console.log('PASS campaign page freezes multi-frame UI and its arrows/records/back work');
 
-  /* 征战结果只有一颗确定键：用户 2026-11 截图口径要放大并下移。 */
-  const uiStyleSrc = fs.readFileSync(path.join(__dirname, '../js/online-ui.js'), 'utf8') +
-    fs.readFileSync(path.join(__dirname, '../js/online-campaign.js'), 'utf8');
-  const onlineCss = fs.readFileSync(path.join(__dirname, '../css/online.css'), 'utf8');
-  assert.ok(/campaign-result-dialog/.test(uiStyleSrc)
-    && /\.campaign-result-dialog \.modal-buttons\s*\{[^}]*margin-top:\s*44px/.test(onlineCss)
-    && /min-width:\s*300px/.test(onlineCss) && /min-height:\s*88px/.test(onlineCss),
-    '征战结果的确定键要放大并下移');
-  console.log('PASS campaign result confirm button is enlarged and lowered');
+  const additions = JSON.parse(fs.readFileSync(path.join(__dirname,'../images/ssfight/ui/tags-classic-additions.json'),'utf8'));
+  const campaignResult = additions.find(t=>String(t.id)==='3701');
+  assert.ok(campaignResult.Sf.some(e=>e.na==='button1'),'征战结果须使用有原版确定键的界面元件');
+  const campaignFlow = [];
+  let campaignSpec, campaignAck = false;
+  const originalCampaignData = await campaign.Online.get();
+  campaign.document.querySelector = () => null;
+  campaign.setTimeout = fn => setTimeout(fn, 0);
+  campaign.clearTimeout = clearTimeout;
+  campaign.Online.syncState = async () => {};
+  campaign.Online.post = async (url) => {
+    if (url.endsWith('/ack')) { campaignAck = true; campaignFlow.push('ack'); }
+    return {};
+  };
+  campaign.Online.get = async () => ({ ...originalCampaignData,
+    pending: campaignAck ? null : { code: 'test-room', status: 'done', teamResult: 'win', seats: [],
+      me: { reward: { win: true } }, roll: { prizes: [{ index: 1 }] } },
+  });
+  campaign.SfFightResult = { open: async spec => { campaignSpec = spec; campaignFlow.push('result'); return {}; } };
+  view.g.addEventListener = () => {};
+  view.g.removeEventListener = () => {};
+  const setCampaignFrame = view.gotoAndStop;
+  view.gotoAndStop = function (frame) {
+    if (frame === 5) campaignFlow.push('roll');
+    return setCampaignFrame.call(this, frame);
+  };
+  await campaign.OnlineUI.campaignPage();
+  for (let i=0; !campaignSpec && i<20; i++) await Promise.resolve();
+  assert.equal(campaignSpec.kind, 'campaign');
+  assert.deepEqual(campaignFlow, ['result']);
+  campaignSpec.actions[0].run();
+  for (let i=0; !campaignAck && i<20; i++) await new Promise(resolve=>setTimeout(resolve,1));
+  assert.deepEqual(campaignFlow, ['result', 'roll', 'ack'], '确认征战结果后才进分奖与确认回执');
 
   /* 天梯按原版自动匹配：客户端不能再有「选择对手」页。 */
   const uiSrc=['online-ui','online-campaign','online-social','online-settings']

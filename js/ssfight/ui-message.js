@@ -232,10 +232,11 @@
       '<p class="small-label">领取后奖励直接进入存档；同一封邮件只能领一次。</p>';
     // 标题由服务端模板给（`payload.title`，例如「开服奖励邮件」）；老的全服公告没有这个字段。
     const title = String((rec.payload && rec.payload.title) || '全服奖励邮件');
+    const claimSvg = window.SfClaimButton && typeof SfClaimButton.svg === 'function' ? SfClaimButton.svg() : '';
     const modal = c.modal(title, body, [
-      { label: '领取', cls: 'gold', close: false, run: () => { void claimRewardMail(rec, modal); } },
+      { label: '领取', cls: 'gold', close: false, svg: claimSvg, run: () => { void claimRewardMail(rec, modal); } },
       { label: '取消', cls: 'muted' },
-    ], { small: true });
+    ], { small: true, autofocus: false });
   }
 
   // 一条记录 → 各元件的档位 / 动作

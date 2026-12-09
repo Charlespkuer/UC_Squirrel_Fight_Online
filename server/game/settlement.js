@@ -448,6 +448,7 @@ function towerWeekBoards(week) {
     String(week), ...hidden.params
   );
   const players = new Map();
+  const minLayer = Math.max(0, Number(config.towerReportMinLayer) || 0);
   for (const row of rows) {
     let player = players.get(row.account_id);
     if (!player) {
@@ -457,7 +458,8 @@ function towerWeekBoards(week) {
       player = { accountId: Number(row.account_id), name: String(row.name), level, count: 0, scoreRun: null, spendRun: null };
       players.set(row.account_id, player);
     }
-    player.count++;
+    // 局数榜只数高于 minLayer 的局：低层结算不占榜；积分 / 消耗榜仍按全部对局。
+    if (Number(row.layer) > minLayer) player.count++;
     if (row.score != null && (!player.scoreRun || row.score > player.scoreRun.score ||
         (row.score === player.scoreRun.score && row.layer > player.scoreRun.layer))) player.scoreRun = row;
     if (row.coins_spent != null && (!player.spendRun || row.coins_spent > player.spendRun.coins_spent)) player.spendRun = row;
@@ -471,7 +473,8 @@ function towerWeekBoards(week) {
     .sort((a, b) => b.spendRun.coins_spent - a.spendRun.coins_spent || a.accountId - b.accountId)
     .slice(0, 3).map((p, i) => ({ rank: i + 1, accountId: p.accountId, name: p.name, level: p.level,
       coinsSpent: p.spendRun.coins_spent }));
-  const count = list.sort((a, b) => b.count - a.count || a.accountId - b.accountId)
+  const count = list.filter(p => p.count > 0)
+    .sort((a, b) => b.count - a.count || a.accountId - b.accountId)
     .slice(0, 3).map((p, i) => ({ rank: i + 1, accountId: p.accountId, name: p.name, level: p.level, count: p.count }));
   return { score, coinSpend, count };
 }

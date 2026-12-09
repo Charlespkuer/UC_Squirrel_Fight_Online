@@ -1648,7 +1648,7 @@
     const run=S.recruitChallenge;if(!run||run.token!==token)return {ok:false};
     S.recruitChallenge=null;
     const added=win?addPrentice(run.candidate):null;
-    tickPropStates();const exp=win?20:0,ups=gainExp(exp);save();
+    tickPropStates({ kind: 'practice' });const exp=win?20:0,ups=gainExp(exp);save();
     return {ok:true,win,exp,gold:0,ups,recruited:added&&added.ok?added.apprentice:null,
       msg:win?(added.ok?'收【'+run.candidate.name+'】为徒！':added.msg):'收徒挑战失败，提升实力后再来。'};
   }
@@ -4130,7 +4130,7 @@
         msg = '恢复体力' + restored + '点（' + S.energy + '/' + S.maxEnergy + '）';
         break;
       }
-      case 3: case 4: case 5: case 7: case 41: case 42: case 43: case 44:
+      case 3: case 4: case 5: case 7: case 41: case 42: case 43: case 44: case 76:
         S.propsStates[id] = 20; msg = p.name + '生效，持续20次战斗'; break;
       case 10: case 11: case 12: {
         const from = id === 10 ? 'power' : id === 11 ? 'agility' : 'speed';
@@ -4703,6 +4703,7 @@
       : kind === 'exp' ? Object.keys(EXP_PILL)
         : Object.keys(S.propsStates);
     for (const k of keys) {
+      if (kind === 'practice' && Number(k) === 76) continue;
       if (Number(S.propsStates[k]) > 0) S.propsStates[k]--;
     }
   }
@@ -4711,6 +4712,10 @@
     let pct = 0;
     for (const id of Object.keys(EXP_PILL)) if (S.propsStates[id] > 0) pct += EXP_PILL[id] * 100;
     return pct;
+  }
+
+  function challengeExpBoostPct() {
+    return Number(S.propsStates[76]) > 0 ? 200 : expBoostPct();
   }
 
   function gainExpWithBoost(amount) {
@@ -4983,7 +4988,7 @@
       ? Math.round(challengeExp(foeLevel, S.level) * (0.9 + Math.random() * 0.2))
       : Math.max(4, Math.round(challengeExp(foeLevel, S.level) * 0.08));
     const useProps = opts.useProps !== false;
-    const expMul = 1 + (useProps ? expBoostPct() : 0) / 100;
+    const expMul = 1 + (useProps ? challengeExpBoostPct() : 0) / 100;
     const gold = win ? 3 + Math.floor(Math.random() * 5) : (Math.random() < 0.3 ? 1 : 0);
     addGold(gold);
     const ups = gainExp(expBase * expMul);

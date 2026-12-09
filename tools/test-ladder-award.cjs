@@ -90,6 +90,9 @@ try {
   seedRun(A, 'a2', prev, 60, 800, 500, 'hero');
   seedRun(C, 'c1', prev, 50, 1200, 200, 'hero');
   seedRun(C, 'c2', current, 90, 9000, 9000, 'default');
+  // 局数榜只数 11 层及以上：这两局不影响积分 / 消耗榜的最佳值，只用来验证过滤。
+  seedRun(A, 'a3', prev, 10, 100, 10, 'default');
+  seedRun(C, 'c3', prev, 11, 150, 20, 'default');
   seedRun(D, 'd1', prev, 200, 9999, 9999, 'hero');
   // 旧口径按当周领奖，不能阻断换周后的终榜奖励。
   db.run('INSERT INTO rank_awards (account_id, week, rank, cups, created_at) VALUES (?,?,1,?,?)',
@@ -192,6 +195,9 @@ try {
   assert.deepEqual(stats.tower.score.map((r) => [r.name, r.score, r.bestLayer, r.ruleset]),
     [['终榜丙', 1200, 50, 'hero'], ['终榜甲', 1000, 40, 'default']], '只取本周每人最佳单局，保留对应层数和剧本');
   assert.deepEqual(stats.tower.coinSpend.map(r => [r.name, r.coinsSpent]), [['终榜甲', 500], ['终榜丙', 200]]);
+  assert.deepEqual(stats.tower.count.map(r => [r.name, r.count]),
+    [['终榜甲', 2], ['终榜丙', 2]], '局数榜只数 11 层及以上的已结算局');
+  assert.match(report.body, /本周已结算局数前三（11 层及以上）：/);
   assert.match(report.body, /本周战斗次数最多：/);
   assert.match(report.body, /1\. 终榜丙 140 场/);
   assert.match(report.body, /1\. 终榜丙 85\.7%（120 胜 \/ 140 场）/);

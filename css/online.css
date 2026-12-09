@@ -429,20 +429,6 @@ p.online-update-hint {
   min-height: 0;
 }
 
-.classic-modal-overlay.campaign-result-dialog>.classic-modal.small-modal {
-  max-height: 560px;
-}
-.campaign-result-dialog .modal-buttons {
-  margin-top: 44px;
-}
-.campaign-result-dialog .modal-buttons .uc-button {
-  min-width: 300px;
-  min-height: 88px;
-  padding: 12px 40px;
-  font-size: 42px;
-  border-width: 4px;
-}
-
 .online-campaign-status {
   left: 50%;
   top: auto;

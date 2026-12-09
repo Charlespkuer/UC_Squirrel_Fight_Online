@@ -64,18 +64,22 @@
     }
   }
   async function requestMatch(body) {
-    await refreshMasterLevel();
-    if (body && Object.prototype.hasOwnProperty.call(body, 'rev')) body.rev = O.rev;
-    const key = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    const closeWait = classic() && window.SfFightResult && SfFightResult.showWait ? SfFightResult.showWait() : () => {};
     try {
-      const out = await O.post('/api/battle', body, { idemKey: key });
+      await refreshMasterLevel();
+      if (body && Object.prototype.hasOwnProperty.call(body, 'rev')) body.rev = O.rev;
+      const key = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+      const submit = () => O.post('/api/battle', body, { idemKey: key });
+      let out;
+      try { out = await submit(); }
+      catch (e) {
+        if (!e || e.code !== 'NETWORK' || !O.ready) throw e;
+        out = await submit();
+      }
       rememberCombat(body.kind, out);
       return out;
-    } catch (e) {
-      if (!e || e.code !== 'NETWORK' || !O.ready) throw e;
-      const out = await O.post('/api/battle', body, { idemKey: key });
-      rememberCombat(body.kind, out);
-      return out;
+    } finally {
+      closeWait();
     }
   }
 
@@ -274,9 +278,10 @@
       const data = preloaded || await O.get('/api/battle/chest'), list = data.chests || [], c = ui() && UI.classic;
       if (!list.length) { toast('所有战斗宝箱都已领取。'); return; }
       if (!c) return;
+      const claimSvg = window.SfClaimButton && typeof SfClaimButton.svg === 'function' ? SfClaimButton.svg() : '';
       const m = c.modal('待领战斗宝箱', '<p>共有 ' + Number(data.pendingCount || list.length) + ' 个宝箱未领取。断线或退出后，宝箱仍会保留。</p>' +
         '<p class="small-label">先领取最早一场的宝箱；每场只能获得一次奖励。</p>', [
-        { label: '领取宝箱', cls: 'gold', run: async () => {
+        { label: '领取宝箱', cls: 'gold', svg: claimSvg, run: async () => {
           const ups = [];
           await claimChest(list[0], undefined, (got) => ups.push(...got));
           if (O.ready && window.Main && Main.showHome) Main.showHome();
@@ -285,7 +290,7 @@
             UI.classic.showLevelUps(ups.sort((a, b) => a.level - b.level));
           }
         } }, { label: '返回', cls: 'muted' },
-      ], { small: true });
+      ], { small: true, autofocus: false });
       return m;
     } catch (e) { toast(O.errText(e)); }
   }
@@ -501,15 +506,17 @@
     } else {
       lines.push('挑战失败');
       const revives = settle.run && settle.run.revives != null ? Number(settle.run.revives) : 0;
-      lines.push(revives < 2 ? '可花 1 个挑战书复活，剩余复活次数 ' + (2 - revives) : '本轮 2 次复活机会已用完');
+      if (revives < 2) lines.push('消耗 1 个挑战书可复活。', '剩余复活次数 ' + (2 - revives) + '。');
+      else lines.push('本轮 2 次复活机会已用完');
     }
-    const actions = [{ label: '确定', primary: true, run: close }];
+    const revivesDone = Number(settle.run && settle.run.revives) || 0;
+    const revive = !settle.win && revivesDone < 2;
+    const actions = [{ label: revive ? '退出关卡' : '确定', dismiss: revive, primary: true, run: close }];
     // `SfFightResult` 按 actions 顺序摆键（同 rank 时保持数组顺序），所以用 push 而不是 unshift。
     if (settle.win && !settle.complete) actions.push({ label: '继续挑战', run: () => { close(); stage(stageId); } });
     if (!settle.win) {
       // 复活次数用完时不能还给「复活再战」——服务端会拒绝，玩家点了只弹一句提示、没有出口；
-      const revivesDone = settle.run && settle.run.revives != null ? Number(settle.run.revives) : 0;
-      if (revivesDone < 2) actions.unshift({ label: '复活再战', run: () => { close(); stage(stageId); } });
+      if (revive) actions.unshift({ label: '复活再战', run: () => { close(); stage(stageId); } });
       else actions.unshift({ label: '结束本轮', primary: true, run: () => {
         try { State.abandonStageRun(stageId); } catch (_) {}
         close();
@@ -517,9 +524,9 @@
       } });
     }
     resultPanel({
-      kind: 'stage', title: settle.win ? '关卡胜利' : '关卡失利', win: !!settle.win,
+      kind: revive ? 'revive' : 'stage', title: settle.win ? '关卡胜利' : (revive ? '关卡复活' : '关卡失利'), win: !!settle.win,
       exp: settle.exp, gold: settle.gold, ups: [...(settle.ups || []), ...pickupUps].sort((a, b) => a.level - b.level),
-      text: lines.join('\u3000'), actions, onClose: close,
+      text: lines.join(revive ? '\n' : '\u3000'), actions, onClose: close,
     });
     O.emit('battle', resp);
     return resp;

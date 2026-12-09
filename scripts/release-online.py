@@ -657,6 +657,7 @@ def main():
     mode.add_argument("--resume", action="store_true", help="继续未完成的同一版本")
     parser.add_argument("--json", action="store_true", help="只在标准输出写一条 JSON 结果，进度写入标准错误")
     parser.add_argument("--expect-version", help="仅在目标版本匹配时继续，例如 1.0.105")
+    parser.add_argument("--target-version", help="显式指定新版本，覆盖自动补丁号递增")
     parser.add_argument("--peer", default="mac", help="iOS 构建对端名称")
     parser.add_argument("--notes-file", type=Path, help="指定 UTF-8 版本说明，覆盖 nextNotes")
     args = parser.parse_args()
@@ -715,7 +716,12 @@ def execute(args, stack, report):
         old = manifest["version"]
         if read_json(ROOT / TAURI)["version"] != old:
             raise RuntimeError("Tauri 与网页版本不一致")
-        version = next_version(old)
+        if args.target_version:
+            if not re.fullmatch(r"\d+\.\d+\.\d+", args.target_version):
+                raise RuntimeError(f"目标版本号无效 {args.target_version}")
+            if tuple(map(int, args.target_version.split("."))) <= tuple(map(int, old.split("."))):
+                raise RuntimeError(f"目标版本 {args.target_version} 必须高于当前版本 {old}")
+        version = args.target_version or next_version(old)
         date = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
         try:
             note = release_note(manifest, args.notes_file)
@@ -728,6 +734,8 @@ def execute(args, stack, report):
                      base=git("rev-parse", "HEAD"), peer=args.peer)
 
     version = state["version"]
+    if pending and args.target_version and args.target_version != version:
+        raise RuntimeError(f"已有未完成的 {version}，不能改用目标版本 {args.target_version}")
     tag = "v" + version
     dirty = changes()
     branch = git("branch", "--show-current")

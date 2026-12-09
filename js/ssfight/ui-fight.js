@@ -191,7 +191,10 @@
   async function loadSealIcons() {
     if (sealIcons) return sealIcons;
     try {
-      await SfRender.loadExtra('tags-wsicon.json');
+      await Promise.all([
+        SfRender.loadExtra('tags-wsicon.json'),
+        SfRender.loadExtra('tags-classic-additions.json').catch(() => null),
+      ]);
       sealIcons = (await SfRender.loadTable('weapon-skill-icons.json')) || {};
     } catch (e) {
       if (window.__errs) window.__errs.push('[SfFight] seal icons: ' + (e && e.message));
@@ -228,6 +231,17 @@
     for (const name of ['level', 'sname', 'sname1']) {
       const field = clip.byName && clip.byName(name);
       if (field) visible(field, false);
+    }
+    const cross = clip.attachChild('2932', 1, 'seal-mark');
+    if (cross) {
+      SfRender.stopAt(cross, 1);
+      const box = cross.g.getBBox();
+      const size = Math.max(box.width, box.height);
+      if (size > 0) {
+        const scale = 14 / size;
+        cross.setExtraTransform('translate(' + (38 - (box.x + box.width / 2) * scale) + ',' +
+          (38 - (box.y + box.height / 2) * scale) + ') scale(' + scale + ')');
+      }
     }
     clip.g.setAttribute('role', 'img');
     clip.g.setAttribute('aria-label', '吸取了' + (seal.name || '武技'));

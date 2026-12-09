@@ -335,6 +335,8 @@ const PROP_ICON_EXTRA = [
   { id: 87, name: '征战令', symId: '3106' },
   { id: 14, name: '生命转化丸', symId: '3118' },
 ];
+const CLASSIC_ADDITIONS_FILE = 'tags-classic-additions.json';
+const CLASSIC_ADDITIONS_PROPS = { 76: '三倍经验丸', 84: '龙鳞', 85: '凤羽', 86: '金蛋', 122: '巧克力' };
 function propIconRoots() {
   const sym = swfSymbolIds();
   const dictSrc = fs.readFileSync(path.join(ROOT, 'js', 'gamedict.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -369,6 +371,7 @@ function propIconRoots() {
     map.byId[extra.id] = { name: extra.name, id: String(sid) };
     if (!seen.has(String(sid))) { seen.add(String(sid)); roots.push(String(sid)); }
   }
+  includeClassicAdditionIcons(map.byId, sym);
   fs.writeFileSync(path.join(OUT, 'prop-icons.json'), JSON.stringify(Object.assign({
     source: 'references/ssfight/ssfight/ssfight/ssfight.swf（ExportAssets 名字 → 紧邻其前的 DefineSprite）+ js/gamedict.js（propMap）+ 联机版手工道具 87',
     how: '原版 `c1.attachMovie(<道具名>, "mc", 100)`（showUsePropWin / showBuyPropWin）：库元件名就是道具名；'
@@ -2224,6 +2227,36 @@ function socialDialogBundle() {
   console.log('tags-social-dialog.json: %d tags; existing page bundles untouched', tags.length);
 }
 
+function includeClassicAdditionIcons(byId, symbols) {
+  for (const [id, name] of Object.entries(CLASSIC_ADDITIONS_PROPS)) {
+    const symbol = symbols.get(name);
+    if (!symbol) die('原版道具元件不存在：' + name);
+    byId[id] = { name, id: symbol, bundle: CLASSIC_ADDITIONS_FILE };
+  }
+}
+
+function classicAdditions() {
+  const roots = ['请稍后', '复活提示', '挑战副本结果', '叉叉', '力量', '敏捷', '速度', '生命'];
+  const symbols = swfSymbolIds();
+  const { data } = readMovie();
+  const byId = new Map(data.tg.map(tag => [String(tag.id), tag]));
+  const ids = [...roots, ...Object.values(CLASSIC_ADDITIONS_PROPS)].map(name => {
+    const id = symbols.get(name);
+    if (!id) die('原版元件不存在：' + name);
+    return id;
+  });
+  const { tags: rawTags, missing } = closure(byId, ids);
+  if (missing.length) die('经典素材闭包缺失：' + missing.join(', '));
+  const tags = rawTags.map(prune).sort((a, b) => Number(a.id) - Number(b.id));
+  extractBitmaps(tags, { bitmaps: [] });
+  fs.writeFileSync(path.join(OUT, CLASSIC_ADDITIONS_FILE), JSON.stringify(tags));
+  const file = path.join(OUT, 'prop-icons.json');
+  const icons = JSON.parse(fs.readFileSync(file, 'utf8'));
+  includeClassicAdditionIcons(icons.byId, symbols);
+  fs.writeFileSync(file, JSON.stringify(icons, null, 1) + '\n');
+  console.log('tags-classic-additions.json: %d tags; updated five prop icon entries', tags.length);
+}
+
 // Battle HUD uses the named ExportAssets, not the ranch's 4280 full-body frames.
 function fightPetBundle() {
   const petNames = ['蛮犀牛','小红帽','冰原狼','水晶波波','小花仙','木船河童','毒蘑菇','铁桶雪人','电锯木偶','沈王爷','巨舌笼包','菜婶婶','僵尸大少','哈哈小丑','长角飞龙','百战鳄鱼','绿踪仙鹿','跳神娃娃','南瓜大亨','深海幽鲨','小恶魔','大嘴恶花','哈拉兽','异星人','哇哇','铁嘴蜂','铃音海豚','招财熊猫','稻草人','酷法','神灯','仙玲'];
@@ -2256,6 +2289,7 @@ function fightPetBundle() {
 }
 
 if (process.argv.includes('--fight-pets')) fightPetBundle();
+else if (process.argv.includes('--classic-additions')) classicAdditions();
 else if (process.argv.includes('--social-dialog')) socialDialogBundle();
 else if (process.argv.includes('--gear-colors')) gearColorBundle();
 else if (process.argv.includes('--fight-result')) fightResultBundle();

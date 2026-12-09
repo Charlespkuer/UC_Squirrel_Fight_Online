@@ -148,13 +148,17 @@
   // 原版道具库元件导出的无框矢量（`images/ui/icons/prop/prop-<id>.svg`）；
   // 77/78/80/89 原版没有导出元件，按联机自建美术画成同一套矢量。
   const PROP_SVG_IDS = new Set([
-    1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23,
+    1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23,
     24, 25, 26, 28, 29, 30, 31, 32, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
-    47, 48, 49, 50, 51, 77, 78, 79, 80, 82, 87, 89, 90, 101, 102, 103, 104, 105, 106, 107,
+    47, 48, 49, 50, 51, 67, 68, 69, 70, 71, 72, 73, 74, 76, 77, 78, 79, 80, 81, 82, 84, 85, 86, 87, 88, 89, 90,
+    101, 102, 103, 104, 105, 106, 107,
+    115, 116, 117, 118, 119, 120, 121, 122,
   ]);
   // 修改静态 SVG 后把 id 加到这里，换 URL 让 1 年 immutable 的旧图失效。
   const PROP_SVG_REV = new Set([
-    1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 16, 17, 18, 19, 38, 41, 42, 43, 44, 50, 82,
+    1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 16, 17, 18, 19, 28, 29, 30, 31, 32, 38, 41, 42, 43, 44, 50,
+    67, 68, 69, 70, 71, 72, 73, 74, 76, 77, 78, 79, 80, 81, 82, 84, 85, 88, 90,
+    101, 102, 103, 104, 105, 106, 107, 115, 116, 117, 118, 119, 120, 121,
   ]);
   // 没有对应矢量时的透明占位：不要回退到 PNG，也不要用空 src（会重新请求当前页）。
   const ICON_BLANK = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E';
@@ -162,7 +166,7 @@
   function propIconSrc(id) {
     const n = Number(id);
     if (!PROP_SVG_IDS.has(n)) return ICON_BLANK;
-    return 'images/ui/icons/prop/prop-' + n + '.svg' + (PROP_SVG_REV.has(n) ? '?v=4' : '');
+    return 'images/ui/icons/prop/prop-' + n + '.svg' + (n === 84 || n === 85 ? '?v=13' : (PROP_SVG_REV.has(n) ? '?v=12' : ''));
   }
   /* 把 <img src="*.svg"> 换成内联 <svg>，只给「需要按画面实际占位重设 viewBox」的地方用
    *（抽奖格子的道具图标：原版矢量各家留白差很多，同尺寸格子会一大一小）。
@@ -678,17 +682,24 @@
     const vectorSymbols = { '返回': '3644', '取消': '4419', '确定': '4399', '确认': '4399' };
     buttons.forEach((b, i) => {
       map[i] = () => { if (b.close !== false) close(); if (b.run) b.run(); };
-      const symbol = b.svgSymbol || vectorSymbols[b.label];
-      if (!symbol) return;
       const button = $('.modal-buttons button[data-action="' + i + '"]', wrap);
       if (!button) return;
+      // `svg` 是自带悬停帧的整颗矢量键（目前是奖励邮件的「领取」）；原版元件走下面的 `svgSymbol`。
+      if (typeof b.svg === 'string' && b.svg) {
+        button.classList.add('sf-svg-button');
+        button.innerHTML = b.svg;
+        button.setAttribute('aria-label', String(b.label || ''));
+        return;
+      }
+      const symbol = b.svgSymbol || vectorSymbols[b.label];
+      if (!symbol) return;
       disposeButtons.push(mountVectorButton(button, symbol, b.label, null, b.cls, {
         decorative: true,
         bundle: symbol === '3644' ? 'tags-daoju.json' : 'tags-social-dialog.json',
       }));
     });
     bind(wrap,map);
-    $('.modal-buttons button',wrap)?.focus({preventScroll:true});
+    if (opts.autofocus !== false) $('.modal-buttons button',wrap)?.focus({preventScroll:true});
     if (!opts.locked) promptLevelUpChoices();
     return {close,element:wrap};
   }
@@ -1600,6 +1611,7 @@
   function stageConfirm(stageId) {
     const access=State.stageAccess(stageId);
     if(!access.ok){notice(access.msg);return;}
+    if (stageRevivePrompt(stageId)) return;
     const S=State.state(),type=GData.stageTypeOf(stageId),run=State.stageRun(stageId),idx=run?run.npcIndex:1,npc=State.npcOf(stageId,idx),reward=State.stageReward(stageId);
     const exhausted=run&&run.needsRevive&&run.revives>=2;
     const cost=exhausted?'复活机会已用完':run?(run.needsRevive?'复活需1个挑战书':'不消耗挑战书'):'每轮1个挑战书';
@@ -1617,6 +1629,16 @@
     buttons.push({label:run?'稍后继续':'返回',cls:'muted'});
     if (typeof originalFightResult === 'function' && originalFightResult({ kind: 'stage', title: '关卡挑战', win: true, text, actions: buttons })) return;
     modal('关卡挑战',text,buttons,{small:true});
+  }
+  function stageRevivePrompt(stageId) {
+    if (typeof originalFightResult !== 'function') return false;
+    const run = State.stageRun(stageId);
+    if (!run || !run.needsRevive || run.revives >= 2) return false;
+    return originalFightResult({
+      kind: 'revive', title: '关卡复活',
+      text: '你在本关挑战失败。可消耗 1 个挑战书复活并继续本轮。\n剩余复活次数：' + (2 - run.revives) + '。',
+      actions: [{ label: '复活再战', run: () => stageFight(stageId) }, { label: '退出关卡', dismiss: true }],
+    });
   }
   function stageAbandon(stageId) {
     if (typeof originalFightResult === 'function' && originalFightResult({ kind: 'stage', title: '结束本轮',
@@ -3844,7 +3866,7 @@
       skillName:(id)=>{const v=skillsMap.getValue(Number(id));return v?v.name:('技能'+id);},
       gearName:(id)=>{const v=gearMap.getValue(Number(id));return v?v.name:('装备'+id);},
 
-      stageFight, stageConfirm, stageTypeAvailable, towerEntryHtml},
+      stageFight, stageConfirm, stageRevivePrompt, stageTypeAvailable, towerEntryHtml},
     weaponIcon:(id,size)=>'<img class="icon" width="'+(size||56)+'" height="'+(size||56)+'" src="'+atlasIcon('weapon',id)+'">',
     skillIcon:(id,size)=>'<img class="icon" width="'+(size||56)+'" height="'+(size||56)+'" src="'+atlasIcon('skill',id)+'">',
     propIcon:(id,size)=>'<img class="icon" width="'+(size||56)+'" height="'+(size||56)+'" src="'+atlasIcon('prop',id)+'">'};

@@ -247,7 +247,7 @@ function weeklyReportBody(week, report) {
       if (!spend.length) lines.push('暂无数据。');
       else for (const row of spend) lines.push(row.rank + '. ' + row.name + ' ' + row.coinsSpent + ' 币');
       const count = tower.count || [];
-      lines.push('', '本周已结算局数前三：');
+      lines.push('', '本周已结算局数前三（' + (Math.max(0, Number(config.towerReportMinLayer) || 0) + 1) + ' 层及以上）：');
       if (!count.length) lines.push('暂无数据。');
       else for (const row of count) lines.push(row.rank + '. ' + row.name + ' ' + row.count + ' 次');
     }

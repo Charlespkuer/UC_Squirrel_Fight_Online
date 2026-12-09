@@ -3,6 +3,8 @@
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
   const SYMBOL = { arena: '3822', rank: '3776', stage: '4839', result: '4692', notice: '4692' };
+  const NATIVE = { revive: '4413', campaign: '3701' };
+  const ADDITIONS = 'tags-classic-additions.json';
   let current = null, generation = 0;
   const node = (tag, attrs) => {
     const n = document.createElementNS(NS, tag);
@@ -337,6 +339,7 @@
     if (old.autoTimer) { clearTimeout(old.autoTimer); old.autoTimer = 0; }
     if (old.view) old.view.destroy();
     if (old.host.parentNode) old.host.parentNode.removeChild(old.host);
+    if (!old.settled && old.options.onDismiss) old.options.onDismiss();
     if (window.SfRender && SfRender.releaseExtra) {
       SfRender.queueExtraRelease('tags-fight-result.json', 800);
       // 低内存设备在战果关闭后回收 8.9 MB 的战斗包；下一场会按需重载。
@@ -353,6 +356,112 @@
       (action.dismiss === true || /返回|稍后|取消|关闭/.test(String(action.label || ''))));
     return index >= 0 ? record.choose(index) : false;
   }
+
+  function showWait() {
+    const ui = document.getElementById('ui');
+    if (!ui || !window.SfRender) return () => {};
+    let host, view, closed = false;
+    const timer = setTimeout(async () => {
+      try {
+        await SfRender.loadExtra(ADDITIONS);
+        if (closed || !ui.isConnected) return;
+        host = document.createElement('div');
+        host.className = 'sf-fight-wait';
+        host.setAttribute('role', 'status');
+        host.setAttribute('aria-label', '请稍后');
+        ui.appendChild(host);
+        const mounted = await SfRender.mountSymbol(host, '3772', { frame: 1, label: '请稍后' });
+        if (closed || !host.isConnected) mounted.destroy();
+        else view = mounted;
+      } catch (e) {
+        if (host) host.remove();
+      }
+    }, 220);
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      if (view) view.destroy();
+      if (host) host.remove();
+    };
+  }
+
+  async function openNative(options, host, record, mine) {
+    await SfRender.loadExtra(ADDITIONS);
+    if (mine !== generation || !host.isConnected) return null;
+    const revive = options.kind === 'revive';
+    const view = await SfRender.mountSymbol(host, NATIVE[options.kind], { frame: 1, policy: {} });
+    if (mine !== generation || !host.isConnected) { view.destroy(); return null; }
+    record.view = view;
+
+    const text = revive
+      ? [...view.nodes.values()].find(entry => String(entry.id) === '4408')?.node
+      : view.byName('info');
+    if (!revive) {
+      const title = view.byName('winmc');
+      if (options.neutral && title) title.g.style.display = 'none';
+      else SfRender.stopAt(title, options.win ? 2 : 1);
+    }
+    if (text) (text.g || text).style.display = 'none';
+    if (revive) host.style.background = 'transparent';
+    const layer = node('g');
+    const body = node('g', { 'pointer-events': 'none' });
+    layer.appendChild(body);
+    view.g.appendChild(layer);
+    const rows = lines(options.text, 16);
+    let page = 0;
+    const paint = () => {
+      while (body.firstChild) body.removeChild(body.firstChild);
+      drawTextPage(body, rows.slice(page * 3, (page + 1) * 3),
+        { x: 70, top: revive ? 49 : 60, size: 11, gap: 2 });
+    };
+    if (rows.length > 3) {
+      const more = node('text', { x: 248, y: revive ? 125 : 120, 'text-anchor': 'end',
+        'font-family': FONT, 'font-size': 9, fill: '#74552d', role: 'button', tabindex: '0' });
+      more.textContent = '更多 ›';
+      const next = () => { page = (page + 1) % Math.ceil(rows.length / 3); paint(); };
+      more.addEventListener('click', next);
+      more.addEventListener('keydown', event => {
+        if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        next();
+      });
+      layer.appendChild(more);
+    }
+
+    const actions = actionList(options);
+    record.actions = actions;
+    record.choose = index => commit(record, host, actions, index);
+    const toolkit = window.SfUiMain && SfUiMain.toolkit;
+    actions.forEach((action, index) => {
+      const clip = view.byName('button' + (index + 1));
+      if (!clip || !clip.g) return;
+      SfRender.stopAt(clip, 1);
+      if (!revive) {
+        const box = clip.g.getBBox();
+        const scale = 0.9;
+        const dx = (box.x + box.width / 2) * (1 - scale);
+        const dy = (box.y + box.height / 2) * (1 - scale) + 2;
+        clip.setExtraTransform('translate(' + dx + ',' + dy + ') scale(' + scale + ')');
+      }
+      clip.g.setAttribute('role', 'button');
+      clip.g.setAttribute('tabindex', '0');
+      clip.g.setAttribute('aria-label', action.label);
+      if (toolkit) { toolkit.popWrap(clip); toolkit.addHitArea(clip); }
+      if (window.SfUiFeedback) SfUiFeedback.bind(clip.g, { shell: () => clip.getContentHost() });
+      clip.g.addEventListener('click', () => record.choose(index));
+      clip.g.addEventListener('keydown', event => {
+        if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        record.choose(index);
+      });
+    });
+    host.style.visibility = '';
+    if (window.Main && Main.resizeLayout) Main.resizeLayout();
+    paint();
+    showLevelUp(options);
+    return { view, host, choose: record.choose, close: () => { if (current === record) destroy(); } };
+  }
+
   async function open(spec) {
     const options = spec || {};
     destroy();
@@ -365,7 +474,17 @@
     host.style.visibility = 'hidden'; ui.appendChild(host);
     const record = { host, view: null, settled: false, repaint: null, options }; current = record;
     try {
-      const kind = SYMBOL[options.kind] ? options.kind : 'result';
+      let kind = SYMBOL[options.kind] ? options.kind : 'result';
+      if (NATIVE[options.kind]) {
+        try { return await openNative(options, host, record, mine); }
+        catch (error) {
+          if (options.kind !== 'revive') throw error;
+          if (mine !== generation || !host.isConnected) return null;
+          if (record.view) { record.view.destroy(); record.view = null; }
+          host.style.background = '';
+          kind = 'stage';
+        }
+      }
       // 有奖励的普通战果 = 原版 `fight` 战果页（经验 + 金松果 / 战利品三格）；
       // 关卡 / 竞技场 / 天梯有各自的续战容器（4839 / 3822 / 3776），不能抢走。
       if (kind === 'result' && hasReward(options)) {
@@ -570,9 +689,9 @@
       armAutoClose(record, options);
       return { view, host, choose: record.choose, close: () => { if (current === record) destroy(); } };
     } catch (error) {
-      if (current === record) destroy();
+      if (current === record) { record.settled = true; destroy(); }
       throw error;
     }
   }
-  window.SfFightResult = Object.freeze({ open, destroy, dismiss, plain, isOpen: () => !!(current && current.host.isConnected) });
+  window.SfFightResult = Object.freeze({ open, destroy, dismiss, plain, showWait, isOpen: () => !!(current && current.host.isConnected) });
 })();
