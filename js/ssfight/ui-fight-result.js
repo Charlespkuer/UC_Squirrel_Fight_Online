@@ -177,16 +177,22 @@
     return 0;
   }
 
-  function makeButton(view, offset, record, host, label, centerX, centerY, run, name, disabled, width) {
-    const clip = view.attachChild('3801', 1, name);
+  function makeButton(view, offset, record, host, label, centerX, centerY, run, name, disabled, width, bakedConfirm) {
+    // 4399 是原版「确定」绿胶囊，矢量字直接烧在元件里；只有确认类动作才允许用它，
+    // 其它按钮（返回/稍后…）字面不同，仍走 3801 + 文本标签的老路。
+    let clip = bakedConfirm ? view.attachChild('4399', 1, name) : null;
+    const hasOwnLabel = !!clip;
+    if (!clip) clip = view.attachChild('3801', 1, name);
     const measured = clip.g.getBBox();
     const box = measured.width > 30 && measured.height > 5 ? measured : { x: 0, y: -.02, width: 67.3, height: 19.9 };
     const midX = box.x + box.width / 2, midY = box.y + box.height / 2;
     const scale = Math.min(1, (width || 76) / box.width);
     clip.setExtraTransform('translate(' + (centerX + offset[0] - midX * scale) + ',' +
       (centerY + offset[1] - midY * scale) + ') scale(' + scale + ')');
-    const text = node('text', { x: midX, y: midY + 3.5, 'text-anchor': 'middle', 'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 10, fill: '#53341e', 'pointer-events': 'none' });
-    text.textContent = label; clip.g.appendChild(text);
+    if (!hasOwnLabel) {
+      const text = node('text', { x: midX, y: midY + 3.5, 'text-anchor': 'middle', 'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 10, fill: '#53341e', 'pointer-events': 'none' });
+      text.textContent = label; clip.g.appendChild(text);
+    }
     clip.g.setAttribute('role', 'button'); clip.g.setAttribute('tabindex', disabled ? '-1' : '0'); clip.g.setAttribute('aria-label', label);
     if (disabled) { clip.g.setAttribute('aria-disabled', 'true'); clip.g.style.opacity = '.45'; }
     const t = window.SfUiMain && SfUiMain.toolkit;
@@ -495,14 +501,26 @@
         if (host.style) host.style.background = '';
       }
       await SfRender.loadExtra('tags-fight-result.json');
+      await SfRender.loadExtra('tags-social-dialog.json'); // 「确定」按钮用原版 4399 绿胶囊（tags-social-dialog 里的元件）
       if (mine !== generation || !host.isConnected) return null;
+      // 无奖励的普通结果（好友切磋等）用 4692 帧 4：原版小号提示框高 126，帧 1 的 171 高框
+      // 按三行 14px 正文预留，只放一两行字时中段会空出一整块。
+      const compact = kind === 'result' && !hasReward(options);
       const offset = kind === 'stage' ? [-157.4, 43.9] : [0, 0];
       const view = await SfRender.mountSymbol(host, SYMBOL[kind], {
-        frame: kind === 'stage' ? 7 : 1, label: options.title || '战斗结果', policy: {},
+        frame: kind === 'stage' ? 7 : compact ? 4 : 1, label: options.title || '战斗结果', policy: {},
         viewBox: kind === 'stage' ? '-157.4 43.9 320 196' : '0 0 320 196',
       });
       if (mine !== generation || !host.isConnected) { view.destroy(); return null; }
       record.view = view;
+      if (compact) {
+        // 只借面板：图标位、示例正文和自带「确定」都隐藏，正文与按钮按本页统一排版重画。
+        for (const rec of view.nodes.values()) {
+          if (['3414', '3732', '4684', '3152', '4685'].indexOf(String(rec.id)) >= 0 && rec.node && rec.node.style) {
+            rec.node.style.display = 'none';
+          }
+        }
+      }
       const set = (name, value) => { const c = view.byName(name); if (c) SfRender.setText(c, String(value == null ? '' : value)); };
       const hide = name => { const c = view.byName(name); if (c && (c.g || c).style) (c.g || c).style.display = 'none'; };
       // 3822 的胜负标题自带「进入下一轮争夺冠/亚军」副标题；决赛、季军赛没有下一轮，
@@ -580,26 +598,34 @@
         const title = node('text', { x: 160, y: 34, 'text-anchor': 'middle', 'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 12, fill: '#683b1a' });
         title.textContent = options.title || (options.win ? '战斗胜利' : '再接再厉'); layer.appendChild(title);
       }
-      if (kind === 'result') {
+      if (compact) {
+        const heading = node('text', { x: 160, y: 58, 'text-anchor': 'middle',
+          'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 13, 'font-weight': 'bold', fill: '#683b1a' });
+        heading.textContent = options.title || (options.win === true ? '战斗胜利' : options.win === false ? '再接再厉' : '提示');
+        layer.appendChild(heading);
+      } else if (kind === 'result') {
         const outcome = node('text', { x: 160, y: 61, 'text-anchor': 'middle',
           'font-family': 'SimHei,Microsoft YaHei,sans-serif', 'font-size': 12, 'font-weight': 'bold', fill: '#683b1a' });
         outcome.textContent = options.win === true ? '战斗胜利' : options.win === false ? '再接再厉' : options.title || '战斗结果';
         layer.appendChild(outcome);
       }
       const body = node('g'); layer.appendChild(body);
-      const layout = {
-        // 3822 的卡片下沿约 y=124、大框下沿约 y=170：奖励条放在 125–142，
-        // 操作按钮上移到 156，键底仍在 3822 大框内，不再压到框外/返回菜单。
-        arena: arenaSettlement
-          ? { x: 160, top: 120.5, width: 26, size: 8.5, rows: 2, actionY: 156, pageY: 160, bottom: 146.5, anchor: 'middle' }
-          : { x: 48, y: 130, width: 21, size: 9, leading: 10, rows: 2, actionY: 154, pageY: 139, legacy: true },
-        rank: { x: 68, top: 58.5, width: 18, size: 9.5, rows: 5, actionY: 143, pageY: 131, bottom: 133 },
+      const layout = compact
+        // 帧 4 的正文区在 y=42–122、自带「确定」位在 y=141；标题与开关在同一列居中。
+        ? { x: 160, top: 68, width: 17, size: 10, rows: 3, actionY: 141, pageY: 125, bottom: 120, anchor: 'middle' }
+        : {
+          // 3822 的卡片下沿约 y=124、大框下沿约 y=170：奖励条放在 125–142，
+          // 操作按钮上移到 156，键底仍在 3822 大框内，不再压到框外/返回菜单。
+          arena: arenaSettlement
+            ? { x: 160, top: 120.5, width: 26, size: 8.5, rows: 2, actionY: 156, pageY: 160, bottom: 146.5, anchor: 'middle' }
+            : { x: 48, y: 130, width: 21, size: 9, leading: 10, rows: 2, actionY: 154, pageY: 139, legacy: true },
+          rank: { x: 68, top: 58.5, width: 18, size: 9.5, rows: 5, actionY: 143, pageY: 131, bottom: 133 },
 
-        stage: { x: 72, top: 50.5, width: 18, size: 9.5, rows: 5, actionY: 140, pageY: 128.5, bottom: 129 },
-        result: { x: 66, top: 68.5, width: 17, size: 10, rows: 5, actionY: 164, pageY: 150, bottom: 147 },
+          stage: { x: 72, top: 50.5, width: 18, size: 9.5, rows: 5, actionY: 140, pageY: 128.5, bottom: 129 },
+          result: { x: 66, top: 68.5, width: 17, size: 10, rows: 5, actionY: 164, pageY: 150, bottom: 147 },
 
-        notice: { x: 66, top: 56.5, width: 17, size: 10, rows: 5, actionY: 164, pageY: 150, bottom: 147 },
-      }[kind];
+          notice: { x: 66, top: 56.5, width: 17, size: 10, rows: 5, actionY: 164, pageY: 150, bottom: 147 },
+        }[kind];
       let rows = lines(options.text, layout.width), perPage = layout.rows;
       // 有下一页时给「更多 ›」腾一行：rank/stage 的原版面板窄，按钮又靠下，
       // 多一行就会和链接/按钮叠在一起，宁可少排一行分两页。按平台实测行高决定能放几行。
@@ -646,7 +672,7 @@
           return;
         }
         drawTextPage(body, slice, {
-          x: layout.x, top: layout.top, bottom: layout.bottom, valign: arenaSettlement ? 'center' : 'top',
+          x: layout.x, top: layout.top, bottom: layout.bottom, valign: arenaSettlement || compact ? 'center' : 'top',
           size: layout.size, anchor: layout.anchor,
           fill: arenaSettlement ? '#6b3a12' : '#683b1a', gap: 1,
         });
@@ -658,16 +684,19 @@
       const ordered = actions.map((action, index) => ({ action, index }))
         .sort((a, b) => actionRank(a.action) - actionRank(b.action) || a.index - b.index);
       const step = ordered.length > 2 ? 66.5 : 90;
+      // 4399 的矢量字烧死了就是「确定」，所以只有标签/主按钮本身就是确认语义时才换用它；
+      // 带奖励的战果页（openReward）不走这里，它的按钮来自原版 7772，不受影响。
+      const bakedConfirm = action => actionRank(action) === 2 && String(action.label || '确定').trim() === '确定';
 
       const actionCX = (kind === 'stage' || kind === 'rank') ? 158 : 160;
       ordered.forEach(({ action, index }, position) => makeButton(view, offset, record, host,
         action.label || '确定',
         actionCX + (position - (ordered.length - 1) / 2) * step, layout.actionY,
         () => commit(record, host, actions, index), 'result-action-' + index,
-        action.disabled === true, ordered.length > 2 ? 60 : 76));
+        action.disabled === true, ordered.length > 2 ? 60 : 76, bakedConfirm(action)));
       if (rows.length > perPage) {
         const tight = kind === 'result' || kind === 'notice';
-        const moreX = layout.legacy ? 270 : kind === 'arena' ? 296 : kind === 'rank' ? 252 : kind === 'stage' ? 251 : 258;
+        const moreX = compact ? 249 : layout.legacy ? 270 : kind === 'arena' ? 296 : kind === 'rank' ? 252 : kind === 'stage' ? 251 : 258;
         const more = node('text', { x: moreX, y: layout.pageY, 'text-anchor': 'end',
           'font-family': FONT, 'font-size': layout.legacy ? 8 : tight || kind === 'arena' ? 7.5 : 8, fill: '#74552d', role: 'button', tabindex: '0' });
         more.textContent = tight ? '更多›' : '更多 ›';

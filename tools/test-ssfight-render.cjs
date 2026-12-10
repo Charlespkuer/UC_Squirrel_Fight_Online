@@ -1340,9 +1340,18 @@ async function checkFightResults({ env, Node, body, flushTimeouts }) {
     }
     assert.equal(opened.choose(-1), false, '非法索引不能关闭战果页');
     if (kind === 'result') {
+      // 没有经验/金松果与升级奖励的普通结果只放一两行字：用 4692 帧 4 的紧凑提示框，
+      // 帧 1 的 171 高面板会空出整块留白。
+      assert.equal(opened.view.frame, 3, '无奖励结果必须用紧凑提示框（4692 帧 4）');
+      const baked = [...opened.view.nodes.values()].filter((r) => ['3414', '3152', '4685'].includes(String(r.id)));
+      assert.ok(baked.length === 3 && baked.every((r) => r.node.style.display === 'none'),
+        '紧凑框只借面板：图标位与自带「确定」要隐藏，正文和按钮由本页重画');
       const more = opened.view.root.querySelector('text[role="button"]');
       assert.ok(more, '较长奖励必须有翻页入口');
-      more.dispatchEvent(new env.MouseEvent('click')); more.dispatchEvent(new env.MouseEvent('click'));
+      // 每页行数随容器（原版大框 / 4692 帧 4 紧凑框）不同，翻到出现尾页为止，别写死页数。
+      for (let i = 0; i < 8 && !opened.view.root.textContent.includes('奖励第11项'); i++) {
+        more.dispatchEvent(new env.MouseEvent('click'));
+      }
       assert.ok(opened.view.root.textContent.includes('奖励第11项'), '尾页奖励仍可阅读，不能为适应原版面板而丢弃');
     }
     const action = opened.view.__attached.find(c => c.g.getAttribute('attach-name') === 'result-action-0');
@@ -2671,6 +2680,23 @@ function checkRecruitChallengeFlow() {
     '收徒战果把原版 7772 的 shoutu 收益栏拨到第 1 帧');
 }
 
+/* ---------- 35b. 切磋结果确认键：原版 4399 绿胶囊（矢量字烧死，不再写文本） ----------
+ * 4399 的元件数据自带「确定」，只有确认类动作（rank 2 且标签是「确定」）才允许换用它；
+ * 返回/稍后等字面不同的按钮仍走 3801 + 文本标签，防止把别人的字盖掉。 */
+function checkResultBakedConfirm() {
+  const fr = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-fight-result.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(/loadExtra\('tags-social-dialog\.json'\)/.test(fr),
+    '结果页要先加载 tags-social-dialog（4399 绿胶囊所在包）');
+  assert.ok(/bakedConfirm = action => actionRank\(action\) === 2 && String\(action\.label \|\| '确定'\)\.trim\(\) === '确定'/.test(fr),
+    '只有 rank 2 且标签是「确定」的确认键才用烧死字的 4399');
+  assert.ok(/clip = bakedConfirm \? view\.attachChild\('4399', 1, name\)/.test(fr) &&
+    /if \(!clip\) clip = view\.attachChild\('3801', 1, name\);/.test(fr),
+    '确认键挂原版 4399，其它按钮回落 3801');
+  assert.ok(/const hasOwnLabel = !!clip;/.test(fr) &&
+    /if \(!hasOwnLabel\) \{[\s\S]{0,600}text\.textContent = label;/.test(fr),
+    '挂上烧死字元件后不再补文本标签，3801 老按钮的字照写不误');
+}
+
 /* ---------- 36. 经典主界面活动按钮：原版矢量 3963 + 活动公告面板 ----------
  * 2026-10 用户口径：把主页的 PNG 礼包换成 ssFight 原版的活动按钮，
  * 点开后的面板也对齐原版（对话框 4692 第 8 帧）。 */
@@ -3291,6 +3317,11 @@ function checkVillageBuildings() {
     && /Online\.syncState/.test(vil) && /view\.__buffWatch = timer/.test(vil)
     && /clearInterval\(current\.view\.__buffWatch\)/.test(vil),
     '祭坛领取失败/已领过要按服务端权威存档重画，并清理跨天状态监听');
+  /* 祭坛 / 神迹都是完整功能页，不再挂“复刻侧补的”底部说明条（打开就固定在下方，5 秒后消失）；
+   * 说明条只留给还没接数据的征战页按钮。 */
+  assert.ok(!/PAGES\.altar\.note|PAGES\.miracle\.note|PAGES\['miracle-record'\]\.note/.test(vil)
+    && /showNote\(container, PAGES\.war\.note\)/.test(vil),
+    '祭坛/神迹页不能再挂底部说明条，说明只保留给征战页');
   const rd = fs.readFileSync(path.join(ROOT, 'js/ssfight/render.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
     /const slotCount = Math\.max\(cap, list\.length\)/.test(vil) && /if \(!inRange\)/.test(vil) &&
@@ -3654,7 +3685,8 @@ function checkBagTabVectorSelection() {
     '每日幸运抽奖顶部页签走原版矢量与经典反馈、底部返回键走 3911，不再自建「返回道具」');
   assert.ok(/installTabVectors, syncTabVectors, setHomeLabel, wirePopTaps, mountClassicBack: mountRankShopBack, destroyClassicBack: destroyRankShopBack/.test(cu),
     '经典 UI 要导出页签矢量、页签同步、页脚文案与原版 3911 返回键的公共入口');
-  /* 页脚「返回菜单」与翻页箭头也用原版元件：3362（f2 绿 / f1 金悬停）、3156（f3 浅绿 / f1 深绿悬停），
+  /* 页脚「返回菜单」与翻页箭头也用原版元件：3362（f2 绿 / f1 金悬停）、3156（固定 f1 深绿，
+   * 与好友页一致；悬停只走 `.sf-feedback` 的光晕 + 放大，不再切 f3 浅绿加深颜色），
    * 不再只靠 CSS 药丸与 `.chev` 人字形。 */
   assert.ok(
     /symbol: '3362'/.test(cu) && /symbol: '3156'/.test(cu) &&
@@ -3663,6 +3695,12 @@ function checkBagTabVectorSelection() {
     /\.page-footer>\.uc-button\.page-home-btn\.has-vector-art/.test(css) &&
     /\.page-arrow \.uc-button\.has-vector-art \.page-arrow-art/.test(css),
     '经典页脚返回菜单与翻页箭头要挂原版 3362 / 3156 矢量键，CSS 药丸与 .chev 只做矢量包到达前的兜底'
+  );
+  assert.ok(
+    /arrow: \{ bundle: 'tags-daoju\.json', symbol: '3156', frames: \[1\] \}/.test(cu) &&
+    /paintArt\(host, frames, 1, mirror\)/.test(cu) &&
+    !/paintArt\(host, frames, 3, mirror\)/.test(cu),
+    '翻页箭头的常态与悬停都停在 3156 第 1 帧（深绿），不能切浅绿帧加深颜色；反馈只留光晕与放大'
   );
 }
 
@@ -4043,6 +4081,7 @@ function checkPendingWsChoicePersistence() {
   checkPendingWsChoicePersistence();
   checkGearColorParity();
   checkRecruitChallengeFlow();
+  checkResultBakedConfirm();
   checkClassicActivityButton();
   checkClassicSystemStyle();
   checkFriendViewPolish();

@@ -139,15 +139,26 @@
     return out;
   }
 
+  async function withDeadline(ms, operation) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        if (controller) { try { controller.abort(); } catch (e) {} }
+        reject(new Error('请求超时'));
+      }, ms);
+    });
+    try { return await Promise.race([operation(controller ? controller.signal : undefined), deadline]); }
+    finally { clearTimeout(timer); }
+  }
+
   async function probeOnce(base, timeoutMs, path) {
     const url = base + (path || '/api/health');
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, Math.max(800, timeoutMs || 1500)) : null;
-    try {
+    return withDeadline(Math.max(800, timeoutMs || 1500), async (signal) => {
       const res = await fetch(url, {
         method: 'GET',
         headers: { accept: 'application/json' },
-        signal: controller ? controller.signal : undefined,
+        signal,
         cache: 'no-store',
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -156,7 +167,7 @@
       // 否则登录页会显示已连接，点登录才发现协议不对。
       if (!data || data.ok !== true) throw new Error('服务器没有返回有效的联机数据');
       return data;
-    } finally { if (timer) clearTimeout(timer); }
+    });
   }
 
 
@@ -320,25 +331,23 @@
     if (body !== undefined) headers['content-type'] = 'application/json; charset=utf-8';
     if (state.token && o.auth !== false) headers.authorization = 'Bearer ' + state.token;
     if (o.idemKey) headers['idempotency-key'] = o.idemKey;
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timeout = Math.max(2000, Number(o.timeoutMs) || 15000);
-    const timer = controller ? setTimeout(() => { try { controller.abort(); } catch (e) {} }, timeout) : null;
     let res, text;
     try {
-      res = await fetch(apiUrl(path), {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: controller ? controller.signal : undefined,
-        credentials: 'same-origin',
-        cache: 'no-store',
+      [res, text] = await withDeadline(timeout, async (signal) => {
+        const response = await fetch(apiUrl(path), {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        return [response, await response.text()];
       });
-      text = await res.text();
     } catch (e) {
-      if (timer) clearTimeout(timer);
       throw new NetError(0, 'NETWORK', '连不上服务器（' + (e && e.message || '网络错误') + '）');
     }
-    if (timer) clearTimeout(timer);
     const json = parseBody(text);
     if (!res.ok || (json && json.ok === false)) {
       const err = (json && json.error) || {};

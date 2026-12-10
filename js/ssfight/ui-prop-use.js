@@ -71,7 +71,7 @@
 
   async function paintVectorIcon(clip, id) {
     if (!clip || !clip.g || !window.SfRender || !SfRender.mountSymbol) return;
-    if (Number(id) === 84 || Number(id) === 85) return;
+    if (Number(id) === 82 || Number(id) === 84 || Number(id) === 85) return;
     const map = await propIconMap();
     const rec = map && map.byId && map.byId[String(id)];
     const sym = rec && rec.id;
@@ -403,26 +403,42 @@
     }
   }
 
+  // 长文本字段断行。统一走 `SfUiMain.toolkit.wrapToField` —— 状态页/消息页同款唯一实现：
+  // 按字段真实可用宽度（bd 宽 − 左右边距）+ canvas 实测字宽断行。
+  // ⚠ 不要退回本地按"字号 × 1.2em"估字宽的旧逻辑：那只是近似，和 textfields-index.json
+  // 的 charsPerLine 口径不一致，会把每行塞得比框宽还长（转生果 20 字/行 > 框宽 223.3px，
+  // 越界 16.7px）。字段没有可用宽度信息时才按字号 × 1.2 兜底估算。
+  function wrapFieldText(clip, text, size, cap, max) {
+    const src = String(text == null ? '' : text);
+    const tb = clip.__textBox;
+    const meta = tb && tb.meta;
+    if (meta && meta.bd) return SfUiMain.toolkit.wrapToField(clip, src, max);
+    // 字段没有可用宽度信息（meta.bd 缺失）时的兜底：按字段自身字号估字宽。
+    const h = (meta && parseFloat(meta.fh)) || 12;
+    const per = Math.max(8, Math.min(cap, Math.floor(h / (size * 1.2))));
+    const lines = [];
+    for (const para of src.split('\n')) {
+      let line = '';
+      for (const ch of para) {
+        if (line.length >= per) { lines.push(line); line = ''; }
+        line += ch;
+      }
+      lines.push(line);
+    }
+    if (!max || lines.length <= max) return lines.join('\n');
+    lines.length = max;
+    lines[max - 1] = lines[max - 1].slice(0, Math.max(1, per - 1)) + '…';
+    return lines.join('\n');
+  }
+
   // 把 4886 的长文本字段（vipDes）压成小字号、按框宽断行；原版字段只有一两行。
   function setWrappedField(clip, text, size, maxLines, dy, maxCols) {
     if (!clip) return;
     size = Number(size) || 10;
-    const box = clip.__textBox && clip.__textBox.box;
-    const width = box ? Math.max(40, box.xmax - box.xmin) : 223;
     const cap = Math.max(8, Number(maxCols) || 20);
-    const per = Math.max(8, Math.min(cap, Math.floor(width / (size * 1.08))));
-    const lines = [];
-    for (const para of String(text == null ? '' : text).split(/\r\n|\r|\n/)) {
-      const chars = Array.from(para);
-      if (!chars.length) { lines.push(''); continue; }
-      for (let i = 0; i < chars.length; i += per) lines.push(chars.slice(i, i + per).join(''));
-    }
     const max = Math.max(1, Number(maxLines) || 2);
-    if (lines.length > max) {
-      lines.length = max;
-      lines[max - 1] = Array.from(lines[max - 1]).slice(0, Math.max(1, per - 1)).join('') + '…';
-    }
-    if (!SfRender.setText(clip, lines.join('\n'))) return;
+    const wrapped = wrapFieldText(clip, text, size, cap, max);
+    if (!SfRender.setText(clip, wrapped)) return;
     const texts = Array.from((clip.g || clip).querySelectorAll('text'));
     const baseY = texts.length ? Number(texts[0].getAttribute('y')) || 0 : 0;
     texts.forEach((t, i) => {

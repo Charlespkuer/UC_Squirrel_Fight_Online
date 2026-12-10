@@ -166,7 +166,7 @@
   function propIconSrc(id) {
     const n = Number(id);
     if (!PROP_SVG_IDS.has(n)) return ICON_BLANK;
-    return 'images/ui/icons/prop/prop-' + n + '.svg' + (n === 84 || n === 85 ? '?v=13' : (PROP_SVG_REV.has(n) ? '?v=12' : ''));
+    return 'images/ui/icons/prop/prop-' + n + '.svg' + (n === 82 || n === 84 || n === 85 ? '?v=13' : (PROP_SVG_REV.has(n) ? '?v=12' : ''));
   }
   /* 把 <img src="*.svg"> 换成内联 <svg>，只给「需要按画面实际占位重设 viewBox」的地方用
    *（抽奖格子的道具图标：原版矢量各家留白差很多，同尺寸格子会一大一小）。
@@ -476,10 +476,11 @@
   }
   // 原版矢量键：每帧先渲染成静态 SVG 模板再克隆进页面 —— 页面换掉时跟着 DOM 走，
   // 挂载用的临时视图立刻销毁，不留在 SfRender 播放表里。
-  // menu=3362「返回菜单」（f1 金=常态/f2 绿=悬停）；arrow=3156 翻页（f3 浅绿/f1 深绿，向右那颗水平镜像）。
+  // menu=3362「返回菜单」（f1 金=常态/f2 绿=悬停）；arrow=3156 翻页固定 f1 深绿（与好友页一致），
+  // 向右那颗水平镜像；悬停只由 `.sf-feedback` 给光晕与放大，不再切 f3 浅绿加深颜色。
   const CHROME_ART = {
     menu: { bundle: 'tags-daoju.json', symbol: '3362', frames: [1, 2] },
-    arrow: { bundle: 'tags-daoju.json', symbol: '3156', frames: [1, 3] },
+    arrow: { bundle: 'tags-daoju.json', symbol: '3156', frames: [1] },
   };
   const chromeArtPromises = Object.create(null);
   function buildArtFrames(spec) {
@@ -583,11 +584,8 @@
         // 塔页的武技面板是纯文字「‹ / ›」：矢量到了就把文字节点摘掉，只留 aria-label。
         for (const node of [...button.childNodes]) if (node.nodeType === 3) button.removeChild(node);
         button.classList.add('has-vector-art');
-        const idle = () => paintArt(host, frames, 3, mirror);
-        const over = () => paintArt(host, frames, 1, mirror);
-        idle();
-        button.addEventListener('pointerenter', over);
-        button.addEventListener('pointerleave', idle);
+        // 翻页键常驻深绿帧：不挂 pointerenter/leave 换帧，悬停的光晕与放大由 .sf-feedback 负责。
+        paintArt(host, frames, 1, mirror);
       }
     });
     return p;
@@ -691,7 +689,7 @@
         button.setAttribute('aria-label', String(b.label || ''));
         return;
       }
-      const symbol = b.svgSymbol || vectorSymbols[b.label];
+      const symbol = b.svgSymbol === false ? null : (b.svgSymbol || vectorSymbols[b.label]);
       if (!symbol) return;
       disposeButtons.push(mountVectorButton(button, symbol, b.label, null, b.cls, {
         decorative: true,
@@ -732,7 +730,8 @@
         '<p>使用后恢复等级提升，预计升到 <b>' + target + ' 级</b>' + tail + '。</p>',
         [
           { label: '取消', cls: 'muted', run: () => done(false) },
-          { label: '确认使用', cls: 'gold', run: () => done(true) },
+          // 确认键用原版 4399「确定」绿胶囊，不自绘 DOM 按钮。
+          { label: '确认使用', svgSymbol: '4399', cls: 'gold', run: () => done(true) },
         ], { small: true });
       // 道具详情（4886）是 z-index:40 的整屏层；不抬高这层确认框会被它盖住，第二次使用看起来没反应。
       if (box && box.element) box.element.classList.add('confirm-unfreeze-overlay');
@@ -1882,7 +1881,6 @@
     if (!scope.querySelectorAll) return;
     for (const nav of scope.querySelectorAll('.classic-tabs')) paintTabVectors(nav);
   }
-
   /* 详情栏的说明是固定高度的滚动区（.bag-description）。安卓没有宋体/雅黑，回退字体更宽，
    * 同一段说明会多折一行、被滚动区切成半行（金杯商店的「超级大力丸」就是这样）。
    * 这里按实际容纳行数把字号从 39 往下收到 24，收到底仍放不下才保留滚动。 */

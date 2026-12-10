@@ -64,6 +64,7 @@ function uiHarness(c) {
       }));
       node.querySelectorAll = (sel) => (sel === '[data-script]' ? scriptOptions : []);
       node.querySelector = (sel) => {
+        if (sel === '.summary-progress') return null;
         if (sel === '[data-script-picker]') {
           const menu = { hidden: true };
           const trigger = { onclick: null, setAttribute: () => {} };

@@ -178,7 +178,7 @@
   }
 
   function emitClaim(result) {
-    if (!result || !(Number(result.granted) > 0)) return;
+    if (!result) return;
     try {
       if (typeof window.CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
         window.dispatchEvent(new window.CustomEvent('ssdz-tower-claim', { detail: result }));

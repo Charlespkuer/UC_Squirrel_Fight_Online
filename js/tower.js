@@ -3473,21 +3473,22 @@
       const bestLayer = Math.max(0, Math.floor(Number(run && run.bestLayer) || 0));
       const mint = Math.max(0, Math.floor(Number(run && run.retryToken) || 0));
       const tr = (typeof window !== 'undefined' && window.TowerRewards) || null;
-      const calc = (tr && typeof tr.compute === 'function')
-        ? tr.compute(bestLayer, mint)
-        : { bestLayer, mintCount: mint, layerTickets: Math.floor(bestLayer / 10),
-            mintBonus: mint > 10 ? 1 : 0, raw: Math.floor(bestLayer / 10) + (mint > 10 ? 1 : 0) };
       const week = onlineWeekState();
-      const total = Math.min(calc.raw, week.left);
+      const score = Math.max(0, Math.floor(Number(run && run.score) || 0));
+      const calc = tr && typeof tr.settle === 'function'
+        ? tr.settle({ box: S().towerWeek, week: week.week, layer: bestLayer, mint, score }).result
+        : { scoreTickets: 0, mintBonus: 0, raw: 0, claimable: 0, granted: 0, capped: false };
+      const total = calc.granted;
       return {
-        layer, bestLayer: calc.bestLayer,
-        layerTickets: calc.layerTickets,
+        layer, bestLayer,
+        layerTickets: calc.scoreTickets, scoreTickets: calc.scoreTickets,
+        scoreBefore: calc.scoreBefore, scoreTotal: calc.scoreTotal,
         mint, mintCap: 0, mintConverted: 0, mintForfeited: 0,
         coins,
         bonusTickets: calc.mintBonus,
-        rawTickets: calc.raw,
+        rawTickets: calc.claimable,
         total,
-        capped: total < calc.raw,
+        capped: calc.capped,
         week: week.week, weekTickets: week.used, weekCap: week.cap, weekLeft: week.left,
         online: true,
       };
@@ -7214,7 +7215,7 @@
         permCap: permSlots(e.run),
         finished: e.run.finished || null,
         victoryReady: canSettleEndlessVictory(e.run),
-        // · 联机版：每累计通过 10 层 1 张 + 结算铸币 >10 再 +1，受累计额度限制；
+        // · 联机版：累计积分和铸币奖励受服务端累计额度限制；
         // · retryToken 是手上的铸币（字段名沿用旧名，避免旧档迁移）。
         retryToken: Math.max(0, Math.floor(Number(e.run.retryToken) || 0)),
         ticketsIfSettle: ONLINE ? runTickets.total : (D().endlessTickets(e.run.layer) + victoryBonus),

@@ -3,7 +3,7 @@
   'use strict';
 
   const C = () => UI.classic;
-  // 对局进度存本机；结算时由服务端发抽奖卷（每 10 层 1 张、铸币 >10 再 +1、
+  // 对局进度存本机；抽奖卷由服务端按累计积分和额度结算。
   const ONLINE = typeof window !== 'undefined' && !!window.__SSDZ_ONLINE__;
   const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const find = (root, sel) => root.querySelector(sel);
@@ -1126,11 +1126,11 @@
              '· 每 10 层通关固定 +1 枚\n' +
              '· 战斗失败时可花费 1 枚重新挑战\n' +
              (ONLINE
-               ? '· 联机版：结算时持有超过 10 枚铸币，额外得 1 张抽奖卷\n· 抽奖卷按本局通过层数结算：每 10 层 1 张；累计额度每周 +10 张，未用完不清零'
+               ? '· 联机版：结算时持有超过 10 枚铸币，额外得 1 张抽奖卷\n· 累计每 1000 积分得 1 张；累计额度自 12 月 14 日起每周 +20 张，未用完不清零'
                : '· 退出本局时剩余的铸币按 1:1 折成抽奖卷（最多折 ' +
                  Math.max(0, Math.floor(Number(TowerData.TICKET_FROM_MINT_CAP) || 0)) + ' 枚）'))
           : (ONLINE
-            ? '铸币：失败时回滚本场再打一次；结算时超过 10 枚额外得 1 张抽奖卷（累计额度每周 +10 张）'
+            ? '铸币：失败时回滚本场再打一次；结算时超过 10 枚额外得 1 张抽奖卷'
             : '铸币：失败时回滚本场再打一次；退出时 1:1 折成抽奖卷')
       });
       return '<div class="tower-currency text-only">' + items.map((it) =>
@@ -2852,9 +2852,9 @@
             : '经典 ' + num(info.best) + ' 分 / ' + num(info.bestLayer) + ' 层 · 勇者 ' +
               num(info.heroBest) + ' 分 / ' + num(info.heroBestLayer) + ' 层') + '</span></div>' +
         (ONLINE ? '<p class="small-label">从村庄的小径来到远方的无尽之塔。' +
-          '每累计通过 10 层得 1 张抽奖卷；结算时铸币超过 10 枚再额外得 1 张；' +
+          '累计每 1000 积分得 1 张抽奖卷；结算时铸币超过 10 枚再额外得 1 张；' +
           '累计已获得 ' + Math.max(0, Math.floor(Number(info.weekTickets) || 0)) + '/' +
-          (Math.max(0, Math.floor(Number(info.weekCap) || 0)) || 10) + ' 张（额度每周 +10，未用完不清零）。</p>' : '') +
+          (Math.max(0, Math.floor(Number(info.weekCap) || 0)) || 10) + ' 张（12 月 14 日起每周 +20，未用完不清零）。</p>' : '') +
 
         buffCatalogHtml() + bossCatalogHtml();
       footer = '<div class="tower-actions tower-footer">' +
@@ -3018,9 +3018,9 @@
       if (ONLINE) {
         const pv = Tower.previewSettleTickets ? Tower.previewSettleTickets() : null;
         modal('放弃本局',
-          '<p>放弃后按<b>本局已通过层数</b>结算抽奖卷（分数照常入账）：</p>' +
+          '<p>放弃后将本局积分计入累计积分并结算抽奖卷：</p>' +
           onlineTicketBlock(pv) +
-          '<p class="small-label">抽奖卷由服务器结算后入包；累计额度每周 +10 张，未用完不清零。</p>',
+          '<p class="small-label">抽奖卷由服务器结算后入包；累计额度自 12 月 14 日起每周 +20 张，未用完不清零。</p>',
           [
             { label: '放弃', cls: 'muted', run: doAbandon },
             { label: '继续冲塔', cls: 'gold' },
@@ -3587,7 +3587,7 @@
       '<p class="gold-text">消耗 1 枚铸币，回滚到本场开始前（血量 / 试炼币 / 分数 / 增益次数全部还原），' +
       '回到开战前的准备页 —— 敌人、环境与构筑都能重新看一遍，确认后再点「继续战斗」。</p>' +
       '<div class="result-lines">现有铸币 <b>' + retryLeft + '</b> 枚 · 本局分数 ' + score +
-      ' · ' + (ONLINE ? '联机版放弃本局按已通过层数结算抽奖卷（每 10 层 1 张；额度每周 +10 张，未用完不清零）' : '选「放弃本局」也一样按当前层应得 + 试炼币折现结算') + '</div></div>',
+      ' · ' + (ONLINE ? '联机版放弃本局按累计积分结算抽奖卷（每 1000 分 1 张）' : '选「放弃本局」也一样按当前层应得 + 试炼币折现结算') + '</div></div>',
       [{ label: '重新挑战', cls: 'gold', run: () => {
           retryOfferOpen = false; retryOfferEl = null;
           const r = Tower.retryBattle();
@@ -4083,7 +4083,7 @@
       const pv = Tower.previewSettleTickets ? Tower.previewSettleTickets() : null;
       modal('结算点 · 第 ' + info.layer + ' 层', '<div class="checkpoint-box">' +
         '<div class="checkpoint-option"><b>结算离场</b><span>结束本局并结算抽奖卷（分数入账）。</span></div>' +
-        '<div class="checkpoint-option"><b>继续挑战</b><span>继续向上攀登；结算时按本局最终通过层数一起算，' +
+        '<div class="checkpoint-option"><b>继续挑战</b><span>继续向上攀登；结算时按本局最终积分一起算，' +
           '中途失败也按同一口径结算。</span></div>' +
         onlineTicketBlock(pv) +
         '<p class="small-label">本局分数 ' + info.score + ' · 试炼币 ' + info.coins + '</p></div>',
@@ -4104,7 +4104,6 @@
         { label: '继续挑战', run: () => { Tower.continueEndless(); fight('endless'); } },
       ], { locked: true });
   }
-  // 累计额度每周 +10 张（未用完不清零）。塔对局只在本机，真正的发奖必须等服务端
   function onlineTicketNumber(value) {
     return Math.max(0, Math.floor(Number(value) || 0));
   }
@@ -4114,13 +4113,13 @@
     const n = onlineTicketNumber;
     const cap = n(pv.weekCap) || 10;
     const rows = [
-      '<li><span>本局已通过 ' + n(pv.bestLayer) + ' 层（每 10 层 1 张）</span><b class="gold-text">' + n(pv.layerTickets) + ' 张</b></li>',
+      '<li><span>累计积分每 1000 分 1 张，本局跨过</span><b class="gold-text">' + n(pv.scoreTickets) + ' 档</b></li>',
       n(pv.mint) > 10
         ? '<li><span>结算时铸币 ' + n(pv.mint) + ' 枚（超过 10 枚）</span><b class="gold-text">+1 张</b></li>'
         : '',
       '<li><span>累计额度 ' + n(pv.weekTickets) + '/' + cap + '</span><b>' +
         (pv.capped ? '只剩 ' + n(pv.total) + ' 张' : '可领 ' + n(pv.total) + ' 张') + '</b></li>',
-      '<li class="total"><span>结算到手</span><b>共 ' + n(pv.total) + ' 张抽奖卷</b></li>',
+      '<li class="total"><span>预计结算</span><b>共 ' + n(pv.total) + ' 张抽奖卷</b></li>',
     ].filter(Boolean);
     return '<ul class="settle-calc">' + rows.join('') + '</ul>' +
       (pv.capped && n(pv.total) === 0
@@ -4132,8 +4131,10 @@
     summary.onlineClaimState = 'done';
     summary.onlineClaimError = '';
     summary.tickets = onlineTicketNumber(result.granted);
-    summary.rawTickets = onlineTicketNumber(result.raw);
-    summary.layerTickets = onlineTicketNumber(result.layerTickets);
+    summary.rawTickets = onlineTicketNumber(result.claimable == null ? result.raw : result.claimable);
+    summary.layerTickets = onlineTicketNumber(result.scoreTickets);
+    summary.scoreBefore = result.scoreBefore == null ? null : onlineTicketNumber(result.scoreBefore);
+    summary.scoreTotal = result.scoreTotal == null ? null : onlineTicketNumber(result.scoreTotal);
     summary.bonusTickets = onlineTicketNumber(result.mintBonus);
     summary.weekTickets = onlineTicketNumber(result.weekUsed);
     summary.weekCap = onlineTicketNumber(result.weekCap) || 10;
@@ -4153,6 +4154,8 @@
       tickets: summary.tickets,
       rawTickets: summary.rawTickets,
       layerTickets: summary.layerTickets,
+      scoreBefore: summary.scoreBefore,
+      scoreTotal: summary.scoreTotal,
       bonusTickets: summary.bonusTickets,
       weekTickets: summary.weekTickets,
       weekCap: summary.weekCap,
@@ -4188,6 +4191,7 @@
       ruleset: summary.ruleset,
     }).then((result) => {
       applyOnlineClaim(summary, result);
+      summary.playScoreAnimation = true;
       persistOnlineClaim(summary);
       syncTickets();
       if (summaryPageActive(summary)) openEndlessSummary(summary);
@@ -4206,9 +4210,11 @@
   function onTowerClaimEvent(event) {
     const result = event && event.detail;
     if (!ONLINE || !result || !result.runId) return;
-    const summary = Tower.endlessInfo().lastSummary;
+    const summary = activeSummary && String(activeSummary.id) === String(result.runId)
+      ? activeSummary : Tower.endlessInfo().lastSummary;
     if (!summary || String(summary.id) !== String(result.runId) || summary.onlineClaimDone) return;
     applyOnlineClaim(summary, result);
+    summary.playScoreAnimation = true;
     persistOnlineClaim(summary);
     syncTickets();
     if (summaryPageActive(summary)) openEndlessSummary(summary);
@@ -4235,6 +4241,32 @@
   function summaryStat(label, value, note) {
     return '<div class="summary-stat"><span>' + esc(label) + '</span><strong>' + summaryNumber(value) +
       '</strong>' + (note ? '<small>' + esc(note) + '</small>' : '') + '</div>';
+  }
+  function animateScoreProgress(root, summary) {
+    const panel = root.querySelector('.summary-progress');
+    if (!panel) return;
+    const before = onlineTicketNumber(summary.scoreBefore), total = onlineTicketNumber(summary.scoreTotal);
+    const value = panel.querySelector('[data-progress-value]');
+    const levels = panel.querySelector('[data-progress-levels]');
+    const bar = panel.querySelector('[data-progress-fill]');
+    const paint = (score) => {
+      value.textContent = summaryNumber(score);
+      levels.textContent = '+' + (Math.floor(score / 1000) - Math.floor(before / 1000));
+      bar.style.width = (score % 1000) / 10 + '%';
+    };
+    const play = summary.playScoreAnimation === true;
+    summary.playScoreAnimation = false;
+    if (!play || typeof requestAnimationFrame !== 'function' ||
+        (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) { paint(total); return; }
+    let start = null;
+    const tick = (now) => {
+      if (!panel.isConnected) return;
+      if (start === null) start = now;
+      const t = Math.min(1, (now - start) / 1800);
+      paint(Math.floor(before + (total - before) * (1 - Math.pow(1 - t, 3))));
+      if (t < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
   function openEndlessSummary(summary) {
     if (!summary) { openEndless(); return; }
@@ -4298,10 +4330,10 @@
         (summary.bonusTickets > 0 ? ' · 百层奖励额外 ' + summaryNumber(summary.bonusTickets) + ' 张' : '') +
         (summary.mintConverted > 0 ? ' · 铸币折券 ' + summaryNumber(summary.mintConverted) + ' 张' : '');
     const notes = (ONLINE ? [
-      '每累计通过 10 层得 1 张抽奖卷；结算时铸币超过 10 枚再额外得 1 张。',
-      '本局层数奖励 ' + summaryNumber(summary.layerTickets) + ' 张' +
+      '累计每 1000 积分得 1 张抽奖卷；结算时铸币超过 10 枚再额外得 1 张。',
+      '本局积分跨过 ' + summaryNumber(summary.layerTickets) + ' 个千分档' +
         (summary.bonusTickets > 0 ? ' + 铸币奖励 1 张（结算时 ' + summaryNumber(summary.mintLeft) + ' 枚）' : '') + '。',
-      '抽奖卷累计额度每周 +10 张，未用完不清零；本局结算后累计 ' + onlineWeekUsed + '/' + onlineWeekCap + ' 张。',
+      '抽奖卷累计额度从 12 月 14 日起每周 +20 张，未用完不清零；本局结算后累计 ' + onlineWeekUsed + '/' + onlineWeekCap + ' 张。',
       onlineClaimState === 'pending' ? '抽奖卷正在由服务器结算，完成后会自动更新本页。' : '',
       onlineClaimState === 'error'
         ? '服务器结算失败：' + (summary.onlineClaimError || '网络错误') + '；可点「重试领奖」，或下次进入时自动补发。' : '',
@@ -4333,7 +4365,9 @@
       '<p class="summary-subtitle">' + esc(subtitle) + '</p><span class="summary-mode">' + mode + '</span></header>' +
       '<div class="summary-score"><span>本局总分</span><strong>' + summaryNumber(summary.score) + '</strong>' +
       '<small>' + (settled ? '本次攀登的最终得分' : '截至本次百层胜利的累计得分') + '</small></div>' +
-      '<div class="summary-body"><section class="summary-section"><h3 class="summary-section-heading">增益足迹<small>' +
+      '<div class="summary-body">' + (ONLINE && settled && onlineClaimState === 'done' && summary.scoreBefore != null && summary.scoreTotal != null
+        ? '<section class="summary-progress" aria-label="累计积分结算"><div class="summary-progress-head"><span>累计积分</span><strong data-progress-value>' + summaryNumber(summary.scoreTotal) + '</strong><span>千分档 <b data-progress-levels>+' + summaryNumber(summary.layerTickets) + '</b></span></div><div class="summary-progress-track"><i data-progress-fill></i></div><div class="summary-progress-caption"><span>本局 +' + summaryNumber(summary.score) + ' 分</span><b>实际获得 ' + summaryNumber(summary.tickets) + ' 张抽奖卷</b></div></section>' : '') +
+      '<section class="summary-section"><h3 class="summary-section-heading">增益足迹<small>' +
       (summary.complete === false ? '已记录 ' : '共 ') + summaryNumber(buffs.length) + ' 种 · ' + summaryNumber(summary.buffCount) + ' 份</small></h3>' +
       (buffRows ? '<ul class="summary-buffs">' + buffRows + '</ul>' : '<p class="summary-empty">' +
         (summary.complete === false ? '旧局未保留可确认的增益记录。' : '本局尚未获得增益。') + '</p>') +
@@ -4356,6 +4390,7 @@
       ? { cls: 'tower-board', noTabs: true, noFooter: true, pageClass: 'classic-tower', above: classicTowerBar() }
       : { cls: 'tower-board' });
     if (ct) applyClassicTowerBg(p, 'endless', layer);
+    animateScoreProgress(p, summary);
     back(p, towerBack, ct ? (ONLINE ? '返回村庄' : '返回征战') : '返回');
     bindTips(p);
     on(p, 'summary-lobby', () => openEndless());

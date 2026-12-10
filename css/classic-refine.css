@@ -4,6 +4,9 @@
 .classic-page{top:-11.087px;bottom:-11.087px}.classic-page~.classic-modal-overlay{top:-11.087px;bottom:-11.087px}
 /* 4886 道具使用层是 z-index:40，确认框必须盖在它上面（转生果第二次使用）。 */
 #ui>.classic-modal-overlay.confirm-unfreeze-overlay{z-index:45}
+/* 合成失败提示（碎片合成被拒）：按钮改用 4399 后整框下移；small 弹窗 body 上限同步下调，避免按钮被挤出弹窗。 */
+.classic-modal-overlay.compose-failure-overlay .modal-buttons{margin-top:48px}
+.classic-page~.classic-modal-overlay.compose-failure-overlay>.classic-modal.small-modal>.modal-body{max-height:300px}
 
 .classic-page~.classic-modal-overlay>.classic-modal.small-modal{max-height:466px}
 .classic-page~.classic-modal-overlay>.classic-modal.small-modal>.modal-body{max-height:326px}
@@ -961,10 +964,6 @@ html[data-ui-mode="classic"] .classic-page.classic-tower,
   background:rgba(22,22,22,.55);overflow:hidden}
 .sf-compose-view>svg{display:block;width:100%;height:100%}
 .sf-compose-view .sf-compose-icon{pointer-events:none}
-/* ⚠ 图层顺序：道具图 img 必须在遮罩**上面**（z-index:1），否则绿色会盖住道具本身的颜色。 */
-.bag-grid .catalog-cell.selected .item-icon>img{position:relative;z-index:1}
-.bag-grid .catalog-cell.selected .item-icon::after{content:'';position:absolute;top:0;right:0;bottom:0;left:0;inset:0;border-radius:inherit;
-  z-index:0;background:rgba(125,190,45,.26);box-shadow:inset 0 0 0 7px rgba(205,255,131,.36);pointer-events:none}
 
 #ui>section.sf-prop-use-view{position:absolute;top:0;right:0;bottom:0;left:0;inset:0;z-index:40;pointer-events:auto!important;overflow:hidden;
   /* 弹窗层不能只铺 690，否则打开/关闭时底图会被拉伸、看起来在漂移。 */

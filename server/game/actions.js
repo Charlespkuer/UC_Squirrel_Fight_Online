@@ -136,9 +136,7 @@ function invokeAction(api, save, name, args) {
       ok: false, needsFruitChoice: true, fruit: id, mode: pending.mode, options: pending.options, msg: '请确认这次随机结果',
     };
   }
-  // 无尽塔结算：塔对局在本机，服务端只收「通过层数 + 结算时铸币数 + 对局编号」。
-  // 累计额度每周 +10 张（见 tower-rewards 的 WEEK_CAP / capForWeek），同一 runId 重复提交幂等。
-  // 第 4 个参数只为兼容仍带结局标记的旧客户端；奖励只看层数，100 层以上没有额外奖励。
+  // 旧版离线队列可能没有积分；新对局的积分必须先通过合理性检查再参与发奖。
   if (name === 'claimEndlessTower') {
     const rewards = globalThis.TowerRewards;
     if (!rewards || typeof rewards.settle !== 'function') {
@@ -153,12 +151,21 @@ function invokeAction(api, save, name, args) {
     if (typeof rewards.plausible === 'function' && !rewards.plausible(args[0], args[1])) {
       const e = new Error('无尽塔结算数据不合理，已拒绝'); e.code = 'BAD_REQUEST'; throw e;
     }
+    const meta = args[4];
+    let score = null;
+    if (meta && meta.score != null) {
+      score = meta.score;
+      if (!Number.isSafeInteger(score) || score < 0 || score > rewards.scoreLimitOf(args[0])) {
+        const e = new Error('无尽塔积分数据不合理，已拒绝'); e.code = 'BAD_REQUEST'; throw e;
+      }
+    }
     const out = rewards.settle({
       box: save.towerWeek,
       // 传当前时刻，不走 `weekKey()` 的 5 秒缓存：周一 0 点后的第一笔结算要立刻换周。
       week: settlement.weekKey(Date.now()),
       layer: args[0],
       mint: args[1],
+      score,
       runId,
     });
     save.towerWeek = out.box;

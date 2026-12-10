@@ -987,12 +987,12 @@ test('营火与镜外的新雪改为接下来 10 场每回合回血', () => {
   assert.equal(second.eventRegen[0].left, 10);
 });
 
-test('勇者真化武技白值 ×1.5 / 真5 ×2，普通模式不受影响（野球拳除外）', () => {
+test('勇者真化武技白值 ×1.2 / 真5 ×1.5，普通模式不受影响（野球拳除外）', () => {
   const { c } = setup(), H = c.TowerHero, S = c.State;
   assert.equal(H.trueBaseMul(10), 1);
-  assert.equal(H.trueBaseMul(11), 1.5);
-  assert.equal(H.trueBaseMul(14), 1.5);
-  assert.equal(H.trueBaseMul(15), 2);
+  assert.equal(H.trueBaseMul(11), 1.2);
+  assert.equal(H.trueBaseMul(14), 1.2);
+  assert.equal(H.trueBaseMul(15), 1.5);
 
   const hero = H.create({ picks: PICKS }).hero;
   hero.weapons = ['1:10']; hero.skills = [];
@@ -1004,26 +1004,26 @@ test('勇者真化武技白值 ×1.5 / 真5 ×2，普通模式不受影响（野
   hero.weapons = ['1:11'];
   const normal11 = S.weaponInst('1:11');
   const f11 = H.fighter(hero);
-  assert.equal(f11.weapons[0].harmLo, Math.round(normal11.harmLo * 1.5), '真1白值 ×1.5');
-  assert.equal(f11.weapons[0].trueBaseMul, 1.5);
+  assert.equal(f11.weapons[0].harmLo, Math.round(normal11.harmLo * 1.2), '真1白值 ×1.2');
+  assert.equal(f11.weapons[0].trueBaseMul, 1.2);
 
   hero.weapons = ['1:15'];
   const normal15 = S.weaponInst('1:15');
   const f15 = H.fighter(hero);
-  assert.equal(f15.weapons[0].harmLo, Math.round(normal15.harmLo * 2), '真5白值 ×2');
-  assert.equal(f15.weapons[0].trueBaseMul, 2);
+  assert.equal(f15.weapons[0].harmLo, Math.round(normal15.harmLo * 1.5), '真5白值 ×1.5');
+  assert.equal(f15.weapons[0].trueBaseMul, 1.5);
   assert.equal(S.weaponInst('1:15').harmLo, normal15.harmLo, '普通模式仍是原始白值');
 
   hero.weapons = []; hero.skills = ['1:11'];
   const passive = H.fighter(hero);
-  const passive11 = Math.round(c.GData.passiveBonus(1, 11) * 1.5);
+  const passive11 = Math.round(c.GData.passiveBonus(1, 11) * 1.2);
   assert.equal(passive.power, 65 + passive11, '真化被动也吃白值乘数');
 
   hero.skills = ['8:15'];
   const skill = H.fighter(hero);
-  assert.equal(skill.skills[0].trueBaseMul, 2, '伤害技能真5标记 ×2');
+  assert.equal(skill.skills[0].trueBaseMul, 1.5, '伤害技能真5标记 ×1.5');
 
-  /* 野球拳（12）是唯一不吃真化白值乘数的技能：真1 的 ×1.5 和真5 的 ×2 都要去掉。 */
+  /* 野球拳（12）不吃真化白值乘数。 */
   hero.weapons = [];
   for (const lv of [11, 15]) {
     hero.skills = ['12:' + lv];

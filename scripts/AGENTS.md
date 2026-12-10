@@ -1,5 +1,7 @@
 # scripts/ 入口（联机版双击入口）
 
+版本发布暂时保持在 `1.1.x`，默认递增补丁号；除非用户另行明确指定，不要切换主版本或次版本，也不要回退版本号。
+
 这个目录只放**联机版双击能用的入口**（`.cmd` / `.command` 薄壳）和它们对应的逻辑：
 
 - `start-online.cmd`：启动仓库根的联机轻壳 `squirrel_fight_online.exe`（没有就先跑 `build-online.cmd`）。

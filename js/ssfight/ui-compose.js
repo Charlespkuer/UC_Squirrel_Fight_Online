@@ -411,8 +411,10 @@
     const text = msg || '合成失败';
     const c = C();
     if (c && c.modal) {
-      c.modal(title || '合成失败', '<div class="extra-result"><p>' + esc(text) + '</p></div>',
-        [{ label: '知道了', cls: 'gold' }], { small: true });
+      const box = c.modal(title || '合成失败', '<div class="extra-result"><p>' + esc(text) + '</p></div>',
+        // 按钮用原版 4399「确定」绿胶囊，不自绘 DOM 按钮；整框下移规则见 compose-failure-overlay。
+        [{ label: '知道了', svgSymbol: '4399', cls: 'gold' }], { small: true });
+      if (box && box.element) box.element.classList.add('compose-failure-overlay');
       return;
     }
     if (window.UI && UI.toast) UI.toast(text);

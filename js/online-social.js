@@ -80,7 +80,8 @@
         if (busy) return; busy = true;
         try { const out = await O.post('/api/friends/ai', { requestKey }); if (m.element.isConnected) { toast('已添加 AI 好友【' + out.friend.fighter.name + '】。'); m.close(); if (done) done(); } }
         catch (e) { if (m.element.isConnected) toast(O.errText(e)); } finally { busy = false; }
-      } }, { label: '返回', cls: 'muted' }], { small: true });
+      } }, { label: '返回', cls: 'muted', svgSymbol: false }], { small: true });
+    m.element.classList.add('online-add-friend-dialog');
   }
   // 天梯开打：服务端把本段位全部人机和真人按积分差权重洗成一个池，取第一签。
   // 第一签就是加权抽签结果，不能再在候选里均匀随机，否则最终对手概率会被摊平。
