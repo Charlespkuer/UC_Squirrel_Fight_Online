@@ -8,9 +8,8 @@
  *   node tools/run-tests.cjs --only online # 只跑文件名匹配的套件
  *
  * 为什么单独一个入口：
- *   · 2026-11 实测 36 个套件串行 ~104s，其中 test-fixes-round 47s、test-save-boot 22s、
- *     test-sync 11s；这三个跑的时候其它套件全在等。套件之间没有共享端口（各套件自己
- *     随机端口 / 独立临时库），所以可以安全并行 —— 4 路并行实测 ~40s。
+ *   · 套件之间没有共享端口（各套件自己随机端口 / 独立临时库），所以可以安全并行。
+ *     整体耗时由最慢的套件决定，按耗时降序排（见下方 slow 列表）减少并行末尾空等。
  *   · CI 的三个平台共用这一份逻辑：失败仍按原来的格式打 `::error::` 注解，并把
  *     该套件最后 25 行写进 job summary（远程排查不用 admin 权限）。
  *
@@ -34,11 +33,10 @@ const TIMEOUT_MS = 600000;
 const files = fs.readdirSync(path.join(ROOT, 'tools'))
   .filter((f) => /^test-.*\.cjs$/.test(f))
   .filter((f) => !only || only.test(f))
-  /* 长的先跑：整体耗时由最慢的套件决定（2026-11 实测 test-fixes-round 38s、
-   * test-save-boot 22s、test-sync 11s），先排它们能让并行末尾少空等几秒。 */
+  /* 长的先跑：整体耗时由最慢的套件决定，先排它们能让并行末尾少空等几秒。 */
   .sort((a, b) => {
-    const slow = ['test-fixes-round.cjs', 'test-save-boot.cjs', 'test-sync.cjs', 'test-online-api.cjs',
-      'test-mint-shop.cjs', 'test-ios-remote.cjs'];
+    const slow = ['test-fixes-round.cjs', 'test-ssfight-render.cjs', 'test-mint-shop.cjs', 'test-state.cjs',
+      'test-online-api.cjs', 'test-extras.cjs', 'test-tower-hero.cjs'];
     const ra = slow.indexOf(a), rb = slow.indexOf(b);
     if (ra !== rb) return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
     return a.localeCompare(b);
