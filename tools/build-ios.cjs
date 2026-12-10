@@ -66,13 +66,23 @@ const DISPLAY_VERSION = (() => {
 })();
 const ARGS = process.argv.slice(2);
 /* `--build 105`：iOS 26+ 修复包要覆盖 iOS 27 上已装的同版本 104 时，必须有一个更高的
- * CFBundleVersion（manifest 的 bundle-version 也同步用它）。默认仍由版本号去点得到。 */
+ * CFBundleVersion（manifest 的 bundle-version 也同步用它）。 */
 const BUILD_OVERRIDE = (() => {
   const i = ARGS.indexOf('--build');
   const v = i >= 0 ? String(ARGS[i + 1] || '') : '';
   return /^\d+(?:\.\d+){0,2}$/.test(v) ? v : '';
 })();
-const BUILD_NUMBER = BUILD_OVERRIDE || String(DISPLAY_VERSION.split('.').map((n) => String(Math.max(0, parseInt(n, 10) || 0))).join('')) || '1';
+function iosBuildNumber(version) {
+  const parts = String(version).split('.').map(Number);
+  if (parts.length < 3 || parts.length > 4 || parts.some(n => !Number.isInteger(n) || n < 0) ||
+      parts[0] > 4 || parts[1] > 999 || parts[2] > 999 || (parts[3] || 0) > 999999) {
+    throw new Error('无法编码 iOS 构建号：' + version);
+  }
+  const base = parts[0] * 1000000 + parts[1] * 1000 + parts[2];
+  if (!base || base > 4194303) throw new Error('iOS 构建号超出范围：' + version);
+  return String(base) + (parts[3] ? '.' + parts[3] : '');
+}
+const BUILD_NUMBER = BUILD_OVERRIDE || iosBuildNumber(DISPLAY_VERSION);
 const CHECK_ONLY = ARGS.includes('--check');
 const CLEAN = ARGS.includes('--clean');
 const LEGACY = ARGS.includes('--legacy');

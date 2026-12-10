@@ -6,6 +6,18 @@ const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const vm = require('node:vm');
+
+test('iOS 构建号跨版本递增并保留热修号', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'build-ios.cjs'), 'utf8');
+  const body = source.match(/function iosBuildNumber\(version\) \{[\s\S]*?\n\}/);
+  assert.ok(body);
+  const encode = vm.runInNewContext('(' + body[0] + ')');
+  assert.equal(encode('1.1.1'), '1001001');
+  assert.equal(encode('1.1.1.1'), '1001001.1');
+  assert.ok(Number(encode('1.1.1')) > 10111);
+  assert.ok(Number(encode('1.1.2')) > Number(encode('1.1.1.1')));
+});
 
 // A real, uncompressed ZIP containing one fixture file; no external zip utility.
 function ipaFixture() {
