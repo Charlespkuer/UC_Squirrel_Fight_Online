@@ -1,6 +1,6 @@
 # 经典模式优化与取证参考
 
-经典界面维护的统一入口是 `.agents/skills/classic-ui-maintenance/SKILL.md`。
+经典界面维护的统一入口是 `js/ssfight/AGENTS.md`。
 本文只保留按问题查阅的方法与容易误判的语义；模块和行号由查询工具实时给出，不抄目录树。
 变更记录仍只写 `docs/更新记录.md`。
 

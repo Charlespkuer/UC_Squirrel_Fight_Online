@@ -19,6 +19,17 @@
 
 密码**不要写进命令行历史**，用 `Get-Content ... | ConvertFrom-Json` 读进变量再传给 ssh / scp。
 
+## 0.4 当前账号发放道具（联机服）
+
+- 客户端在本机运行不代表存档在本机：联机服存档由线上服务器权威管理。用户要求给当前联机账号发道具、指定线上服务器或直接授权此发放，已包含该次必要的线上数据写入；不要先改本地存档、客户端文件或 localStorage，也不要把本地测试结果当成线上发放。只有明确指定本地测试服才操作本地库。账号身份或目标环境仍无法唯一确定时先查证，不能把本地账号 #1 当作线上账号。
+- 先用现成只读入口核对线上玩家 ID、昵称及当前库存：从工作区外运行 `C:\Python314\python.exe E:\Squirrel_Fight_Online\server\deploy\admin-players.py --player <玩家ID或昵称> --json`。它读取 `server/deploy/credentials.local.json` 并通过 Paramiko 查询；不要打印凭据、手拼密码或反复猜 SSH 用户 / 路径。**所有经 Paramiko SSH 连线上的管理脚本**（`server/deploy/admin-players.py`、`tools/account-bag.py`、`tools/account-mail.py`）**都不要加 `python -I`**：Paramiko 装在该机用户包目录，`-I` 会屏蔽用户包、直接报 `No module named 'paramiko'`。昵称不唯一时使用玩家 ID；“当前账号”不能从最近登录或本地同名直接推定。再从 `js/gamedict.js` 核对道具名和 ID（转生果为 13），数量按用户要求。
+- 给单个账号操作普通背包道具，优先使用 `tools/account-bag.py`（直接入包，支持 `--add` 或 `--set`）或 `tools/account-mail.py`（仅发待领取奖励邮件）。两者默认访问线上并只读预览；用 `--player-id` 或 `--account-id` 明确指定账号，绝不按最近登录推断。数字是不同 ID 空间，先查证再选。道具 ID 从 `js/gamedict.js` 核实；普通道具入口不支持幻兽及货币 / 经验（道具 8、15、40）；装备使用同一背包脚本的装备选项。
+- 示例（玩家 ID、数量和请求 ID 仅示意）：`C:\Python314\python.exe E:\Squirrel_Fight_Online\tools\account-bag.py --player-id 100000 --item 13 --add 99 --request-id task-20261210-001`；邮件改用 `account-mail.py --player-id 100000 --item 13 --count 99 --text "管理员奖励" --request-id task-20261210-002`。先运行预览，核对目标、物品、原数量和 revision；用户已授权该次发放后，原命令追加 `--apply --expect-revision <预览revision>`。
+- 每次新操作使用新 request-id；同一次重试必须使用相同 request-id 和参数。脚本通过同一事务保存操作记录与结果；超时或结果不明时先用相同参数预览，确认是否执行，禁止更换 ID 盲重试。若 revision 变化则重新预览再操作。邮件须由玩家领取才入背包；满额物品领取可能受到上限限制。仅 `--local-data-dir <目录>` 才操作明确指定的本地测试数据库。线上已有应用代码通过 SSH 执行，不上传文件、不发布、不重启。装备可直接入包，邮件附件目前只支持普通道具；幻兽和其他类型需寻找适用入口。
+- 装备管理也用 `tools/account-bag.py`：先用 `--player-id <玩家ID> --gear-list` 只读列出装备名、key、词条、穿戴及宝石；`--gear-add <装备ID> --affixes 1:3,2:1` 发一件指定词条装备，`--gear-affixes <装备key> --affixes 3:2` 替换该装备全部词条，`--gear-remove <装备key>` 收回。词条格式为 ID:星级，星级 1–3，最多三条，ID 从 `js/gamedict.js` 的 attachmentMap 核对；发装备不填词条则为空，主属性默认字典基准，可用 `--gear-attr` 指定。每项修改必须提供独立 `--request-id`，先预览再加 `--apply --expect-revision <预览revision>`；重试沿用相同 ID 和参数。
+- 按装备唯一 key 精确选择，不能仅凭装备 ID 或名称猜具体实例。收回穿戴中装备必须显式加 `--allow-equipped`；收回镶宝石装备必须加 `--allow-socketed`，宝石会一并收回。镶嵌中装备暂不支持改词条，应先通过游戏功能处理宝石。仅在用户明确要求相应结果时使用这些选项。
+- `server/deploy/admin-players.py` 是只读查询；`server/admin-broadcast.js` 面向全服，不得用于单账号发放；`server/deploy/gift-black-set.cjs` 只发特定装备且拒绝开发账号。
+
 ## 0.5 部署边界（用户明确要求才上线）
 
 - **未经用户明确要求，不要部署线上**：用户没说「部署 / 上线 / 发布到线上 / 更新服务器」时，只改代码、跑本地测试、出本地包；不要上传服务器、不要重启 `ssdz-online`、不要替换 `/var/lib/ssdz/downloads`、不要改线上版本清单。
@@ -35,6 +46,11 @@
 - **服务器** `/var/lib/ssdz/downloads`：`server/deploy/ssdz-deploy.sh` 在部署末尾按 `scripts/version.json` 清理，只留当前版本五个包（`manifests/` 除外）；旧版本直链随包一起删除。
 - **发版前**确认当前版本五个包都已上传：EXE、arm64 APK、x86_64 APK、iOS IPA、iOS legacy IPA。缺包时部署脚本只告警、仍按版本清理旧包（所以缺哪个端，那个端会暂时没有下载包）。
 
+## GitHub Actions 失败修复
+
+用户要求修复远端 CI 时，先确定指定版本、标签或提交，用 `python scripts/github-ci-diagnose.py v<版本>` 获取该提交的运行、每个失败 job 与日志。当前提交可省略参数。检查输出的提交 SHA、运行次数、失败步骤及完整日志，不能把其他提交的最新失败当作目标。日志保存在 `out/github-ci/`。明确无运行记录、网络或认证失败时据实报告并诊断，别靠本地测试猜测远端结果。
+
+从首个真实报错和堆栈追踪到工作流、测试及源代码，在可复现的平台和 Node 版本验证，修复后先运行相关测试。用户要求提交和推送时，检查已有工作区改动，仅提交本任务相关文件，推送后对新提交重新运行诊断并等待对应工作流结束。失败则读取新日志继续修复，直到目标检查通过或出现具体阻塞。不得把旧提交的结果、本地通过或其他 job 的通过当成新提交的 CI 通过。
 ## 1. 跑起来
 
 **线上（已部署）**：`http://140.143.142.110:5896/` → 纯网页游玩端（手机/平板/电脑，无需安装；
@@ -208,7 +224,7 @@ src-tauri/src/client_update.rs  主人「一键同步更改」：下载完整包
 
 ## 5. 文档与素材
 
-- 经典界面维护：`js/ssfight/AGENTS.md` + 项目 skill `.agents/skills/classic-ui-maintenance/SKILL.md`。
+- 经典界面维护：`js/ssfight/AGENTS.md`。
 - 变更日志只有一份：`docs/更新记录.md`（**最新批次在最上面**）。不要新增过程报告。
 - 每次完成玩家可感知的改动，把玩家能看到的变化写入 `scripts/version.json` 的 `nextNotes` 数组，随改动一并提交。已发布公告保持原样；一键发布会消耗待发说明，并更新游戏内公告、更新提示和 GitHub Release。内部维护无需单独写入公告。
 - 运行时素材在 `images/ssfight/ui/`；本机参考素材目录叫 **`reference/`**（单数；历史文档里写作

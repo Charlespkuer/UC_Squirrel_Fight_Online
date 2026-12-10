@@ -22,7 +22,7 @@
 |---|---|
 | `更新记录.md` | 唯一的变更日志（要点式，最新在上）；**原版对比与真化数值的结论也在这里**（第五十八批） |
 | `剧情触发条件.md` | 无尽塔每条剧情的**应当触发条件**（什么时候必须播 / 什么时候绝不能播）+ 实测对照表；**用户 2026-10 点名要的**。改剧情先改这张表、再改代码与用例（它是回归的尺子，不是设计稿），配套工具是 `node tools/verify.cjs story` / `node tools/verify.cjs layer100` |
-| `经典模式-优化与取证Skill.md` | 经典 UI 按问题查阅的取证参考；日常入口先读 `js/ssfight/AGENTS.md` 和 `.agents/skills/classic-ui-maintenance/SKILL.md` |
+| `经典模式-优化与取证Skill.md` | 经典 UI 按问题查阅的取证参考；日常入口先读 `js/ssfight/AGENTS.md` |
 | `AGENTS.md` | 本文件（规范，不是"文档"） |
 
 > 想加文件？先问用户。默认答案是「不」。
@@ -41,7 +41,7 @@
 
 ## 经典 UI 运行约束
 
-改动先按 `js/ssfight/AGENTS.md` 定位公共层，按项目 skill 查询素材与代码。历史的“已修好”记录不能替代当前路径的复核；相似花屏也可能来自数字未填、热区累积、旧挂载或命中列表失效。
+改动先按 `js/ssfight/AGENTS.md` 定位公共层，用 `tools/ssfight-index.cjs` 查询素材与代码。历史的“已修好”记录不能替代当前路径的复核；相似花屏也可能来自数字未填、热区累积、旧挂载或命中列表失效。
 
 - 静态策略通过 `setStaticPolicy({ keepNames, keepIds, blankNames })` 向新实例继承；冻结只停止自播，不把所有元件拨回第一帧。
 - 持续装饰动画使用公共白名单；手动动画使用 `holdAnim` / `playOnce`。位图数字空档是末帧；切页时同步填入业务真值。

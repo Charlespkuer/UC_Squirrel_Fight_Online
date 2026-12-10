@@ -287,7 +287,7 @@ const MIME = {
 // ⚠ 一律用小写比较（URL 大小写不敏感的那部分），所以这里也全写小写。
 const DENY_PREFIX = [
   '/server/', '/save/', '/out/', '/tools/', '/docs/', '/reference/', '/references/', '/shared/',
-  '/.git/', '/src-tauri/', '/node_modules/', '/.agents/', '/.github/', '/.vscode/',
+  '/.git/', '/src-tauri/', '/node_modules/', '/.github/', '/.vscode/',
   '/scripts/sync/', '/package.json', '/package-lock.json',
   '/agents.md', '/readme.md', '/license', '/.gitignore', '/.gitattributes',
   '/squirrel_fight_online.exe',
