@@ -620,7 +620,7 @@
     $('#ui').appendChild(p);
     installVectorChrome(p);
     bind(p, Object.assign({}, actions, {home}));
-    if(window.Main?.resizeLayout)Main.resizeLayout();
+    if(window.Main && Main.resizeLayout)Main.resizeLayout();
     if (keepTop || keepLeft) {
       const nb = Array.prototype.find.call(p.children, (el) => el && el.classList && el.classList.contains('classic-board'));
       if (nb) { nb.scrollTop = keepTop; nb.scrollLeft = keepLeft; }
@@ -697,7 +697,8 @@
       }));
     });
     bind(wrap,map);
-    if (opts.autofocus !== false) $('.modal-buttons button',wrap)?.focus({preventScroll:true});
+    const focusButton = $('.modal-buttons button', wrap);
+    if (opts.autofocus !== false && focusButton) focusButton.focus({preventScroll:true});
     if (!opts.locked) promptLevelUpChoices();
     return {close,element:wrap};
   }
@@ -1300,8 +1301,8 @@
         applySlots();
       };
     });
-    $('[data-action="prev"]', m.element)?.addEventListener('click', () => { m.close(); openHeroGears(page - 1, context); });
-    $('[data-action="next"]', m.element)?.addEventListener('click', () => { m.close(); openHeroGears(page + 1, context); });
+    $('[data-action="prev"]', m.element) && $('[data-action="prev"]', m.element).addEventListener('click', () => { m.close(); openHeroGears(page - 1, context); });
+    $('[data-action="next"]', m.element) && $('[data-action="next"]', m.element).addEventListener('click', () => { m.close(); openHeroGears(page + 1, context); });
     return m;
   }
 
@@ -1441,8 +1442,8 @@
       openItem(kind,id,context);
     });
     const turn=next=>{if(hero){context.state.pages[kind]=next;context.redraw();}else openCatalog(kind,next);};
-    $('[data-action="prev"]',p)?.addEventListener('click',()=>turn(pageNo-1));
-    $('[data-action="next"]',p)?.addEventListener('click',()=>turn(pageNo+1));
+    $('[data-action="prev"]',p) && $('[data-action="prev"]',p).addEventListener('click',()=>turn(pageNo-1));
+    $('[data-action="next"]',p) && $('[data-action="next"]',p).addEventListener('click',()=>turn(pageNo+1));
     return p;
   }
   function openItem(kind,id,context) {
@@ -1456,18 +1457,18 @@
     const up=hero ? heroUp : (it?State.upgradeInfo(kind,id):null);
     const description=base.remark||'';
     const locked=!it;
-    const unupgradeable=hero ? !!(up && up.max) : !isW && (base.type==='被动' && up?.max || id===13);
+    const unupgradeable=hero ? !!(up && up.max) : !isW && (base.type==='被动' && (up && up.max) || id===13);
     const extra=isW?'伤害 '+(it?it.harmLo+'-'+it.harmHi:base.harm):'类别 '+esc(base.type);
     const right=hero ? (locked ? '<div class="locked-message">尚未掌握<br><span class="small-label">在塔内学习新的武技</span></div>' :
       unupgradeable ? '<div class="locked-message">该武技<br>不能升级</div>' :
       '<h3>下一级成功率</h3><div><span>成功率</span><b>'+(up&&up.rate!=null?up.rate+'%':'—')+'</b></div>'+
         (up&&up.fails?'<span class="upgrade-pity">失败 '+up.fails+' 次，已加 '+up.fails*3+'%</span>':'')+
         '<p class="small-label">本局勇者武技 · 无法直接升级。</p>') :
-      locked?'<div class="locked-message">尚未获得<br><span class="small-label">升级、开启礼包有机会获得</span></div>':up?.max||unupgradeable?'<div class="locked-message">该'+(isW?'武器':'技能')+'<br>不能升级</div>':'<h3>需要　<span class="muted-text">已有</span></h3><div><span>金松果 '+up.coin+'</span><b>'+S.goldPoint+'</b></div><div><span>卷轴 '+up.book+'</span><b>'+(S.props[up.bookId]||0)+'</b></div><span class="upgrade-rate">成功率 '+up.rate+'%'+(up.fails?'<i class="upgrade-pity">（失败 '+up.fails+' 次，已加 '+up.fails*State.UPGRADE_FAIL_BONUS+'%）</i>':'')+'</span>'+(up.isTrue?'<span class="upgrade-true-tip">真化第 '+up.trueAttempt+' 次（当日 24:00 次数与费用清零，真化不吃失败保底）</span>':'')+'<span class="small-label">需要角色 '+up.levelLimit+' 级</span>';
+      locked?'<div class="locked-message">尚未获得<br><span class="small-label">升级、开启礼包有机会获得</span></div>':(up && up.max)||unupgradeable?'<div class="locked-message">该'+(isW?'武器':'技能')+'<br>不能升级</div>':'<h3>需要　<span class="muted-text">已有</span></h3><div><span>金松果 '+up.coin+'</span><b>'+S.goldPoint+'</b></div><div><span>卷轴 '+up.book+'</span><b>'+(S.props[up.bookId]||0)+'</b></div><span class="upgrade-rate">成功率 '+up.rate+'%'+(up.fails?'<i class="upgrade-pity">（失败 '+up.fails+' 次，已加 '+up.fails*State.UPGRADE_FAIL_BONUS+'%）</i>':'')+'</span>'+(up.isTrue?'<span class="upgrade-true-tip">真化第 '+up.trueAttempt+' 次（当日 24:00 次数与费用清零，真化不吃失败保底）</span>':'')+'<span class="small-label">需要角色 '+up.levelLimit+' 级</span>';
     const content='<div class="item-detail"><div><h3 class="detail-name">'+esc(base.name)+'</h3><div class="detail-summary"><span class="item-icon">'+icon(kind,id,locked,false,isTrueGear(it))+'</span><div class="detail-rows"><span class="detail-row">'+(isW?'阶段':'等级')+' '+(it?levelLabel(it.level,false):1)+(it&&isTrueGear(it)?'（真形态）':'')+'</span><span class="detail-row">'+extra+'</span><span class="detail-row">类型 '+esc(base.type)+'</span></div></div><div class="detail-description">'+esc(description)+(isW&&it?'<br>升至下一阶段额外提升'+esc(base.harmAdd)+'点基础伤害！':'')+'</div></div><div class="detail-upgrade">'+right+'</div></div>';
 // 按钮顺序统一成「动作在前、返回在最后」，与其它弹窗一致
-    modal(isW?'武器详情':'技能详情',content,[{label:locked?(hero?'尚未掌握':'尚未获得'):(hero?'勇者 · 只读':up?.max||unupgradeable?'不能升级':'立即升级'),cls:locked||up?.max||unupgradeable||hero?'muted':'gold',run:async()=>{
-      if(hero||locked||up?.max||unupgradeable)return;
+    modal(isW?'武器详情':'技能详情',content,[{label:locked?(hero?'尚未掌握':'尚未获得'):(hero?'勇者 · 只读':(up && up.max)||unupgradeable?'不能升级':'立即升级'),cls:locked||(up && up.max)||unupgradeable||hero?'muted':'gold',run:async()=>{
+      if(hero||locked||(up && up.max)||unupgradeable)return;
       // 联机版：升级成功率在服务端掷（`doUpgrade` 是 async 动作），必须 await。
       const r=await StateCall('doUpgrade',kind,id);toast(r.msg);openCatalog(kind,catalogPage);openItem(kind,id);
     }},{label:'返回',cls:'muted'}]);
@@ -1538,8 +1539,8 @@
     const content = row(0) + row(3) + '<div class="npc-description">5级可挑战盖世五侠。依次通过六种难度，才能挑战下一位高手。每轮连续击败3名敌人，收集装备碎片！<br>后三扇门是超级大关：每关只有 1 个敌人，推荐 30 级以上。</div>' + towerEntryHtml();
     const p=page('challenge','stages',content,{cls:'stages-scroll-board'});
     GData.STAGE_TYPES.forEach((_,i)=>{ const b=$('[data-action="type'+i+'"]',p); if(b) b.onclick=()=>openDifficulty(i); });
-    $('[data-action="tower-entry"]',p)?.addEventListener('click',()=>openTowerEntry('tower'));
-    $('[data-action="endless-entry"]',p)?.addEventListener('click',()=>openTowerEntry('endless'));
+    $('[data-action="tower-entry"]',p) && $('[data-action="tower-entry"]',p).addEventListener('click',()=>openTowerEntry('tower'));
+    $('[data-action="endless-entry"]',p) && $('[data-action="endless-entry"]',p).addEventListener('click',()=>openTowerEntry('endless'));
   }
   // 无尽挑战塔入口（关卡页下滑可见）：通关前 18 关解锁（与村庄「征战」同一门槛）。
   function towerEntryHtml() {
@@ -1967,7 +1968,7 @@
     }
     const total=Math.max(1,Math.ceil(items.length/6));bagPage=Math.min(bagPage,total-1);
     const shown=items.slice(bagPage*6,bagPage*6+6);
-    if(!shown.some(it=>it.id===selectedProp))selectedProp=shown[0]?.id||0;
+    if(!shown.some(it=>it.id===selectedProp))selectedProp=(shown[0] && shown[0].id)||0;
     function detailMarkup(it) {
       if (!it) return '<h3>背包</h3><div class="bag-description">背包空空的，去商店看看吧！</div>';
       const status=shop?State.purchaseStatus(it.id):null;
@@ -2066,7 +2067,7 @@
         if (cap && cap.textContent !== String(caption)) cap.textContent = String(caption);
         cell.setAttribute('aria-label', esc(def.name)+(shop?'，'+def.price+'金松果':'，拥有'+bagCount(id)+'个'));
       }
-      if (!nextShown.some(it=>it.id===selectedProp)) selectedProp = nextShown[0]?.id||0;
+      if (!nextShown.some(it=>it.id===selectedProp)) selectedProp = (nextShown[0] && nextShown[0].id)||0;
       const detail = $('.bag-detail',p);
       if (detail) { detail.innerHTML = detailMarkup(nextShown.find(it=>it.id===selectedProp)); wireDetail(); }
       try { refreshHeader(); } catch (e) {}
@@ -2075,9 +2076,9 @@
     bagRefresh = refreshBag;
     fitDetailDescription(p);
     fitEntryPills(p);
-    $('[data-action="rank-shop"]',p)?.addEventListener('click',()=>ClassicExtras.rankShop(0,'shop'));
-    $('[data-action="prev"]',p)?.addEventListener('click',(e)=>popTap(e.currentTarget,()=>openBag(mode,bagPage-1)));
-    $('[data-action="next"]',p)?.addEventListener('click',(e)=>popTap(e.currentTarget,()=>openBag(mode,bagPage+1)));
+    $('[data-action="rank-shop"]',p) && $('[data-action="rank-shop"]',p).addEventListener('click',()=>ClassicExtras.rankShop(0,'shop'));
+    $('[data-action="prev"]',p) && $('[data-action="prev"]',p).addEventListener('click',(e)=>popTap(e.currentTarget,()=>openBag(mode,bagPage-1)));
+    $('[data-action="next"]',p) && $('[data-action="next"]',p).addEventListener('click',(e)=>popTap(e.currentTarget,()=>openBag(mode,bagPage+1)));
     // 背包页的 f7 必须在整页 DOM 都挂好后再挂引导（page() 里那一次会被后面的重绘吞掉）。
     if (window.SfGuide) { try { SfGuide.onPage('bag'); } catch (e) {} }
   }
@@ -2247,8 +2248,8 @@
       };
     });
     wirePopTaps(p, {});
-    $('[data-action="rank-prev"]', p)?.addEventListener('click', (e) => popTap(e.currentTarget, () => openRankShop(pgNo - 1, backTo)));
-    $('[data-action="rank-next"]', p)?.addEventListener('click', (e) => popTap(e.currentTarget, () => openRankShop(pgNo + 1, backTo)));
+    $('[data-action="rank-prev"]', p) && $('[data-action="rank-prev"]', p).addEventListener('click', (e) => popTap(e.currentTarget, () => openRankShop(pgNo - 1, backTo)));
+    $('[data-action="rank-next"]', p) && $('[data-action="rank-next"]', p).addEventListener('click', (e) => popTap(e.currentTarget, () => openRankShop(pgNo + 1, backTo)));
     return p;
   }
   function openChestDetail(id, shop) {
@@ -3080,8 +3081,8 @@
     const p = page('status', 'gear-sell', content, { cls: 'gear-sell-board', counter: (gearSellPage + 1) + '/' + total, homeLabel: '返回' });
     $('[data-action="home"]', p).onclick = openStatus;
     $$('[data-sell]', p).forEach((b) => { b.onclick = () => askSellGear(b.dataset.sell); });
-    $('[data-action="prev"]', p)?.addEventListener('click', () => openGearSell(gearSellPage - 1));
-    $('[data-action="next"]', p)?.addEventListener('click', () => openGearSell(gearSellPage + 1));
+    $('[data-action="prev"]', p) && $('[data-action="prev"]', p).addEventListener('click', () => openGearSell(gearSellPage - 1));
+    $('[data-action="next"]', p) && $('[data-action="next"]', p).addEventListener('click', () => openGearSell(gearSellPage + 1));
   }
 
   function askSellGear(key) {
@@ -3268,14 +3269,14 @@
 
   function bindActivityRows(root, data, rerender) {
     const d = data.d, tribute = data.tribute, quests = data.quests;
-    $('[data-action="claim-gift"]', root)?.addEventListener('click', async () => {
+    $('[data-action="claim-gift"]', root) && $('[data-action="claim-gift"]', root).addEventListener('click', async () => {
       if (d.claimed) return;
       const r = await StateCall('claimDaily');
       toast(r && r.msg);
       rerender();
     });
 
-    $('[data-action="claim-tribute"]', root)?.addEventListener('click', () => {
+    $('[data-action="claim-tribute"]', root) && $('[data-action="claim-tribute"]', root).addEventListener('click', () => {
       if (!tribute.count || !tribute.claimable) return;
       if (window.ClassicExtras && ClassicExtras.claimTribute) ClassicExtras.claimTribute(rerender, { silent: true });
     });
@@ -3308,7 +3309,7 @@
       $('#ui').innerHTML = '<section class="classic-home ssfight-home" aria-label="松鼠村庄·' + key + '"></section>';
       // 从塔页（#ui 按 690 高）回来时，这里必须重新按原版 320×196 量一次；
       // 否则地点页的 SVG 只按高度铺满，左右会各空一条。
-      if (window.Main?.resizeLayout) Main.resizeLayout();
+      if (window.Main && Main.resizeLayout) Main.resizeLayout();
       const box = $('#ui .ssfight-home');
       if (box) {
         SfVillage.open(box, key).catch((e) => {
@@ -3362,7 +3363,7 @@
       $('#ui').innerHTML = '<section class="classic-home ssfight-home sf-wait-village" aria-label="松鼠村庄"></section>';
       // 同 openVillageScene：从塔页回来时先把 #ui 的高度切回村庄页，
       // 再异步挂 SVG；不然村庄立绘会按 690 高算宽度，左右出现黑边。
-      if (window.Main?.resizeLayout) Main.resizeLayout();
+      if (window.Main && Main.resizeLayout) Main.resizeLayout();
       const box = $('#ui .ssfight-home');
       if (box) {
         setWaitArt(box, 'bitmap/7041_0.hd.webp');
@@ -3414,8 +3415,12 @@
       || (window.GData && GData.LOTTERY_PRICE) || 25;
     const lotteryTail = '（每天免费 1 次，之后 ' + lotteryPrice + ' 金松果/次）';
     const pctText = (v) => (v * 100).toFixed(2).replace(/\.?0+$/, '') + '%';
+    const rotating = window.GData && Array.isArray(GData.LOTTERY_ROTATION)
+      && GData.LOTTERY_ROTATION.some((p) => Number(p.id) === Number(id));
     const counted = prizes.filter((p) => Number(p.id) === id && Number(p.count) > 0);
-    if (counted.length) {
+    if (rotating) {
+      lines.push('每日抽奖：与英雄帖、勇气徽章、召唤证按日轮换；轮到当天占 1/10 格，抽中获得 2 个' + lotteryTail);
+    } else if (counted.length) {
       const expect = counted.reduce((n, p) => n + Number(p.count) * 0.1, 0);
       lines.push('每日抽奖：' + counted.map((p) => p.label).join('、') + '，占 ' + counted.length + '/10 格，单次抽中概率 ' +
         (counted.length * 10) + '%，期望 ' + expect.toFixed(2).replace(/\.?0+$/, '') + ' 个/次' + lotteryTail);

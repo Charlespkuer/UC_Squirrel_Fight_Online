@@ -783,7 +783,7 @@
   }
   // 选中一行后同步右面板立绘、装备与属性。
   function selectRow(i) {
-    if (!current) return;
+    if (!current || current.onlineLoading === 'random') return;
     current.sel = i;
     if (current.tab === 'random' && randomCacheMatches(randomCache, S())) randomCache.sel = i;
     const touched = [];
@@ -916,7 +916,7 @@
     return foeAt(Number(current && current.sel) || 0);
   }
   function foeAt(i) {
-    if (!current) return null;
+    if (!current || current.onlineLoading === 'random') return null;
     // current.rows 已按页偏移切片，这里不能再次加 pageOff。
     return (current.rows || [])[Number(i) || 0] || null;
   }
@@ -939,7 +939,7 @@
   }
 
   function openFriendMenu(i) {
-
+    if (!current || current.onlineLoading === 'random') return;
     current.sel = Number(i) || 0;
     // 新的一次选行要作废还在路上的「查看」请求，避免旧响应盖到新菜单上。
     current.detailRequest = (current.detailRequest || 0) + 1;
@@ -1814,19 +1814,23 @@
     const page = current;
     if (!page || page.onlineLoading === kind) return;
     const quiet = !!(opts && opts.quiet);
+    const keepPrevious = kind === 'random' && !!(opts && opts.keepPrevious);
     const request = page.onlineRequest = (page.onlineRequest || 0) + 1;
     page.onlineLoading = kind;
+    const early = kind === 'friends' && page.earlyRoster;
+    if (kind === 'friends') page.earlyRoster = null;
+    const task = early || OnlineUI.roster(kind).then(data => ({ data }));
     if (!quiet) {
-      page.roster = []; page.refreshRow = kind === 'random';
-      fillRows(page.view, [], 0, 0); showUserPic(page.view, null); onlineHint(page.view, '正在读取服务器对手…');
+      if (!keepPrevious) {
+        page.roster = []; page.refreshRow = kind === 'random';
+        fillRows(page.view, [], 0, 0);
+      }
+      onlineHint(page.view, '正在读取服务器对手…');
     }
     if (kind === 'random') {
       const refresh = clipOf(page.view, 'f4');
       wireClickable(refresh, { hover: 2, press: 2, idle: 1, onFire: () => { if (!page.onlineLoading) showRandom(); } });
     }
-    const early = kind === 'friends' && page.earlyRoster;
-    if (kind === 'friends') page.earlyRoster = null;
-    const task = early || OnlineUI.roster(kind).then(data => ({ data }));
     task.then(result => {
       if (result.error) throw result.error;
       const data = result.data;
@@ -1834,7 +1838,9 @@
       page.onlineLoading = null; accept(data); if (kind === 'random') showRandom(); else showFriends();
     }).catch(error => {
       if (current !== page || page.tab !== kind || page.onlineRequest !== request) return;
-      page.onlineLoading = null; onlineHint(page.view, '读取失败，请返回后重试。'); Online.toast(Online.errText(error));
+      page.onlineLoading = null;
+      if (keepPrevious) { page.roster = []; fillRows(page.view, [], 0, 0); }
+      onlineHint(page.view, '读取失败，请返回后重试。'); Online.toast(Online.errText(error));
     });
   }
   function showRosterUnavailable(view) {
@@ -1843,7 +1849,7 @@
     fillRows(view, [], 0, 0);
     onlineHint(view, '联机会话未就绪，请连接服务器后重试。');
   }
-  function showRandom() {
+  function showRandom(opts) {
     const view = current.view;
     const s = S();
     const online = window.Online && Online.ready && window.OnlineUI;
@@ -1853,7 +1859,7 @@
     // 名单缓存和 `current.roster` 分开：`current.roster` 是各 tab 共用的，好友页会把它
     if (!randomCacheMatches(randomCache, s) || !randomCache.roster || !randomCache.roster.length) {
       if (online) {
-        loadOnlineRoster('random', data => { randomCache = { state: S(), account: onlineAccountId(), roster: data.opponents }; }); return;
+        loadOnlineRoster('random', data => { randomCache = { state: S(), account: onlineAccountId(), roster: data.opponents }; }, opts); return;
       }
       randomCache = { state: s, account: '', roster: rollRoster() };
     }
@@ -1894,7 +1900,7 @@
         try { State.save(); } catch (e) {}
         // 手动刷新：作废缓存，只重取名单 + 重画那三行。
         randomCache = null;
-        showRandom();
+        showRandom({ keepPrevious: true });
       },
     });
     if (refresh && refresh.g) {
@@ -1914,7 +1920,6 @@
     setText(clipOf(view, 'page'), '1/1');
     setVisible(clipOf(view, 'left'), false);
     setVisible(clipOf(view, 'right'), false);
-    showUserPic(view, current.roster[current.sel || 0] || null);
     prefetchFoe(current.roster[current.sel || 0] || null);
 
     onlineHint(view, '玩家为异步快照；AI 一样消耗体力、结算奖励。');
@@ -2972,6 +2977,7 @@
     // 装备素材在后台补齐，只更新本次挂载的右侧立绘，不挡住名单首屏。
     Promise.all([SfRender.loadExtra('tags-gear.json').catch(() => null), loadGearTables()]).then(() => {
       if (mine !== seq || !current || current.view !== view || host.isConnected === false) return;
+      if (current.onlineLoading === 'random') return;
       showUserPic(view, currentFoe());
     }, (error) => { if (window.__errs) window.__errs.push('challenge gear: ' + (error && error.message)); });
     pendingTab = null;

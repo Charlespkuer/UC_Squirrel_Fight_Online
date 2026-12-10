@@ -296,19 +296,52 @@ async function main() {
   assert.equal(mailTribute.gold, 0, '邮件金松果不能折算成师傅日供');
   assert.equal(mailTribute.claimable, false, '只有邮件收益时没有可领的日供');
 
-  /* 4d. 每位徒弟每日日供上限：经验 1000、金松果 300。 */
+  /* 4d. 每人和合计上限，含分次领取及关系变化。 */
+  db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
   db.tx(() => store.runOnSave(idB, ({ save }) => {
     save.earnHistory = [{ date: yesterday, exp: 50000, gold: 10000 }];
   }));
   db.run('UPDATE apprenticeships SET since_date = ?, last_tribute_date = ? WHERE prentice_id = ?',
     yesterday, '', idB);
   const cappedTribute = apprentice.tributeOf(apprentice.rowFor(idB));
-  assert.equal(cappedTribute.exp, 1000, '徒弟日供经验上限 1000');
+  assert.equal(cappedTribute.exp, 800, '徒弟日供经验上限 800');
   assert.equal(cappedTribute.gold, 300, '徒弟日供金松果上限 300');
   const beforeCapClaim = await state(A.token);
   const capClaim = await call('POST', '/api/apprentice/tribute', { rev: beforeCapClaim.rev }, A.token);
-  assert.equal(capClaim.totalExp, 1000, '领取接口也要按经验上限结算');
+  assert.equal(capClaim.totalExp, 800, '领取接口也要按经验上限结算');
   assert.equal(capClaim.totalGold, 300, '领取接口也要按金松果上限结算');
+  db.tx(() => store.runOnSave(idC, ({ save }) => {
+    save.earnHistory = [{ date: yesterday, exp: 50000, gold: 10000 }];
+  }));
+  db.run('INSERT INTO apprenticeships (prentice_id, master_id, master_kind, since, since_date, status, last_tribute_date) VALUES (?,?,?,?,?,?,?)',
+    idC, idA, 'account', Date.now(), yesterday, 'active', '');
+  const partialView = await ap(A.token);
+  assert.equal(partialView.tribute.exp, 700, '前一笔 800 已到账，新的徒弟最多再贡献 700');
+  assert.equal(partialView.tribute.gold, 300);
+  const secondClaim = await call('POST', '/api/apprentice/tribute', { rev: (await state(A.token)).rev }, A.token);
+  assert.equal(secondClaim.totalExp, 700);
+  assert.equal(secondClaim.totalGold, 300);
+  db.run('DELETE FROM apprenticeships WHERE prentice_id = ?', idC);
+  db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ?', '', idB);
+  assert.equal((await ap(A.token)).tribute.exp, 0, '关系变化与重复领取不能绕过总上限');
+  assert.equal((await call('POST', '/api/apprentice/tribute', { rev: (await state(A.token)).rev }, A.token)).ok, false);
+
+  db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
+  db.run('INSERT INTO apprenticeships (prentice_id, master_id, master_kind, since, since_date, status, last_tribute_date) VALUES (?,?,?,?,?,?,?)',
+    idC, idA, 'account', Date.now(), yesterday, 'active', '');
+  db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ?', yesterday, idB);
+  const legacyView = await ap(A.token);
+  assert.equal(legacyView.tribute.exp, 500, '上线前按旧规则领过 1000，需计入合计上限');
+  assert.equal(legacyView.tribute.gold, 300);
+  db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ?', '', idB);
+  const combinedView = await ap(A.token);
+  assert.equal(combinedView.tribute.exp, 1500, '多位徒弟预览合计经验封顶 1500');
+  assert.equal(combinedView.tribute.gold, 600, '多位徒弟预览合计金松果封顶 600');
+  const combinedClaim = await call('POST', '/api/apprentice/tribute', { rev: (await state(A.token)).rev }, A.token);
+  assert.equal(combinedClaim.totalExp, combinedView.tribute.exp);
+  assert.equal(combinedClaim.totalGold, combinedView.tribute.gold);
+  assert.equal(combinedClaim.details.reduce((n, d) => n + d.exp, 0), 1500, '明细与实际到账一致');
+  db.run('DELETE FROM apprenticeships WHERE prentice_id = ?', idC);
 
   /* 5. 徒弟加油：每个徒弟一次、随机锁一项属性 +5%；只叠加到师父主动战斗，
    *    防守快照不烘入；徒弟换师父后加成跟到新师父，旧师父自然失效。 */
@@ -422,7 +455,7 @@ async function main() {
   assert.equal(fallbackFoe.masterAccountId, idB);
   db.run('DELETE FROM one_way_hidden_accounts WHERE account_id = ?', idC);
 
-  console.log('PASS 联机师徒：仅好友可收徒 / 拜师人机 / 打师父收徒 / 真人日供 10%+10% 且每人每日上限 1000+300 / 逐出 / 出师 / 徒弟加油 5% / 高等级徒弟关卡先上阵 / 隐身师徒不占名额且不泄露旧师父');
+  console.log('PASS 联机师徒：仅好友可收徒 / 拜师人机 / 日供逐人和每日合计上限 / 逐出 / 出师 / 徒弟加油 / 隐身师徒');
 }
 
 main().then(() => { cleanup(); }, (e) => { console.error(e); cleanup(); process.exitCode = 1; });

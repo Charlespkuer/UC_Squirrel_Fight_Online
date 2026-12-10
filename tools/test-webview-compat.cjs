@@ -83,6 +83,21 @@ function pngAlphaBounds(rel) {
 
 console.log('老 WebView 兼容');
 
+test('客户端脚本不使用 iOS 13.3 不支持的可选链或空值合并语法', () => {
+  const files = [];
+  function collect(dir) {
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      const name = path.join(dir, item.name);
+      if (item.isDirectory()) collect(name);
+      else if (item.name.endsWith('.js')) files.push(name);
+    }
+  }
+  collect(path.join(ROOT, 'js'));
+  const errors = files.filter(file => /\?\.(?!\d)|\?\?/.test(fs.readFileSync(file, 'utf8')))
+    .map(file => path.relative(ROOT, file));
+  assert.deepEqual(errors, [], '旧版 Safari 无法解析的脚本');
+});
+
 test('CSS 的 inset 都有 top/right/bottom/left 长写回退（Chromium <87 整层塌成 0×0）', () => {
   const declRe = /(^|[;{\n]\s*)inset\s*:\s*([^;}]+)(;?)/g;
   const valueRe = /^-?\d+(?:\.\d+)?(?:px|%)?(?:\s+-?\d+(?:\.\d+)?(?:px|%)?){0,3}$/;

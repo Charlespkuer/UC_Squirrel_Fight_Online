@@ -377,8 +377,10 @@
   const PET_GRADE_COST = { 2: 50, 3: 100, 4: 200, 5: 500 };
 
   // 每位真人徒弟的每日日供上限；服务端结算与客户端展示共用这一份。
-  const APPRENTICE_TRIBUTE_EXP_CAP = 1000;
+  const APPRENTICE_TRIBUTE_EXP_CAP = 800;
   const APPRENTICE_TRIBUTE_GOLD_CAP = 300;
+  const APPRENTICE_TRIBUTE_TOTAL_EXP_CAP = 1500;
+  const APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP = 600;
 
   const NEW_PLAYER = {
     name: '', level: 1, exp: 0, power: 5, agility: 5, speed: 4, maxHp: 40,
@@ -454,6 +456,22 @@
     Object.freeze({ id: 7, pills: 1, superChance: LOTTERY_SUPER_PILL_CHANCE, label: '随机药丸 ×1' }),
     Object.freeze({ id: 36, count: 2, label: '英雄帖 ×2' }),
   ]);
+  const LOTTERY_ROTATION = Object.freeze([
+    Object.freeze({ id: 36, count: 2, label: '英雄帖 ×2' }),
+    Object.freeze({ id: 39, count: 2, label: '勇气徽章 ×2' }),
+    Object.freeze({ id: 82, count: 2, label: '召唤证 ×2' }),
+  ]);
+  function lotteryPrizesForDate(date) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ''));
+    if (!match) throw new Error('抽奖日期无效');
+    const day = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    if (new Date(day).toISOString().slice(0, 10) !== date) throw new Error('抽奖日期无效');
+    const offset = Math.floor((day - Date.UTC(2026, 11, 10)) / 86400000);
+    const index = ((offset % LOTTERY_ROTATION.length) + LOTTERY_ROTATION.length) % LOTTERY_ROTATION.length;
+    const table = LOTTERY_PRIZES.slice();
+    table[9] = LOTTERY_ROTATION[index];
+    return table;
+  }
 
 
   const LEVEL_GIFT_SMALL = [21, 22, 1, 2, 3, 4, 5, 7];
@@ -1179,7 +1197,7 @@
     ARENA_EXP, ARENA_HATCH, ARENA_FRAGMENT_SHARDS, ARENA_ENTRY_COST,
     trueLevel, trueSkillValue, trueSkillStep, trueSkillRow, TRUE_SKILL_TABLE, TRUE_SKILL_5, TRUE_SKILL_MAX, TRUE_WEAPON_BONUS, trueWeaponBonus, TRUE_WEAPON_GLOW, trueWeaponGlow,
     WEAPON_MEDIAN_BASE, weaponMedianBase,
-    stageTargetLevel, stagePlayerStat, stagePlayerHp, stageTypeScale, CHALLENGE_DAILY_STAT_STEP, challengeDailyMul, challengeDailyScale, stageFoe, STAGE_FRAGMENT, STAGE_FRAGMENT_MUL, stageFragmentChance, stageChallengeFragmentChance, stageFragmentCount, BLUE_SHARD_DROP_MUL, stageNpcHp, stageNpcExp, stageNpcStats, AI_NAMES, NEW_PLAYER, APPRENTICE_TRIBUTE_EXP_CAP, APPRENTICE_TRIBUTE_GOLD_CAP, ARENA_TITLES, NORMAL_PILLS, SUPER_PILLS, LOTTERY_SUPER_PILL_CHANCE, LOTTERY_PRICE, LOTTERY_PRIZES, GEAR_BASE, GEAR_BASE_ATTR, BLACK_GEAR_SETS, RARE_GEAR_SET_IDS, REGULAR_BLACK_SET_IDS, BLACK_SHARD_SET, BLACK_CARD_ID, BLACK_BOX_ID, registerBlackGear, registerHiddenGear, applyPropRemarkFixes, CONVERT_SHARD_ID, CONVERT_SHARD_NAME, CONVERT_SHARD_COST, CONVERT_FRUIT_ID, CONVERT_PILLS, registerLadderShard, EXTRA_RANK_GOODS, registerRankGoods, LEVEL_GIFT_SMALL, LEVEL_GIFT_BIG, LEVEL_GIFT_RARE, levelGift, GIFT_PACK_BOOST, giftPackPrize,
+    stageTargetLevel, stagePlayerStat, stagePlayerHp, stageTypeScale, CHALLENGE_DAILY_STAT_STEP, challengeDailyMul, challengeDailyScale, stageFoe, STAGE_FRAGMENT, STAGE_FRAGMENT_MUL, stageFragmentChance, stageChallengeFragmentChance, stageFragmentCount, BLUE_SHARD_DROP_MUL, stageNpcHp, stageNpcExp, stageNpcStats, AI_NAMES, NEW_PLAYER, APPRENTICE_TRIBUTE_EXP_CAP, APPRENTICE_TRIBUTE_GOLD_CAP, APPRENTICE_TRIBUTE_TOTAL_EXP_CAP, APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP, ARENA_TITLES, NORMAL_PILLS, SUPER_PILLS, LOTTERY_SUPER_PILL_CHANCE, LOTTERY_PRICE, LOTTERY_PRIZES, LOTTERY_ROTATION, lotteryPrizesForDate, GEAR_BASE, GEAR_BASE_ATTR, BLACK_GEAR_SETS, RARE_GEAR_SET_IDS, REGULAR_BLACK_SET_IDS, BLACK_SHARD_SET, BLACK_CARD_ID, BLACK_BOX_ID, registerBlackGear, registerHiddenGear, applyPropRemarkFixes, CONVERT_SHARD_ID, CONVERT_SHARD_NAME, CONVERT_SHARD_COST, CONVERT_FRUIT_ID, CONVERT_PILLS, registerLadderShard, EXTRA_RANK_GOODS, registerRankGoods, LEVEL_GIFT_SMALL, LEVEL_GIFT_BIG, LEVEL_GIFT_RARE, levelGift, GIFT_PACK_BOOST, giftPackPrize,
     PETS, PET_SKILLS, PET_SKILL_RULES, petSkillValue, petSkillTrigger, petSkillInfo, PET_GRADE_EXP, PET_GRADE_COST,
     CAMPAIGN_TICKET_ID, registerCampaignTicket };
 })();

@@ -306,6 +306,21 @@
     return 'rgb(' + Math.round(r / n) + ',' + Math.round(g / n) + ',' + Math.round(b / n) + ')';
   }
 
+  // A zero-scale Flash gradient collapses to its final pad color; SVG engines disagree on singular matrices.
+  function collapsedGradient(f) {
+    if (!f || (f.tp !== 2 && f.tp !== 3) || (f.spreadMethod && f.spreadMethod !== 'pad')) return null;
+    const m = /^matrix\(([^)]*)\)$/.exec(String(f.gradientTransform || '').trim());
+    if (!m) return null;
+    const a = m[1].split(/[\s,]+/).map(Number);
+    if (a.length !== 6 || !a.every(Number.isFinite) || a.slice(0, 4).some(v => v !== 0)) return null;
+    const stops = f.sp || [];
+    const last = stops[stops.length - 1];
+    if (!last || !parseSolidColor(last['stop-color'])) return null;
+    const opacity = (f['fill-opacity'] === undefined ? 1 : Number(f['fill-opacity'])) *
+      (last['stop-opacity'] === undefined ? 1 : Number(last['stop-opacity']));
+    return Number.isFinite(opacity) ? { color: last['stop-color'], opacity } : null;
+  }
+
   function gradientNode(kind, spec, id) {
     const g = el(kind === 3 ? 'radialGradient' : 'linearGradient', { id });
     spec = bakeGradientTransform(kind, spec);
@@ -354,19 +369,25 @@
             path.setAttribute('fill', f.c || '#000000');
             if (f['fill-opacity'] !== undefined) path.setAttribute('fill-opacity', f['fill-opacity']);
           } else {
-            const id = 'f' + tag.id + ':' + seg.fi;
-            const solid = solidOfGradient(f);
-            if (solid) {
-              const fb = el('path', { d: seg.da, fill: solid });
-              if (f['fill-opacity'] !== undefined) fb.setAttribute('fill-opacity', f['fill-opacity']);
-              g.appendChild(fb);
+            const collapsed = collapsedGradient(f);
+            if (collapsed) {
+              path.setAttribute('fill', collapsed.color);
+              if (collapsed.opacity !== 1) path.setAttribute('fill-opacity', collapsed.opacity);
+            } else {
+              const id = 'f' + tag.id + ':' + seg.fi;
+              const solid = solidOfGradient(f);
+              if (solid) {
+                const fb = el('path', { d: seg.da, fill: solid });
+                if (f['fill-opacity'] !== undefined) fb.setAttribute('fill-opacity', f['fill-opacity']);
+                g.appendChild(fb);
+              }
+              if (!hasDef(rootDefs, id)) {
+                addDef(rootDefs, id, f.tp === 3
+                  ? gradientNode(3, f, id)
+                  : f.tp === 2 ? gradientNode(2, f, id) : patternNode(f, id));
+              }
+              path.setAttribute('fill', 'url(#' + id + ')');
             }
-            if (!hasDef(rootDefs, id)) {
-              addDef(rootDefs, id, f.tp === 3
-                ? gradientNode(3, f, id)
-                : f.tp === 2 ? gradientNode(2, f, id) : patternNode(f, id));
-            }
-            path.setAttribute('fill', 'url(#' + id + ')');
           }
         }
       }
@@ -375,11 +396,17 @@
         if (l) {
           for (const k in l) if (typeof l[k] !== 'object') path.setAttribute(k, l[k]);
           if (l.fi) {
+            const solid = collapsedGradient(l.fi);
             const id = 'l' + tag.id + ':' + seg.ln;
-            if (!hasDef(rootDefs, id)) {
-              addDef(rootDefs, id, l.fi.tp === 3 ? gradientNode(3, l.fi, id) : gradientNode(2, l.fi, id));
+            if (solid) {
+              path.setAttribute('stroke', solid.color);
+              if (solid.opacity !== 1) path.setAttribute('stroke-opacity', solid.opacity);
+            } else {
+              if (!hasDef(rootDefs, id)) {
+                addDef(rootDefs, id, l.fi.tp === 3 ? gradientNode(3, l.fi, id) : gradientNode(2, l.fi, id));
+              }
+              path.setAttribute('stroke', 'url(#' + id + ')');
             }
-            path.setAttribute('stroke', 'url(#' + id + ')');
           }
           // ⚠ 只有这段本来就没有填充时才能写 fill:none。
           if (seg.fi === undefined || !(tag.Fs || [])[seg.fi]) path.setAttribute('fill', 'none');

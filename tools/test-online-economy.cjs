@@ -515,6 +515,34 @@ test('联机抽奖由 State 开奖：免费 → 抽奖卷 → 25 金松果', () 
   }
 });
 
+test('每日抽奖轮换按北京时间跨日，全服奖池和服务端开奖一致', () => {
+  const realNow = Date.now, realRandom = Math.random;
+  Math.random = () => 0.99;
+  try {
+    const cases = [
+      ['2026-12-09T16:00:00Z', '2026-12-10', 36],
+      ['2026-12-10T15:59:59Z', '2026-12-10', 36],
+      ['2026-12-10T16:00:00Z', '2026-12-11', 39],
+      ['2026-12-11T16:00:00Z', '2026-12-12', 82],
+      ['2026-12-12T16:00:00Z', '2026-12-13', 36],
+    ];
+    for (const [instant, day, id] of cases) {
+      Date.now = () => Date.parse(instant);
+      const table = GData.lotteryPrizesForDate(day);
+      assert.equal(table.length, 10);
+      assert.equal(table[9].id, id);
+      assert.equal(table[9].count, 2);
+      for (let player = 0; player < 2; player++) {
+        const save = freshSave({ lotteryDate: '', lotteryFree: 1, props: {} });
+        const out = State.lotteryDraw(1);
+        assert.equal(out.lotteryDay, day);
+        assert.equal(out.draws[0].icon, id);
+        assert.equal(Number(save.props[id]), 2);
+      }
+    }
+  } finally { Date.now = realNow; Math.random = realRandom; }
+});
+
 test('联机抽奖的 5% 升格高级药丸：超级经验丸(44) 真的进背包', () => {
   /* 固定随机流：0.85 选中第 9 格「随机药丸」→ 0.01 < 5% 升格 → 0.99 落到高级药丸表最后一个（44）。 */
   const realRandom = Math.random;

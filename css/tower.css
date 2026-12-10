@@ -1040,12 +1040,12 @@ ul.settle-calc li.total b { font-size: 22px; }
 .endless-summary .summary-body::-webkit-scrollbar { width: 7px; }
 .endless-summary .summary-body::-webkit-scrollbar-track { background: #f2e7ca; border-radius: 8px; }
 .endless-summary .summary-body::-webkit-scrollbar-thumb { background: #c4aa76; border-radius: 8px; }
-.endless-summary .summary-progress { margin: 10px 0 4px; padding: 12px 14px; border: 1px solid #cfa75f; border-radius: 12px; background: linear-gradient(110deg,#6f512e,#94703a); color: #fff4d6; box-shadow: inset 0 1px #ffffff40; }
-.endless-summary .summary-progress-head, .endless-summary .summary-progress-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-.endless-summary .summary-progress-head strong { margin-right: auto; font: bold 25px/1 Georgia,serif; font-variant-numeric: tabular-nums; color: #fff9df; }
-.endless-summary .summary-progress-head b, .endless-summary .summary-progress-caption b { color: #ffe28a; }
-.endless-summary .summary-progress-track { height: 9px; overflow: hidden; margin: 9px 0 7px; border-radius: 6px; background: #3e3022; box-shadow: inset 0 1px 3px #0006; }
-.endless-summary .summary-progress-track i { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg,#c58d2c,#ffe888); box-shadow: 0 0 8px #ffdc78; }
+.tower-score-dialog .summary-progress { margin: 10px 0 4px; padding: 12px 14px; border: 1px solid #cfa75f; border-radius: 12px; background: linear-gradient(110deg,#6f512e,#94703a); color: #fff4d6; box-shadow: inset 0 1px #ffffff40; }
+.tower-score-dialog .summary-progress-head, .tower-score-dialog .summary-progress-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.tower-score-dialog .summary-progress-head strong { margin-right: auto; font: bold 25px/1 Georgia,serif; font-variant-numeric: tabular-nums; color: #fff9df; }
+.tower-score-dialog .summary-progress-head b, .tower-score-dialog .summary-progress-caption b { color: #ffe28a; }
+.tower-score-dialog .summary-progress-track { height: 9px; overflow: hidden; margin: 9px 0 7px; border-radius: 6px; background: #3e3022; box-shadow: inset 0 1px 3px #0006; }
+.tower-score-dialog .summary-progress-track i { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg,#c58d2c,#ffe888); box-shadow: 0 0 8px #ffdc78; }
 .endless-summary .summary-buff-totals,
 .endless-summary .summary-notes { color: #9b8059; font-size: 12px; line-height: 1.5; }
 .endless-summary .summary-buff-totals { margin: 6px 0 0; }

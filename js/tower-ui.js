@@ -76,6 +76,7 @@
   let pendingMilestone = null;
   // 当前正在显示的「无尽塔本局战报」对象：联机奖励异步回包后只刷新这一页。
   let activeSummary = null;
+  let scoreLobby = null, scoreNoticeOpen = null;
   // 上一场失利的「重新挑战 / 放弃本局」窗是不是已经开着：openEndless 会被多次调用，
   // 不能让同一个必选窗叠出两层（它没有关闭叉，只能二选一）。
   let retryOfferOpen = false;
@@ -2728,6 +2729,7 @@
   function openEndless(opts) {
     setTowerOrigin(opts);
     activeSummary = null;
+    scoreLobby = null;
     // 这一屏会整页重画 #ui，已经挂着的献祭 / 活性弹层会随 DOM 一起消失。
     // 开关必须同步复位：否则页面末尾的 `bladeOfferVisible()` 仍为 true，
     if (bladeOfferOpen) { bladeOfferOpen = false; bladeOfferEl = null; }
@@ -3047,6 +3049,10 @@
         { label: '继续冲塔', cls: 'gold' },
       ], { small: true });
     });
+    if (ONLINE && !info.run) {
+      scoreLobby = p;
+      showPendingScoreNotice();
+    }
   }
 
   function beginEndlessRun(opts) {
@@ -4191,10 +4197,10 @@
       ruleset: summary.ruleset,
     }).then((result) => {
       applyOnlineClaim(summary, result);
-      summary.playScoreAnimation = true;
       persistOnlineClaim(summary);
       syncTickets();
       if (summaryPageActive(summary)) openEndlessSummary(summary);
+      showPendingScoreNotice();
       if (onlineTicketNumber(result && result.granted) > 0) {
         runToast('获得 ' + onlineTicketNumber(result.granted) + ' 张抽奖卷' +
           '（累计 ' + onlineTicketNumber(result.weekUsed) + '/' + (onlineTicketNumber(result.weekCap) || 10) + '）');
@@ -4212,12 +4218,12 @@
     if (!ONLINE || !result || !result.runId) return;
     const summary = activeSummary && String(activeSummary.id) === String(result.runId)
       ? activeSummary : Tower.endlessInfo().lastSummary;
-    if (!summary || String(summary.id) !== String(result.runId) || summary.onlineClaimDone) return;
+    if (!summary || String(summary.id) !== String(result.runId) || summary.onlineClaimDone) { showPendingScoreNotice(); return; }
     applyOnlineClaim(summary, result);
-    summary.playScoreAnimation = true;
     persistOnlineClaim(summary);
     syncTickets();
     if (summaryPageActive(summary)) openEndlessSummary(summary);
+    showPendingScoreNotice();
     if (onlineTicketNumber(result.granted) > 0) {
       runToast('无尽塔奖励补发：+' + onlineTicketNumber(result.granted) + ' 张抽奖卷');
     }
@@ -4243,16 +4249,21 @@
       '</strong>' + (note ? '<small>' + esc(note) + '</small>' : '') + '</div>';
   }
   function animateScoreProgress(root, summary) {
-    const panel = root.querySelector('.summary-progress');
+    const panel = root && root.querySelector ? root.querySelector('.summary-progress') : null;
     if (!panel) return;
     const before = onlineTicketNumber(summary.scoreBefore), total = onlineTicketNumber(summary.scoreTotal);
     const value = panel.querySelector('[data-progress-value]');
     const levels = panel.querySelector('[data-progress-levels]');
     const bar = panel.querySelector('[data-progress-fill]');
+    const remainder = panel.querySelector('[data-progress-remainder]');
+    const track = panel.querySelector('[data-progress-track]');
+    if (!value || !levels || !bar) return;
     const paint = (score) => {
       value.textContent = summaryNumber(score);
       levels.textContent = '+' + (Math.floor(score / 1000) - Math.floor(before / 1000));
       bar.style.width = (score % 1000) / 10 + '%';
+      if (remainder) remainder.textContent = summaryNumber(score % 1000) + ' / 1,000';
+      if (track) track.setAttribute('aria-valuenow', String(score % 1000));
     };
     const play = summary.playScoreAnimation === true;
     summary.playScoreAnimation = false;
@@ -4267,6 +4278,32 @@
       if (t < 1) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+  }
+  function showPendingScoreNotice() {
+    if (!ONLINE || !scoreLobby || scoreLobby.isConnected === false || !window.TowerOnline ||
+        !TowerOnline.pendingScoreNotices || !TowerOnline.dismissScoreNotice) return;
+    if (scoreNoticeOpen && scoreNoticeOpen.isConnected !== false) return;
+    if (Tower.endlessInfo().run) return;
+    const notice = TowerOnline.pendingScoreNotices()[0];
+    if (!notice) return;
+    const owner = window.TowerLocal && TowerLocal.key;
+    const body = '<div class="tower-score-dialog"><section class="summary-progress" aria-label="累计积分结算">' +
+      '<div class="summary-progress-head"><span>累计积分</span><strong data-progress-value>' + summaryNumber(notice.scoreBefore) +
+      '</strong><span>千分档 <b data-progress-levels>+0</b></span></div>' +
+      '<div class="summary-progress-track" data-progress-track role="progressbar" aria-label="距离下一张抽奖卷的积分" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="' + (notice.scoreBefore % 1000) + '"><i data-progress-fill></i></div>' +
+      '<div class="summary-progress-caption"><span>每 1,000 积分可兑换 1 张</span><b data-progress-remainder>' + summaryNumber(notice.scoreBefore % 1000) + ' / 1,000</b></div>' +
+      '<div class="summary-progress-caption"><span>本次计入 +' + summaryNumber(notice.scoreTotal - notice.scoreBefore) +
+      ' 分</span><b>实际获得 ' + summaryNumber(notice.granted) + ' 张抽奖卷</b></div></section>' +
+      (notice.mintBonus ? '<p>本局铸币超过 10 枚，额外获得 1 张的兑换资格，实际到账受额度限制。</p>' : '') +
+      (notice.capped ? '<p>本次受到累计领取额度限制，未领取的积分兑换资格会保留。</p>' : '') + '</div>';
+    const m = modal('积分兑换抽奖卷', body, [{ label: '确定', cls: 'gold', run: () => {
+      scoreNoticeOpen = null;
+      if (!owner || (window.TowerLocal && TowerLocal.key === owner)) TowerOnline.dismissScoreNotice(notice.runId);
+      showPendingScoreNotice();
+    } }], { small: true, locked: true });
+    if (!m || !m.element) return;
+    scoreNoticeOpen = m.element;
+    animateScoreProgress(m.element, Object.assign({}, notice, { playScoreAnimation: true }));
   }
   function openEndlessSummary(summary) {
     if (!summary) { openEndless(); return; }
@@ -4365,8 +4402,7 @@
       '<p class="summary-subtitle">' + esc(subtitle) + '</p><span class="summary-mode">' + mode + '</span></header>' +
       '<div class="summary-score"><span>本局总分</span><strong>' + summaryNumber(summary.score) + '</strong>' +
       '<small>' + (settled ? '本次攀登的最终得分' : '截至本次百层胜利的累计得分') + '</small></div>' +
-      '<div class="summary-body">' + (ONLINE && settled && onlineClaimState === 'done' && summary.scoreBefore != null && summary.scoreTotal != null
-        ? '<section class="summary-progress" aria-label="累计积分结算"><div class="summary-progress-head"><span>累计积分</span><strong data-progress-value>' + summaryNumber(summary.scoreTotal) + '</strong><span>千分档 <b data-progress-levels>+' + summaryNumber(summary.layerTickets) + '</b></span></div><div class="summary-progress-track"><i data-progress-fill></i></div><div class="summary-progress-caption"><span>本局 +' + summaryNumber(summary.score) + ' 分</span><b>实际获得 ' + summaryNumber(summary.tickets) + ' 张抽奖卷</b></div></section>' : '') +
+      '<div class="summary-body">' +
       '<section class="summary-section"><h3 class="summary-section-heading">增益足迹<small>' +
       (summary.complete === false ? '已记录 ' : '共 ') + summaryNumber(buffs.length) + ' 种 · ' + summaryNumber(summary.buffCount) + ' 份</small></h3>' +
       (buffRows ? '<ul class="summary-buffs">' + buffRows + '</ul>' : '<p class="summary-empty">' +
@@ -4390,7 +4426,6 @@
       ? { cls: 'tower-board', noTabs: true, noFooter: true, pageClass: 'classic-tower', above: classicTowerBar() }
       : { cls: 'tower-board' });
     if (ct) applyClassicTowerBg(p, 'endless', layer);
-    animateScoreProgress(p, summary);
     back(p, towerBack, ct ? (ONLINE ? '返回村庄' : '返回征战') : '返回');
     bindTips(p);
     on(p, 'summary-lobby', () => openEndless());

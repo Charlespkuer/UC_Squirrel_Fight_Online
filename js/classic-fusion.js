@@ -177,7 +177,7 @@
       if (focus) {
         const target = focus.key ? [...board.querySelectorAll('[data-fusion-gear]')].find((button) => button.dataset.fusionGear === focus.key) : action(focus.action);
         if (target && !target.disabled) target.focus({ preventScroll: true });
-        else board.querySelector('[data-fusion-gear]:not(:disabled)')?.focus({ preventScroll: true });
+        else { const next = board.querySelector('[data-fusion-gear]:not(:disabled)'); if (next) next.focus({ preventScroll: true }); }
       }
     }
 

@@ -19,16 +19,10 @@ const assert = require('node:assert/strict');
 const ROOT = path.resolve(__dirname, '..');
 let pass = 0;
 const failures = [];
+const tests = [];
 
 function test(name, fn) {
-  try {
-    fn();
-    pass++;
-    console.log('PASS ' + name);
-  } catch (e) {
-    failures.push({ name, error: e });
-    console.log('FAIL ' + name + ' — ' + (e && e.message));
-  }
+  tests.push({ name, fn });
 }
 
 function read(file) {
@@ -36,8 +30,8 @@ function read(file) {
 }
 
 /** 最小联机环境：只把塔真正用到的脚本装进来。 */
-function boot() {
-  const store = new Map();
+function boot(existingStore) {
+  const store = existingStore || new Map();
   const c = {
     console,
     Date,
@@ -374,8 +368,88 @@ test('联机每日抽奖：十连抽恢复，服务端按 10 次开奖并逐次�
   assert.ok(!/ONLINE \? '' : button/.test(extras), '十连抽按钮不能只给单机');
 });
 
-if (failures.length) {
-  console.error('\n' + failures.length + ' 项失败');
-  process.exit(1);
-}
-console.log('\n联机无尽塔回归：' + pass + ' 通过 / 0 失败');
+test('结算回大厅展示积分弹窗，延迟回包、重载和重复领取不丢失或重复展示', async () => {
+  const store = new Map(), c = boot(store);
+  start(c);
+  let resolveClaim, runId, currentPage = null;
+  const dialogs = [], frames = [];
+  c.requestAnimationFrame = fn => { frames.push(fn); };
+  c.Online.ready = true;
+  c.Online.actions = { claimEndlessTower: { args: ['int', 'int', 'str', 'bool', 'object'] } };
+  c.Online.call = (_name, _layer, _mint, id) => {
+    runId = id;
+    return new Promise(resolve => { resolveClaim = resolve; });
+  };
+  c.TowerPlot = { showing: () => false, pending: () => null, takeFadeIn: () => false,
+    modeButtonHtml: () => '', afterRender() {}, setMainOpener() {} };
+  const button = (label, action) => '<button data-action="' + action + '">' + label + '</button>';
+  c.UI.classic = {
+    btn: button, icon: () => '', home() {}, toast() {},
+    page(_group, _active, html) {
+      if (currentPage) currentPage.isConnected = false;
+      const nodes = new Map();
+      for (const match of html.matchAll(/data-action="([^"]+)"/g)) nodes.set(match[1], { onclick: null, style: {} });
+      currentPage = { isConnected: true, html, style: { setProperty() {} },
+        querySelector: sel => { const m = /^\[data-action="([^"]+)"\]$/.exec(sel); return m ? nodes.get(m[1]) || null : null; },
+        querySelectorAll: () => [] };
+      return currentPage;
+    },
+    modal(title, html, buttons) {
+      const fields = {};
+      for (const key of ['value', 'levels', 'fill', 'remainder', 'track']) fields[key] = { textContent: '', style: {}, setAttribute(k, v) { this[k] = v; } };
+      const panel = { isConnected: true, querySelector: sel => fields[(/data-progress-([a-z]+)/.exec(sel) || [])[1]] || null };
+      const element = { isConnected: true, querySelector: sel => sel === '.summary-progress' ? panel : null, querySelectorAll: () => [] };
+      const dialog = { title, html, buttons, element, panel, fields }; dialogs.push(dialog);
+      return { element, close: () => { element.isConnected = false; panel.isConnected = false; } };
+    },
+  };
+  c.document.querySelector = sel => sel === '.endless-summary' && currentPage && currentPage.isConnected && currentPage.html.includes('endless-summary') ? {} : null;
+  vm.runInContext(read('js/tower-ui.js'), c, { filename: 'js/tower-ui.js' });
+  c.TowerUI.openEndless();
+  currentPage.querySelector('[data-action="abandon"]').onclick();
+  dialogs.at(-1).buttons.find(x => x.label === '放弃').run();
+  assert.ok(runId, '结算时提交服务端');
+  currentPage.querySelector('[data-action="summary-lobby"]').onclick();
+  assert.equal(dialogs.filter(x => x.title === '积分兑换抽奖卷').length, 0, '等待服务端时不凭预估数发奖励');
+  const result = { ok: true, runId, scoreBefore: 999, scoreTotal: 1001, scoreTickets: 1, granted: 1, weekUsed: 1, weekCap: 30 };
+  resolveClaim(result);
+  await new Promise(resolve => setImmediate(resolve));
+  const popup = dialogs.at(-1);
+  assert.equal(popup.title, '积分兑换抽奖卷', '迟到结果在大厅弹出');
+  assert.equal(frames.length, 1, '显示后开始进度动画');
+  frames.shift()(0);
+  assert.equal(popup.fields.value.textContent, '999');
+  assert.equal(popup.fields.fill.style.width, '99.9%');
+  frames.shift()(1800);
+  assert.equal(popup.fields.value.textContent, '1,001');
+  assert.equal(popup.fields.levels.textContent, '+1');
+  assert.equal(popup.fields.remainder.textContent, '1 / 1,000');
+  assert.equal(popup.fields.fill.style.width, '0.1%');
+  const restored = boot(store);
+  assert.equal(restored.TowerOnline.pendingScoreNotices().length, 1, '确认前重载仍可展示');
+  popup.element.isConnected = false;
+  popup.buttons[0].run();
+  assert.equal(c.TowerOnline.pendingScoreNotices().length, 0, '确认后不重复展示');
+  c.Online.call = async () => Object.assign({}, result, { duplicate: true });
+  await c.TowerOnline.claimRun({ id: runId, layer: 1, mint: 0, score: 2, ruleset: 'default' });
+  assert.equal(c.TowerOnline.pendingScoreNotices().length, 0, '幂等重试不会重新弹窗');
+  let account = 'tower-test-account', late;
+  c.Net.account = () => ({ accountId: account });
+  c.Online.call = () => new Promise(resolve => { late = resolve; });
+  const pending = c.TowerOnline.claimRun({ id: 'late-run', layer: 1, mint: 0, score: 2, ruleset: 'default' });
+  account = 'different-account';
+  late(Object.assign({}, result, { runId: 'late-run' }));
+  await pending;
+  assert.equal(c.TowerOnline.pendingScoreNotices().length, 0, '切换账号后不能出现旧账号的弹窗');
+  account = 'tower-test-account';
+  assert.ok(c.TowerOnline.pendingClaims().some(x => x.id === 'late-run'), '旧账号保留补领队列');
+});
+
+(async () => {
+  for (const { name, fn } of tests) {
+    try { await fn(); pass++; console.log('PASS ' + name); }
+    catch (e) { failures.push({ name, error: e }); console.error('FAIL ' + name + ' — ' + (e && e.stack || e)); }
+  }
+  if (failures.length) { console.error('\n' + failures.length + ' 项失败'); process.exitCode = 1; }
+  console.log('\n联机无尽塔回归：' + pass + ' 通过 / ' + failures.length + ' 失败');
+})();

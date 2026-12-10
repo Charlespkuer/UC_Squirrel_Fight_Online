@@ -11,7 +11,7 @@
   const Net = window.Net || null;
   const Online = window.Online || null;
 
-  let data = { tower: null, endless: null, claims: [] };
+  let data = { tower: null, endless: null, claims: [], scoreNotices: [], seenScoreNotices: [] };
   let key = '';
   let timer = 0;
   let attachedTo = null;
@@ -53,12 +53,22 @@
     return claim;
   }
 
+  function cleanScoreNotice(raw) {
+    if (!plain(raw) || !raw.runId || raw.scoreBefore == null || raw.scoreTotal == null) return null;
+    const before = claimNumber(raw.scoreBefore), total = claimNumber(raw.scoreTotal);
+    if (total < before) return null;
+    return { runId: String(raw.runId).slice(0, 64), scoreBefore: before, scoreTotal: total,
+      scoreTickets: claimNumber(raw.scoreTickets), granted: claimNumber(raw.granted),
+      mintBonus: claimNumber(raw.mintBonus), weekUsed: claimNumber(raw.weekUsed),
+      weekCap: claimNumber(raw.weekCap), capped: raw.capped === true };
+  }
+
   function read(keyName) {
     try {
       const raw = localStorage.getItem(keyName);
-      if (!raw) return { tower: null, endless: null, claims: [] };
+      if (!raw) return { tower: null, endless: null, claims: [], scoreNotices: [], seenScoreNotices: [] };
       const box = JSON.parse(raw);
-      if (!plain(box)) return { tower: null, endless: null, claims: [] };
+      if (!plain(box)) return { tower: null, endless: null, claims: [], scoreNotices: [], seenScoreNotices: [] };
       const clean = (run) => {
         // 否则关页面 / 杀进程时留下的 attempt 会让下一次「继续战斗」永远被挡住。
         if (run && typeof run === 'object' && run.run && typeof run.run === 'object') delete run.run.attempt;
@@ -68,13 +78,16 @@
         tower: plain(box.tower) ? clean(box.tower) : null,
         endless: plain(box.endless) ? clean(box.endless) : null,
         claims: (Array.isArray(box.claims) ? box.claims : []).map(cleanClaim).filter(Boolean).slice(-MAX_CLAIMS),
+        scoreNotices: (Array.isArray(box.scoreNotices) ? box.scoreNotices : []).map(cleanScoreNotice).filter(Boolean).slice(-MAX_CLAIMS),
+        seenScoreNotices: (Array.isArray(box.seenScoreNotices) ? box.seenScoreNotices : []).filter(x => typeof x === 'string').slice(-MAX_CLAIMS),
       };
-    } catch (e) { return { tower: null, endless: null, claims: [] }; }
+    } catch (e) { return { tower: null, endless: null, claims: [], scoreNotices: [], seenScoreNotices: [] }; }
   }
 
   function write() {
     try {
-      const box = { v: VERSION, savedAt: Date.now(), tower: data.tower, endless: data.endless, claims: data.claims || [] };
+      const box = { v: VERSION, savedAt: Date.now(), tower: data.tower, endless: data.endless, claims: data.claims || [],
+        scoreNotices: data.scoreNotices || [], seenScoreNotices: data.seenScoreNotices || [] };
       localStorage.setItem(key, JSON.stringify(box));
     } catch (e) {
 
@@ -135,7 +148,7 @@
   function save() { refreshAccount(); schedule(); }
 
   function reset() {
-    data = { tower: null, endless: null, claims: [] };
+    data = { tower: null, endless: null, claims: [], scoreNotices: [], seenScoreNotices: [] };
     flush();
   }
 
@@ -177,6 +190,28 @@
     return (Array.isArray(data.claims) ? data.claims : []).map((x) => Object.assign({}, x));
   }
 
+  function pendingScoreNotices() {
+    refreshAccount();
+    return (data.scoreNotices || []).map(x => Object.assign({}, x));
+  }
+  function queueScoreNotice(result) {
+    const notice = cleanScoreNotice(result);
+    if (!notice || data.seenScoreNotices.includes(notice.runId) || data.scoreNotices.some(x => x.runId === notice.runId)) return;
+    data.scoreNotices.push(notice);
+    if (data.scoreNotices.length > MAX_CLAIMS) data.scoreNotices.shift();
+  }
+  function dismissScoreNotice(id) {
+    refreshAccount();
+    const runId = String(id || '');
+    const index = data.scoreNotices.findIndex(x => x.runId === runId);
+    if (index < 0) return false;
+    data.scoreNotices.splice(index, 1);
+    data.seenScoreNotices.push(runId);
+    if (data.seenScoreNotices.length > MAX_CLAIMS) data.seenScoreNotices.shift();
+    flush();
+    return true;
+  }
+
   function emitClaim(result) {
     if (!result) return;
     try {
@@ -213,7 +248,12 @@
           : await Online.call(CLAIM_ACTION, claim.layer, claim.mint, claim.id);
         // 请求期间切了账号：旧账号的队列已在 refreshAccount 时 flush，
         // 这里不能再动新账号的 data。
-        if (loadedKey === owner) dropClaim(claim.id);
+        refreshAccount();
+        if (loadedKey === owner) {
+          queueScoreNotice(result);
+          dropClaim(claim.id);
+          flush();
+        }
         return result || {};
       } catch (e) {
         if (permanentClaimError(e) && loadedKey === owner) dropClaim(claim.id);
@@ -258,7 +298,7 @@
     noRewards: false,
   });
   // 界面侧只认这个窄接口（领奖 / 补发 / 查看队列），不碰本机对局存档。
-  window.TowerOnline = Object.freeze({ claimRun, retryClaims, queueClaim, dropClaim, pendingClaims });
+  window.TowerOnline = Object.freeze({ claimRun, retryClaims, queueClaim, dropClaim, pendingClaims, pendingScoreNotices, dismissScoreNotice });
 
   if (Online && typeof Online.on === 'function') {
     const onAccount = () => { refreshAccount(); attach(); };

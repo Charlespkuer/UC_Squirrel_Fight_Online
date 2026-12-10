@@ -139,13 +139,35 @@ def names(version):
             f"squirrel_fight_online_{version}_ios_legacy_unsigned.ipa"]
 
 
+def parse_version(value):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", value):
+        raise RuntimeError(f"版本号无效 {value}，必须是无前导零的三段数字")
+    version = tuple(map(int, value.split(".")))
+    major, minor, patch = version
+    code = major * 1000000 + minor * 1000 + patch
+    if minor > 999 or patch > 999 or not 0 < code <= 4194303:
+        raise RuntimeError(f"版本号 {value} 超出 Android / iOS 构建号的安全范围")
+    return version
+
+
 def next_version(old):
-    if not re.fullmatch(r"\d+\.\d+\.\d+", old):
-        raise RuntimeError(f"无法递增版本号 {old}")
-    version = tuple(map(int, old.split(".")))
+    version = parse_version(old)
     if version[2] >= 999:
         raise RuntimeError("补丁号已达 999，请先调整版本号，以免 Android versionCode 冲突")
-    return ".".join(map(str, (*version[:2], version[2] + 1)))
+    result = ".".join(map(str, (*version[:2], version[2] + 1)))
+    parse_version(result)
+    return result
+
+
+def resolve_min_version(old, version, current, requested=None):
+    if requested is None:
+        return version if current == old else current
+    minimum = parse_version(requested)
+    if minimum < parse_version(old):
+        raise RuntimeError(f"最低版本 {requested} 不能低于当前版本 {old}")
+    if minimum > parse_version(version):
+        raise RuntimeError(f"最低版本 {requested} 不能高于发布版本 {version}")
+    return requested
 
 
 def release_note(data, notes_file):
@@ -193,9 +215,11 @@ def bump(state):
     for rel in (TAURI, "src-tauri/package.json"):
         write_json(ROOT / rel, dict(json.loads(source(rel)), version=version))
     policy = json.loads(source("server/update.json"))
-    if policy.get("minVersion") == state["old"]:
-        policy["minVersion"] = version
-    write_json(ROOT / "server/update.json", dict(policy, releasedAt=date, notes=note))
+    minimum = state.get("minVersion")
+    if not minimum:
+        minimum = version if policy.get("minVersion") == state["old"] else policy.get("minVersion")
+    write_json(ROOT / "server/update.json",
+               dict(policy, minVersion=minimum, releasedAt=date, notes=note))
 
     for rel in ("src-tauri/Cargo.toml", "src-tauri/Cargo.lock"):
         content, count = re.subn(r'(?m)(^name = "ssdz-online"\nversion = ")[^"]+',
@@ -658,6 +682,7 @@ def main():
     parser.add_argument("--json", action="store_true", help="只在标准输出写一条 JSON 结果，进度写入标准错误")
     parser.add_argument("--expect-version", help="仅在目标版本匹配时继续，例如 1.0.105")
     parser.add_argument("--target-version", help="显式指定新版本，覆盖自动补丁号递增")
+    parser.add_argument("--min-version", help="显式指定最低可玩版本，低于它的客户端强制更新")
     parser.add_argument("--peer", default="mac", help="iOS 构建对端名称")
     parser.add_argument("--notes-file", type=Path, help="指定 UTF-8 版本说明，覆盖 nextNotes")
     args = parser.parse_args()
@@ -714,12 +739,11 @@ def execute(args, stack, report):
     else:
         manifest = read_json(ROOT / VERSION)
         old = manifest["version"]
+        old_parts = parse_version(old)
         if read_json(ROOT / TAURI)["version"] != old:
             raise RuntimeError("Tauri 与网页版本不一致")
         if args.target_version:
-            if not re.fullmatch(r"\d+\.\d+\.\d+", args.target_version):
-                raise RuntimeError(f"目标版本号无效 {args.target_version}")
-            if tuple(map(int, args.target_version.split("."))) <= tuple(map(int, old.split("."))):
+            if parse_version(args.target_version) <= old_parts:
                 raise RuntimeError(f"目标版本 {args.target_version} 必须高于当前版本 {old}")
         version = args.target_version or next_version(old)
         date = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
@@ -730,10 +754,19 @@ def execute(args, stack, report):
                 raise
             note = None
             blockers.append(str(exc))
+        current_min = str(read_json(ROOT / "server/update.json").get("minVersion") or "")
         state = dict(old=old, version=version, date=date, note=note,
+                     minVersion=resolve_min_version(old, version, current_min, args.min_version),
                      base=git("rev-parse", "HEAD"), peer=args.peer)
 
     version = state["version"]
+    current_min = str(read_json(ROOT / "server/update.json").get("minVersion") or "")
+    minimum = state.get("minVersion") or current_min
+    if parse_version(version) <= parse_version(state["old"]):
+        raise RuntimeError(f"目标版本 {version} 必须高于当前版本 {state['old']}")
+    if pending and args.min_version and args.min_version != state.get("minVersion"):
+        raise RuntimeError(f"已开始的发布最低版本为 {state.get('minVersion') or '未设置'}，"
+                           f"不能改为 {args.min_version}")
     if pending and args.target_version and args.target_version != version:
         raise RuntimeError(f"已有未完成的 {version}，不能改用目标版本 {args.target_version}")
     tag = "v" + version
@@ -741,6 +774,7 @@ def execute(args, stack, report):
     branch = git("branch", "--show-current")
     report.update(currentVersion=state["old"], targetVersion=version, tag=tag,
                   branch=branch, baseCommit=state["base"], peer=state["peer"], notes=state["note"],
+                  currentMinVersion=current_min, minVersion=minimum, forcedUpdate=minimum == version,
                   artifacts=names(version), pending=pending, releaseCommit=state.get("commit"),
                   deployed=bool(state.get("deployed")), changedPaths=sorted(dirty))
     if args.expect_version and args.expect_version != version:
@@ -753,6 +787,8 @@ def execute(args, stack, report):
             print(f"{state['old']} -> {version} | EXE / APK arm64 + x86_64 / IPA modern + legacy / Web")
             for name in report["artifacts"]:
                 print(name)
+            print(f"最低版本 {current_min or '未设置'} -> {minimum or '未设置'}"
+                  + ("（低于该版本的客户端强制更新）" if minimum == version else ""))
             print(f"Mac: {state['peer']} | 服务器部署及验证 | GitHub {REPO} {tag}（五个安装包）")
             if state["note"]:
                 print("更新公告：\n" + state["note"])

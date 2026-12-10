@@ -245,9 +245,46 @@ function masterView(prenticeId) {
 function tributeCaps() {
   const G = globalThis.GData || {};
   return {
-    exp: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_EXP_CAP) || 1000)),
+    exp: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_EXP_CAP) || 800)),
     gold: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_GOLD_CAP) || 300)),
+    totalExp: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_TOTAL_EXP_CAP) || 1500)),
+    totalGold: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP) || 600)),
   };
+}
+
+function tributeUsed(masterId, date) {
+  const rows = db.all('SELECT kind, count FROM daily_counts WHERE account_id = ? AND date = ? AND kind IN (?,?)',
+    masterId, date, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
+  if (rows.length) {
+    const counts = Object.fromEntries(rows.map(r => [r.kind, Math.max(0, Number(r.count) || 0)]));
+    return { exp: counts.apprentice_tribute_exp || 0, gold: counts.apprentice_tribute_gold || 0 };
+  }
+  // Legacy claims have no ledger; reconstruct still-linked claims using the previous individual caps.
+  const claimed = db.all('SELECT prentice_id FROM apprenticeships WHERE master_id = ? AND master_kind = ? AND last_tribute_date = ?',
+    masterId, 'account', date);
+  return claimed.reduce((used, row) => {
+    const save = store.peek(row.prentice_id);
+    const earn = save && Array.isArray(save.earnHistory) && save.earnHistory.find(d => d && String(d.date) === date);
+    if (earn) {
+      used.exp += Math.min(1000, Math.floor(Math.max(0, Number(earn.exp) || 0) * config.apprenticeTributeExpRate));
+      used.gold += Math.min(300, Math.floor(Math.max(0, Number(earn.gold) || 0) * config.apprenticeTributeGoldRate));
+    }
+    return used;
+  }, { exp: 0, gold: 0 });
+}
+
+function allocateTribute(prentices, caps, used) {
+  let remainingExp = Math.max(0, caps.totalExp - used.exp);
+  let remainingGold = Math.max(0, caps.totalGold - used.gold);
+  for (const p of prentices) {
+    const t = p.tribute;
+    if (!t.claimable) continue;
+    t.exp = Math.min(t.exp, remainingExp);
+    t.gold = Math.min(t.gold, remainingGold);
+    remainingExp -= t.exp;
+    remainingGold -= t.gold;
+    t.claimable = t.exp > 0 || t.gold > 0;
+  }
 }
 
 function tributeOf(row, save) {
@@ -295,8 +332,9 @@ function list(accountId) {
   if (!save) throw error('CONFLICT', '还没有存档');
   // 同一徒弟的存档在视图 / 实时属性 / 日供里各用一次：先解一次再往下传。
   const prentices = rowsForMaster(accountId).map((row) => prenticeView(row, store.peek(row.prentice_id)));
-  const claimable = prentices.reduce((sum, p) => sum + (p.tribute.claimable ? 1 : 0), 0);
   const caps = tributeCaps();
+  allocateTribute(prentices, caps, tributeUsed(accountId, yesterday()));
+  const claimable = prentices.reduce((sum, p) => sum + (p.tribute.claimable ? 1 : 0), 0);
   return {
     ok: true,
     master: masterView(accountId),
@@ -316,6 +354,7 @@ function list(accountId) {
       cap: config.apprenticeCap,
       expRate: config.apprenticeTributeExpRate, goldRate: config.apprenticeTributeGoldRate,
       expCap: caps.exp, goldCap: caps.gold,
+      totalExpCap: caps.totalExp, totalGoldCap: caps.totalGold,
       recruitCost: config.apprenticeRecruitCost, recruitEnergy: config.apprenticeRecruitEnergy,
       leaveCost: config.apprenticeLeaveCost,
     },
@@ -719,10 +758,13 @@ function claimTribute(accountId, rev) {
   return db.tx(() => {
     const date = yesterday();
     const rows = rowsForMaster(accountId);
+    const used = tributeUsed(accountId, date);
+    const candidates = rows.map(row => ({ row, tribute: tributeOf(row) })).filter(p => p.tribute.claimable);
+    allocateTribute(candidates, tributeCaps(), used);
     const details = [];
     let totalExp = 0, totalGold = 0;
-    for (const row of rows) {
-      const t = tributeOf(row);
+    for (const candidate of candidates) {
+      const row = candidate.row, t = candidate.tribute;
       if (!t.claimable) continue;
       details.push({ accountId: Number(row.prentice_id), name: String(row.acc_name || ''), exp: t.exp, gold: t.gold });
       totalExp += t.exp; totalGold += t.gold;
@@ -733,8 +775,12 @@ function claimTribute(accountId, rev) {
       if (totalGold > 0) S.addGold(totalGold, { count: false });
       return { ups };
     }, { expectRev: rev, snapshotSource: 'apprentice-tribute' });
-    for (const d of details) {
-      db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ? AND status = ?', date, d.accountId, ACTIVE);
+    for (const [kind, value] of [['apprentice_tribute_exp', used.exp + totalExp], ['apprentice_tribute_gold', used.gold + totalGold]]) {
+      db.run(`INSERT INTO daily_counts (account_id, kind, date, count) VALUES (?,?,?,?)
+        ON CONFLICT(account_id, kind, date) DO UPDATE SET count=excluded.count`, accountId, kind, date, value);
+    }
+    for (const candidate of candidates) {
+      db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ? AND status = ?', date, candidate.row.prentice_id, ACTIVE);
     }
     return {
       ok: true, date, details, totalExp, totalGold,

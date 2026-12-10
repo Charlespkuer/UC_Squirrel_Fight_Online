@@ -7,6 +7,21 @@ const fighter=(extra={})=>({name:'test',level:90,power:40,agility:1,speed:10,hp:
 const run=(seed,a,b,options)=>withSeed(seed,()=>S.simulate(a,b,options));
 const d16 = (lv, n) => S.jueDuiChanceOf({ skills: { 16: lv }, effects: {}, skillBoost: {} }, n);
 {
+  // 濒死螳螂实际释放四连大招：无减伤时合计 2.4 倍力量。
+  const realRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    const rounds = S.simulate(
+      fighter({ npcType: 'tl', power: 100, speed: 1000, hp: 190, maxHp: 1000 }),
+      fighter({ power: 1, speed: 1 })
+    ).rounds;
+    const ult = rounds.find((r) => r.attacker === 0 && r.ult);
+    assert.ok(ult, '螳螂生命低于 20% 时应释放大招');
+    assert.equal(ult.multiHit, 4);
+    assert.equal(ult.dmg, 240, '四段大招无减伤时应合计造成 2.4 倍力量伤害');
+  } finally { Math.random = realRandom; }
+}
+{
   // 固定种子覆盖师傅尚未出场时开始蓄力的情况。
   let checked = 0;
   for (let seed = 1; seed <= 40; seed++) {

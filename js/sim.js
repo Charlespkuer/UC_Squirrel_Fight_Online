@@ -197,7 +197,7 @@
       skillCd: {},
       effects: f.effects || {}, masterLevel: Math.max(0, Number(f.masterLevel) || 0),
       heroTrueBase: !!f.heroTrueBase,
-      baseStats: Object.fromEntries(['power', 'agility', 'speed'].map((key) => [key, stat(f.baseStats?.[key], stat(f[key], 1))])),
+      baseStats: Object.fromEntries(['power', 'agility', 'speed'].map((key) => [key, stat(f.baseStats == null ? undefined : f.baseStats[key], stat(f[key], 1))])),
       ap: 0, restNext: false, pendingWeapon: null, stun: 0, silence: 0, disarm: 0, shellCharges: 0,
       mustHitNext: !!(mods && mods.mustHitFirst), stripTurns: 0, usedFakeDie: false, usedMaster: false, shellCount: 0, shellTail: 0, usedCosmos: false, jueDuiCount: 0,
 
@@ -1197,7 +1197,7 @@
       let total = 0;
       for (let i = 0; i < 4; i++) {
         const rr = { dmg: 0 };
-        applyDamage(att, def, Math.round(effPower(att) * 0.36), rr, { action: 'skill', jueDuiLock: jueDuiLock, shellLock: shellLock });
+        applyDamage(att, def, Math.round(effPower(att) * 0.6), rr, { action: 'skill', jueDuiLock: jueDuiLock, shellLock: shellLock });
         total += rr.dmg;
         if (rr.jueDui) r.jueDui = true;
         if (rr.reboundHurt) { r.reboundHurt = (r.reboundHurt || 0) + rr.reboundHurt; r.jueDui = true; }

@@ -1208,8 +1208,10 @@
       clip.__hitArea = r;
       clip.g.appendChild(r);
     }
-    r.setAttribute('x', box.x - padX); r.setAttribute('y', box.y - padY);
-    r.setAttribute('width', box.w + padX * 2); r.setAttribute('height', box.h + padY * 2);
+    for (const [name, value] of [['x', box.x - padX], ['y', box.y - padY],
+      ['width', box.w + padX * 2], ['height', box.h + padY * 2]]) {
+      if (r.getAttribute(name) !== String(value)) r.setAttribute(name, value);
+    }
     // 铺完就把这颗元件登记进"点击路由"（见上面那一大段注释）：热区只当尺子，
     // 真正判定归属的是路由器 —— 否则相邻元件重叠的热区会互相抢，谁画得晚谁赢。
     registerHit(clip, animate);
@@ -1264,12 +1266,7 @@
           const r = hit.getBoundingClientRect();
           if (r && r.width > 0 && r.height > 0) return { x: r.left, y: r.top, w: r.width, h: r.height };
         }
-        const old = hit && hit.style ? hit.style.display : null;
-        if (hit && hit.style) hit.style.display = 'none';
-        let r = null;
-        try { r = clip.g.getBoundingClientRect(); } finally {
-          if (hit && hit.style) hit.style.display = old;
-        }
+        const r = clip.g.getBoundingClientRect();
         if (r && r.width > 0 && r.height > 0) return { x: r.left, y: r.top, w: r.width, h: r.height };
       } catch (e) {}
       return null;
@@ -1294,6 +1291,7 @@
     // 先改 display 再 getBoundingClientRect（同步 flush 布局），鼠标一滑就是十几次强制布局。
     const refresh = () => {
       let viewKey = '';
+      const pendingBoxes = [];
       try {
         const sr = svg.getBoundingClientRect();
         viewKey = sr.left + '|' + sr.top + '|' + sr.width + '|' + sr.height;
@@ -1329,12 +1327,25 @@
           e.pad = null;
           continue;
         }
-        const box = screenBox(e.clip, false);
-        e.content = box;
-        if (box) {
-          const px = Math.max(box.w * HIT_PAD, HIT_PAD_MIN * 2), py = Math.max(box.h * HIT_PAD, HIT_PAD_MIN * 2);
-          e.pad = { x: box.x - px, y: box.y - py, w: box.w + px * 2, h: box.h + py * 2 };
-        } else e.pad = null;
+        pendingBoxes.push(e);
+      }
+      // 隐藏热区与读取布局分批执行，避免每个按钮交替写样式、读取布局。
+      const hiddenHits = [];
+      try {
+        for (const e of pendingBoxes) {
+          const hit = e.clip.__hitArea;
+          if (hit && hit.style) { hiddenHits.push([hit, hit.style.display]); hit.style.display = 'none'; }
+        }
+        for (const e of pendingBoxes) {
+          const box = screenBox(e.clip, false);
+          e.content = box;
+          if (box) {
+            const px = Math.max(box.w * HIT_PAD, HIT_PAD_MIN * 2), py = Math.max(box.h * HIT_PAD, HIT_PAD_MIN * 2);
+            e.pad = { x: box.x - px, y: box.y - py, w: box.w + px * 2, h: box.h + py * 2 };
+          } else e.pad = null;
+        }
+      } finally {
+        for (const [hit, display] of hiddenHits) hit.style.display = display;
       }
     };
     const pick = (cx, cy) => {
@@ -1459,9 +1470,9 @@
     const svg = (clip && clip.g && clip.g.ownerSVGElement) || null;
     if (!svg) return null;
     const r = routerOf(svg);
-    clip.g.style.pointerEvents = 'none';
+    if (clip.g.style.pointerEvents !== 'none') clip.g.style.pointerEvents = 'none';
     const hit = clip.__hitArea;
-    if (hit) hit.setAttribute('pointer-events', 'none');
+    if (hit && hit.getAttribute('pointer-events') !== 'none') hit.setAttribute('pointer-events', 'none');
     const existing = r.list.find((e) => e.clip === clip);
     if (existing) { existing.animate = !!animate; return r; }
     // ⚠ 已经登记过的元件的子孙不再单独登记。反过来的情况（先登记了子孙、再登记祖先）

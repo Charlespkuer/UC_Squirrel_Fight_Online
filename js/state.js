@@ -1353,7 +1353,7 @@
   }
 
   function petCapacity() {
-    return Math.min(PET_MAX_CAPACITY, integer(S?.petsCapacity, 6, 1));
+    return Math.min(PET_MAX_CAPACITY, integer(S == null ? undefined : S.petsCapacity, 6, 1));
   }
 
   function petCapacityError() {
@@ -1521,8 +1521,10 @@
   const tributeCapOf = (key, fallback) => Math.max(0, Math.floor(Number(
     (typeof GData !== 'undefined' && GData && GData[key]) || fallback
   )));
-  const TRIBUTE_DAILY_EXP_CAP = tributeCapOf('APPRENTICE_TRIBUTE_EXP_CAP', 1000);
+  const TRIBUTE_DAILY_EXP_CAP = tributeCapOf('APPRENTICE_TRIBUTE_EXP_CAP', 800);
   const TRIBUTE_DAILY_GOLD_CAP = tributeCapOf('APPRENTICE_TRIBUTE_GOLD_CAP', 300);
+  const TRIBUTE_TOTAL_EXP_CAP = tributeCapOf('APPRENTICE_TRIBUTE_TOTAL_EXP_CAP', 1500);
+  const TRIBUTE_TOTAL_GOLD_CAP = tributeCapOf('APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP', 600);
   function apprenticeLevelSum(list) {
     return (Array.isArray(list) ? list : []).reduce((sum, p) => sum + Math.max(1, integer(p && p.level, 1)), 0);
   }
@@ -1552,16 +1554,16 @@
     const totalExp = Math.floor(mine.exp * expRatio), totalGold = Math.floor(mine.gold * goldRatio);
     const weightSum = sum || 1;
     const shares = [];
-    let acc = 0, prevExp = 0, prevGold = 0;
+    let acc = 0, prevExp = 0, prevGold = 0, paidExp = 0, paidGold = 0;
     rows.forEach((p, i) => {
       acc += Math.max(1, integer(p && p.level, 1)) / weightSum;
       const last = i === rows.length - 1;
       const cumExp = last ? totalExp : Math.round(totalExp * acc);
       const cumGold = last ? totalGold : Math.round(totalGold * acc);
-      shares.push({
-        exp: Math.min(TRIBUTE_DAILY_EXP_CAP, Math.max(0, cumExp - prevExp)),
-        gold: Math.min(TRIBUTE_DAILY_GOLD_CAP, Math.max(0, cumGold - prevGold)),
-      });
+      const exp = Math.min(TRIBUTE_DAILY_EXP_CAP, TRIBUTE_TOTAL_EXP_CAP - paidExp, Math.max(0, cumExp - prevExp));
+      const gold = Math.min(TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_GOLD_CAP - paidGold, Math.max(0, cumGold - prevGold));
+      shares.push({ exp, gold });
+      paidExp += exp; paidGold += gold;
       prevExp = cumExp; prevGold = cumGold;
     });
     const cappedExp = shares.reduce((sum, s) => sum + s.exp, 0);
@@ -6058,17 +6060,19 @@
   }
   // 原版由服务端 `lottery.do` 开奖，客户端只播动画。联机版把奖池搬到
   // `GData.LOTTERY_PRIZES`，扣费与开奖都在 `State`（服务端执行）：
-  function syncLotteryDay() {
+  function lotteryDay() { return ONLINE ? serverDayKey(nowMs()) : localDate(); }
+  function syncLotteryDay(date) {
     if (!S) return;
-    const today = localDate();
+    const today = date || lotteryDay();
     if (S.lotteryDate === today) return;
     S.lotteryDate = today;
     S.lotteryFree = 1;
   }
   function lotteryDraw(count) {
     if (!S) return { ok: false, msg: '还没有存档' };
-    syncLotteryDay();
-    const table = (GData.LOTTERY_PRIZES || []);
+    const day = lotteryDay();
+    syncLotteryDay(day);
+    const table = GData.lotteryPrizesForDate ? GData.lotteryPrizesForDate(day) : (GData.LOTTERY_PRIZES || []);
     if (!table.length) return { ok: false, msg: '抽奖奖池未配置' };
     const rawN = Math.max(1, Math.min(10, Math.floor(Number(count) || 1)));
     // 价格由服务端 server/config.js 决定，启动时覆盖 GData.LOTTERY_PRICE；
@@ -6128,7 +6132,7 @@
     }
     save();
     return {
-      ok: true, draws, count: draws.length, free: Number(S.lotteryFree) || 0, price,
+      ok: true, draws, count: draws.length, free: Number(S.lotteryFree) || 0, price, lotteryDay: day,
       tickets: Number(S.props[TICKET]) || 0, gold: Number(S.goldPoint) || 0,
       ups, msg: draws.length === 1 ? draws[0].label : '连抽 ' + draws.length + ' 次',
     };
@@ -6565,7 +6569,7 @@
     GEM_SOCKET_COST, GEM_UNSOCKET_COST,
     gainExp, levelUpPreview, levelFrozen, consumeEnergy, tickPropStates, fightReward, revengeReward, markRevenged, revengeInfo, noteRevenge, REVENGE_EXP_RATIO, expBoostPct, gainExpWithBoost,
     apprenticeTributeExpRatio, apprenticeTributeGoldRatio, TRIBUTE_EXP_MIN, TRIBUTE_EXP_MAX, TRIBUTE_GOLD_MIN, TRIBUTE_GOLD_MAX,
-    TRIBUTE_DAILY_EXP_CAP, TRIBUTE_DAILY_GOLD_CAP,
+    TRIBUTE_DAILY_EXP_CAP, TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_EXP_CAP, TRIBUTE_TOTAL_GOLD_CAP,
     apprenticeCap, learnSkill, setMaster, clearMaster, addPrentice, removePrentice,
 
     BUILDING_UP_INFO, BUILDING_MAX_LEVEL, BUILDING_KEYS, BUILDING_IDS, BUILDING_LABEL,
@@ -6584,7 +6588,7 @@
     RANDOM_FOE_SCALE, stageProgress, setStageProgress, npcOf, highestStageId, stageRun, stageAccess, stageReward,
     beginStageBattle, finishStageBattle, interruptStageBattle, abandonStageRun, abandonArenaRun, stagePrentice, stagePrenticeFighter, stagePrenticeLost,
     localDate, arenaCupToday, addGoldCup, awardArenaCup,
-    dailyStatus, dailyGiftExtra, challengeDailyCount, noteChallengeClear, refreshDaily: syncDailyStats, claimDaily, syncLotteryDay, lotteryDraw, recordBattle, battleHistory, recordWoodBattle,
+    dailyStatus, dailyGiftExtra, challengeDailyCount, noteChallengeClear, refreshDaily: syncDailyStats, claimDaily, lotteryDay, syncLotteryDay, lotteryDraw, recordBattle, battleHistory, recordWoodBattle,
     // 「消息」红点的记账（落存档，见 normalizeSave 里 msgSeenAt 那段注释）。
     msgSeenAt, markMessagesSeen,
     questStatus, questClaimable, questDate, claimQuest, bumpDaily, QUEST_TYPES, QUEST_EXTRA_POOL, QUEST_GOLD, QUEST_EXP,

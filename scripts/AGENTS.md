@@ -14,6 +14,8 @@
   由配对 Mac 构建并拉回两种 IPA，再部署服务端和网页、推送 GitHub 提交及标签并发布五个安装包。
   `--dry-run` 离线显示计划，`--check` 检查前置条件，`--resume` 接续未完成的同一版本。
   更新说明取自 `version.json` 的 `nextNotes`，也可用 `--notes-file <UTF-8 文件>` 覆盖。
+  `--min-version x.y.z` 显式收紧最低可玩版本（不高于目标版本）；低于它的非 iOS 客户端会被锁在更新窗。
+  未指定时，最低版本仍等于当前版本就随发布提升到新版本；计划 JSON 的 `minVersion` / `forcedUpdate` 可直接核对。
   公告缺失或包含乱码时停止，发布时清除待发条目，并核对游戏内公告、更新接口和 GitHub Release 内容一致。
   可用 `--peer <名称>` 指定 Mac。
   GitHub 使用发布前实测通过的网络路径。显式设置的 HTTPS_PROXY 或 ALL_PROXY 优先；
@@ -43,7 +45,7 @@
 
 双击 `claude-qwen.cmd` 进入项目工作流。Claude Code 与本地 Qwen 负责审查改动、整理 `nextNotes` 和解读检查结果，发布脚本直接执行固定步骤。
 
-1. 运行 `scripts\release-online.cmd --dry-run --json`，检查 `targetVersion`、`notes`、`changedPaths` 和 `blockers`。正式发布会提交 `changedPaths` 中的未忽略改动。只为玩家可感知的改动补 `nextNotes`，已有发布记录保持原样。默认目标为当前补丁号 +1；里程碑版本在 dry-run / check / publish 都显式加 `--target-version x.y.z`，禁止用改当前版本的方式凑目标。
+1. 运行 `scripts\release-online.cmd --dry-run --json`，检查 `targetVersion`、`minVersion` / `forcedUpdate`、`notes`、`changedPaths` 和 `blockers`。正式发布会提交 `changedPaths` 中的未忽略改动。只为玩家可感知的改动补 `nextNotes`，已有发布记录保持原样。默认目标为当前补丁号 +1；里程碑版本在 dry-run / check / publish 都显式加 `--target-version x.y.z`，禁止用改当前版本的方式凑目标。需要强制旧客户端更新时，在 dry-run / check / publish 都显式加 `--min-version <targetVersion>`。
 2. 运行 `scripts\release-online.cmd --check --expect-version <targetVersion> --json`。它连接 GitHub、发布服务器和配对 Mac 检查前置条件。确认 `ok=true` 后使用这份检查结果。
 3. 用户明确要求发布时运行 `scripts\release-online.cmd --publish --expect-version <targetVersion> --json`；指定里程碑版本时同时加 `--target-version <targetVersion>`。发布包含测试、出包和上传，为 `run_command` 配置覆盖完整流程的超时时间。以进程退出码与 `ok=true`、`phase=complete` 判断完成。
 4. 失败后按 JSON 的 `phase`、`error` 和 `log` 定位。再次运行离线计划确认 `pending` 和 `targetVersion`，修复具体原因后用 `--resume --expect-version <targetVersion> --json` 续发该版本。

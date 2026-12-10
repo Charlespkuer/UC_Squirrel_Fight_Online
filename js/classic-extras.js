@@ -856,8 +856,9 @@
 
     { id: 7, pills: 1, superChance: SUPER_PILL_CHANCE, label: '\u968f\u673a\u836f\u4e38 \u00d71' }, { id: 36, count: 2, label: '\u82f1\u96c4\u5e16 \u00d72' },
   ];
-  const lotteryPrizeTable = () => (window.GData && Array.isArray(GData.LOTTERY_PRIZES) && GData.LOTTERY_PRIZES.length)
-    ? GData.LOTTERY_PRIZES : prizes;
+  const lotteryPrizeTable = (date) => (window.GData && GData.lotteryPrizesForDate && window.State)
+    ? GData.lotteryPrizesForDate(date || (State.lotteryDay ? State.lotteryDay() : State.localDate()))
+    : (window.GData && Array.isArray(GData.LOTTERY_PRIZES) && GData.LOTTERY_PRIZES.length) ? GData.LOTTERY_PRIZES : prizes;
   let spinning = false, lotteryVersion = 0, lotteryBackPage = null;
 
   const lotteryIcon = (id) => (Number(id) === 8 && C().goldIcon) ? C().goldIcon() : C().icon('prop', id);
@@ -884,7 +885,7 @@
     }
   }
   function refreshLotteryDay() {
-    const s = State.state(), today = State.localDate(), legacyToday = new Date(Date.now()).toDateString();
+    const s = State.state(), today = State.lotteryDay ? State.lotteryDay() : State.localDate(), legacyToday = new Date(Date.now()).toDateString();
     if (s.lotteryDate === today) return;
     if (s.lotteryDate !== legacyToday) s.lotteryFree = 1;
     s.lotteryDate = today; State.save();
@@ -921,7 +922,8 @@
       const ids = (draws || []).map((d) => Number(d && d.icon)).filter((id) => id > 0 && id !== 8 && id !== 15);
       if (ids.length) C().focusBagProp(ids[ids.length - 1]);
     };
-    const table = lotteryPrizeTable();
+    let table = lotteryPrizeTable();
+    let tableDay = State.lotteryDay ? State.lotteryDay() : State.localDate();
     const version = ++lotteryVersion;
     spinning = false;
     let confirming = false;
@@ -991,6 +993,31 @@
       button(spinLabel(), 'lottery-spin', 'gold') + button('\u8fde\u62bd 10 \u6b21', 'lottery-spin10', 'gold') + '</div></div>';
 
     const p = C().page('bag', 'bag', content, { cls: 'extra-board lottery-extra-board', noFooter: true });
+    const refreshPrizeTable = (date) => {
+      const day = date || (State.lotteryDay ? State.lotteryDay() : State.localDate());
+      if (day === tableDay) return;
+      table = lotteryPrizeTable(day); tableDay = day;
+      const slot = p.querySelector('[data-prize="9"]');
+      if (slot) {
+        slot.innerHTML = lotteryIcon(table[9].id) + '<span>' + esc(table[9].label) + '</span>';
+        normalizePrizeArt(slot);
+      }
+    };
+    const schedulePoolChange = () => {
+      const onlineNow = onlineMode && window.Online && Online.serverNow ? Number(Online.serverNow()) : NaN;
+      const now = Number.isFinite(onlineNow) ? onlineNow : Date.now();
+      const next = onlineMode
+        ? (Math.floor((now + 8 * 3600000) / 86400000) + 1) * 86400000 - 8 * 3600000
+        : new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate() + 1).getTime();
+      setTimeout(() => {
+        if (version !== lotteryVersion || !p.isConnected) return;
+        const day = State.lotteryDay ? State.lotteryDay() : State.localDate();
+        if (day === tableDay) return;
+        if (!spinning) refreshPrizeTable(day);
+        schedulePoolChange();
+      }, Math.max(1000, next - now + 1000));
+    };
+    schedulePoolChange();
     lotteryBackPage = p;
     normalizePrizeArt(p);
     if (C().installTabVectors) C().installTabVectors(p);
@@ -1033,6 +1060,7 @@
 
     const afterDraw = () => {
       spinning = false; setBusy(false);
+      refreshPrizeTable();
       const fresh = State.state() || s;
       const st = find(p, '[data-lottery-status]');
       if (st) st.textContent = '\u4eca\u65e5\u514d\u8d39 ' + Math.max(0, Number(fresh.lotteryFree) || 0) + ' \u6b21';
@@ -1043,6 +1071,7 @@
     const spin = on(p, 'lottery-spin', async () => {
       if (version !== lotteryVersion || !p.isConnected || spinning) return;
       refreshLotteryDay();
+      refreshPrizeTable();
       if (!requireOnline()) return;
       if (!affordable(1)) { alert('\u91d1\u677e\u679c\u4e0d\u8db3' + lotteryPrice() + '\u4e14\u6ca1\u6709\u62bd\u5956\u5377\uff0c\u660e\u5929\u8fd8\u6709\u4e00\u6b21\u514d\u8d39\u673a\u4f1a\u3002'); return; }
       spinning = true; setBusy(true);
@@ -1054,6 +1083,7 @@
         if (!out || !out.ok || !out.draws || !out.draws.length) {
           spinning = false; setBusy(false); alert((out && out.msg) || '抽奖失败，请稍后再试。'); return;
         }
+        if (out.lotteryDay) refreshPrizeTable(out.lotteryDay);
         got = out.draws[0];
         focusWonProp(out.draws);
       } else {
@@ -1074,7 +1104,7 @@
 
     const spin10 = on(p, 'lottery-spin10', () => {
       if (version !== lotteryVersion || !p.isConnected || spinning || confirming) return;
-      refreshLotteryDay();
+      refreshLotteryDay(); refreshPrizeTable();
       if (!requireOnline()) return;
       if (!affordable(10)) {
         alert('\u8fde\u62bd 10 \u6b21\u9700\u8981 10 \u6b21\u7684\u8d44\u6e90\uff1a\u4eca\u65e5\u514d\u8d39 ' + Math.max(0, s.lotteryFree || 0) +
@@ -1112,6 +1142,7 @@
         if (!out || !out.ok || !out.draws || !out.draws.length) {
           spinning = false; setBusy(false); alert((out && out.msg) || '\u62bd\u5956\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5\u3002'); return;
         }
+        if (out.lotteryDay) refreshPrizeTable(out.lotteryDay);
         got = out.draws;
         focusWonProp(got);
         if (got.length < 10 && C().toast) C().toast('\u8d44\u6e90\u53ea\u591f\u62bd ' + got.length + ' \u6b21\u3002');
@@ -1194,8 +1225,11 @@
         pct(daily.goldRatio != null ? daily.goldRatio : daily.ratio) + '</b>' +
         '（线性插值：经验 5%~15%、金松果 5%~25%，三个满级徒弟封顶）</p>' +
       '<p class="profile-meta">每位徒弟每日日供上限：经验 <b>' +
-        (Number(State.TRIBUTE_DAILY_EXP_CAP) || 1000) + '</b> · 金松果 <b>' +
+        (Number(State.TRIBUTE_DAILY_EXP_CAP) || 800) + '</b> · 金松果 <b>' +
         (Number(State.TRIBUTE_DAILY_GOLD_CAP) || 300) + '</b></p>' +
+      '<p class="profile-meta">所有徒弟每日合计上限：经验 <b>' +
+        (Number(State.TRIBUTE_TOTAL_EXP_CAP) || 1500) + '</b> · 金松果 <b>' +
+        (Number(State.TRIBUTE_TOTAL_GOLD_CAP) || 600) + '</b></p>' +
       '<p class="profile-meta">我 ' + esc(daily.date) + ' 赚到：经验 ' + daily.mine.exp + ' · 金松果 ' + daily.mine.gold + '</p>' +
       '<p class="profile-meta">这个徒弟的份额 ' + pct(daily.weight) + ' → 昨日日贡：' +
         (daily.claimed ? '<b class="done">已领取</b>' : '<b>经验 ' + daily.exp + ' · 金松果 ' + daily.gold + '</b>') +

@@ -399,9 +399,8 @@
     if (mine !== generation || !host.isConnected) { view.destroy(); return null; }
     record.view = view;
 
-    const text = revive
-      ? [...view.nodes.values()].find(entry => String(entry.id) === '4408')?.node
-      : view.byName('info');
+    const reviveEntry = revive && [...view.nodes.values()].find(entry => String(entry.id) === '4408');
+    const text = revive ? (reviveEntry && reviveEntry.node) : view.byName('info');
     if (!revive) {
       const title = view.byName('winmc');
       if (options.neutral && title) title.g.style.display = 'none';

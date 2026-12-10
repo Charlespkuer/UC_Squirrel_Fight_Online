@@ -979,6 +979,40 @@ async function checkClassicViewLifecycle() {
   parent.g.style.pointerEvents = 'auto'; toolkit.registerHit(parent);
   assert.equal(parent.g.style.pointerEvents, 'none', '每次注册都关闭原生事件，不能因已有路由项而早返漏设');
 
+  const stableHit = routed('stable-hit', 700, 50);
+  stableHit.__fixedHit = { x: 0, y: 0, w: 50, h: 100 };
+  toolkit.addHitArea(stableHit);
+  const hitNode = stableHit.__hitArea, oldSet = hitNode.setAttribute.bind(hitNode);
+  let writes = 0;
+  hitNode.setAttribute = (key, value) => { writes++; oldSet(key, value); };
+  for (let i = 0; i < 10; i++) toolkit.addHitArea(stableHit);
+  assert.equal(writes, 0, '热区不变时重复刷新不能改写 SVG 属性');
+  stableHit.__fixedHit.w = 60;
+  toolkit.addHitArea(stableHit);
+  assert.equal(hitNode.getAttribute('width'), '60', '热区尺寸变化仍应立即更新');
+  toolkit.unregisterHit(stableHit);
+  stableHit.g.remove();
+
+  const batchSvg = body.appendChild(new Node('svg'));
+  const batchClips = [0, 1].map(i => {
+    const g = batchSvg.appendChild(new Node('g'));
+    const hit = g.appendChild(new Node('rect'));
+    return { tag: { id: 'batch' + i }, g, __hitArea: hit };
+  });
+  let batchReads = 0;
+  for (const [i, clip] of batchClips.entries()) {
+    clip.g.getBoundingClientRect = () => {
+      assert.ok(batchClips.every(c => c.__hitArea.style.display === 'none'), '测量前应先隐藏全部待测热区');
+      batchReads++;
+      return { left: i * 100, top: 0, width: 50, height: 50 };
+    };
+    toolkit.registerHit(clip);
+  }
+  assert.equal(toolkit.routerOf(batchSvg).hit(10, 10).clip, batchClips[0]);
+  assert.equal(batchReads, 2);
+  assert.ok(batchClips.every(c => c.__hitArea.style.display !== 'none'), '测量后恢复热区');
+  batchSvg.remove();
+
   const moving = { __shownFrame: 0 }, movingCard = routed('moving-card', 400, 40, moving);
   toolkit.registerHit(movingCard);
   assert.equal(router.hit(420, 50).clip, movingCard);
@@ -2557,6 +2591,55 @@ async function checkArenaSeats(fixture) {
   }
 }
 
+async function checkRandomRefresh(fixture) {
+  const { env, Node, body } = fixture;
+  const previous = { Online: env.Online, OnlineUI: env.OnlineUI, flag: env.__SSDZ_ONLINE__ };
+  const host = body.appendChild(new Node('section'));
+  let resolveRefresh, rejectRefresh, calls = 0;
+  const row = (name) => ({ name, level: 21, power: 10, agility: 10, speed: 10, hp: 100, source: 'bot', gears: [], weapons: [] });
+  const oldRows = [row('旧一'), row('旧二'), row('旧三')];
+  const newRows = [row('新一'), row('新二'), row('新三')];
+  env.__SSDZ_ONLINE__ = true;
+  env.Online = { ready: true, serverNow: () => Date.now(), toast() {}, errText: e => String(e) };
+  env.OnlineUI = { identity: () => ({ bot: true, label: 'AI' }), roster: () => {
+    calls++;
+    return calls === 1 ? Promise.resolve({ opponents: oldRows }) : new Promise((resolve, reject) => { resolveRefresh = resolve; rejectRefresh = reject; });
+  } };
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-challenge.js'), 'utf8'), env);
+  try {
+    env.SfChallenge.openAt('random');
+    assert.equal(await env.SfChallenge.open(host), true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(env.SfChallenge.debug().rows[0].name, '旧一');
+    const bg = env.SfChallenge.view().byName('rightBg');
+    const oldFrame = bg.frame;
+    env.SfChallenge.view().byName('f4').g.dispatchEvent({ type: 'click', stopPropagation() {} });
+    assert.equal(calls, 2, '点击后立即发起新的名单请求');
+    assert.equal(env.SfChallenge.debug().rows[0].name, '旧一', '等待时保留已有名单');
+    assert.equal(bg.frame, oldFrame, '等待时不清空右侧立绘');
+    env.SfChallenge.selectRow(1);
+    env.SfChallenge.openFriendMenu(0);
+    assert.equal(env.SfChallenge.current().sel, 0, '刷新期间旧行不可交互');
+    assert.equal(env.SfChallenge.subView(), null);
+    resolveRefresh({ opponents: newRows });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(env.SfChallenge.debug().rows[0].name, '新一', '完成后显示新名单');
+    env.SfChallenge.view().byName('f4').g.dispatchEvent({ type: 'click', stopPropagation() {} });
+    rejectRefresh(new Error('offline'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(env.SfChallenge.debug().rows[0], null, '请求失败不能让旧名单继续接受操作');
+    env.SfChallenge.view().byName('f4').g.dispatchEvent({ type: 'click', stopPropagation() {} });
+    const resolveOld = resolveRefresh;
+    env.SfChallenge.showTab('friends');
+    resolveOld({ opponents: oldRows });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(env.SfChallenge.current().tab, 'friends', '切页后迟到的随机名单不能覆盖当前页面');
+  } finally {
+    env.SfChallenge.destroy(); delete env.SfChallenge; host.remove();
+    env.Online = previous.Online; env.OnlineUI = previous.OnlineUI; env.__SSDZ_ONLINE__ = previous.flag;
+  }
+}
+
 
 /* ---------- 33. 天梯赛：二次确认 → 战斗准备中 → 开打 → 回原版页 ----------
  * 原版 `alertRank`（:23720）首次/免费场用完先弹 `makeSure`；`beforeRank`（:18149）
@@ -2889,7 +2972,7 @@ function checkFriendViewRound2() {
     '联机随机名单按账号缓存（喝药换 State 对象不重抽）');
   assert.match(ch, /function randomCacheMatches\(cache, s\)/, '名单缓存要按账号/存档判断');
   assert.match(sr, /current\.roster = randomCache\.roster/, '重进随机页复用同一批名单');
-  assert.match(ch, /randomCache = null;\s*showRandom\(\)/, '手动刷新玩家仍要重抽（只重画名单，不再整页 showTab）');
+  assert.match(ch, /randomCache = null;\s*showRandom\(\{ keepPrevious: true \}\)/, '手动刷新玩家仍要重抽并保留旧画面，直到新名单返回');
   assert.match(ch, /hold\.page\.roster = null;[\s\S]{0,120}?randomCache = null;/, '打完一场回来要重抽');
   /* 开打前被拒（体力不足 / 快照失效）不能走“打完一场”的还原：只放出页面，不换名单。 */
   const failedResume = ch.slice(ch.indexOf('function resumePageAfterFailedRequest('),
@@ -4034,6 +4117,26 @@ async function checkGradientFallback(fixture) {
   } finally { view.destroy(); host.remove(); }
 }
 
+async function checkWeaponCardCollapsedGradient({ env, Node, body }) {
+  await env.SfRender.loadExtra('tags-wsicon.json');
+  const icons = JSON.parse(fs.readFileSync(path.join(ROOT, 'images/ssfight/ui/weapon-skill-icons.json'), 'utf8'));
+  const tags = JSON.parse(fs.readFileSync(path.join(ROOT, 'images/ssfight/ui/tags-wsicon.json'), 'utf8'));
+  const card = tags.find(t => String(t.id) === '2028');
+  const layer = card.pt.find(p => p.fi === 4).da;
+  const host = body.appendChild(new Node('section'));
+  try {
+    for (const row of Object.values(icons.weapon)) {
+      const view = await env.SfRender.mountSymbol(host, row.id, { frame: 1, policy: {} });
+      try {
+        const path = view.root.querySelectorAll('path').find(p => p.getAttribute('d') === layer);
+        assert.ok(path, row.name + ' 应使用共用武器卡底图');
+        assert.equal(path.getAttribute('fill'), 'rgb(202,185,121)', row.name + ' 退化渐变应显示末端颜色');
+        assert.equal(Number(path.getAttribute('fill-opacity')), 0.7019607843137254);
+      } finally { view.destroy(); }
+    }
+  } finally { host.remove(); }
+}
+
 /* ---------- 37. 武技三选一是粘性的：战斗中不弹，战斗/换页后补弹 ---------- */
 function checkPendingWsChoicePersistence() {
   const cu = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -4062,6 +4165,7 @@ function checkPendingWsChoicePersistence() {
   await checkStableFrameRefresh(fixture);
   await checkFightColorBake(fixture);
   await checkGradientFallback(fixture);
+  await checkWeaponCardCollapsedGradient(fixture);
   await checkConcurrentAssetLoad();
   checkSharedFeedbackLifecycle();
   await checkFightResults(fixture);
@@ -4070,6 +4174,7 @@ function checkPendingWsChoicePersistence() {
   await checkMessageOrdering(fixture);
   checkClassicArenaPicker();
   await checkArenaSeats(fixture);
+  await checkRandomRefresh(fixture);
   checkClassicComposeFlow();
   checkMobileComposeWorkflow();
   checkClassicPropUseFlow();
