@@ -352,7 +352,7 @@ test('联机每日抽奖：十连抽恢复，服务端按 10 次开奖并逐次�
   const c = boot();
   c.State.newGame('抽奖十连');
   const s = c.State.state();
-  s.lotteryDate = c.State.localDate();
+  s.lotteryDate = c.State.lotteryDay();
   s.lotteryFree = 10;
   s.goldPoint = 1000;
   s.props[50] = 10;
