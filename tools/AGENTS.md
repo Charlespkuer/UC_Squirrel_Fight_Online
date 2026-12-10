@@ -1,8 +1,16 @@
-﻿# tools/ 目录规范（给 AI Agent）
+# tools/ 目录规范（给 AI Agent）
 
 > 这个目录只放**会被反复用到**的开发工具。
 > 历史上这里堆过 125 个一次性探针 / 审计 / 截图脚本，2026-10 被用户整批删掉过一次
 > （远端提交「精简 tools/ + 第十八/十九批功能与文档」）。**不要重演。**
+
+## 账号道具管理
+
+`account-bag.py` 修改指定账号普通道具，以及按装备 key 查询、发放、改词条或收回装备；`account-mail.py` 发送待领取道具邮件。默认线上预览，明确 ID、request-id 和预览 revision 后才能 `--apply`；完整参数和安全重试见根 `AGENTS.md` §0.4。共用 `account-item-transport.py`、`account-item-core.cjs` 和 `account-gear-core.cjs`。不要用全服公告给单个账号发物品。
+
+> ⚠️ **这三个脚本（含 `server/deploy/admin-players.py`）不要用 `python -I`**：paramiko 装在该机用户包目录，`-I` 会屏蔽用户包、直接报 `No module named 'paramiko'`（`account-item-transport.py` 已对此给出明确提示，但仍应在运行前就去掉 `-I`）。
+>
+> ⚠️ **用 Python 脚本编排这些工具时，捕获输出必须按 UTF-8 解码**（`subprocess.run(..., encoding="utf-8")`）：中文 Windows 默认 GBK，一碰它们输出的中文 JSON 就 UnicodeDecodeError，stdout 还会变成 None。
 
 ## 硬性规则
 
@@ -91,5 +99,7 @@
 > **编辑工具重写 `.ps1` 时会把 BOM 抹掉**（2026-10 曾把 `tools/build-release.ps1` 弄出 27 个语法错；
 > 该文件已随单机出包链退役），改完 `.ps1` 一定复查：`node tools/check-encodings.cjs`（CI 也跑它；
 > 它会指出「含中文却没有 UTF-8 BOM」，并给出补 BOM 的一行命令）。
+
+> ⚠️ **用 Python 脚本编排这些工具时，捕获输出必须按 UTF-8 解码**（`subprocess.run(..., encoding="utf-8")`）：中文 Windows 默认 GBK，一碰它们输出的中文 JSON 就 UnicodeDecodeError，stdout 还会变成 None。
 
 > 文档类内容不要写在这里：改动要点写进 `docs/更新记录.md`（见 `docs/AGENTS.md`）。
