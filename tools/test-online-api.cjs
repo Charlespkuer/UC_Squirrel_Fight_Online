@@ -1750,23 +1750,23 @@ async function main() {
   const towerBest101 = Number((db.get('SELECT best_layer FROM tower_bests WHERE account_id = ?', A.profile.account.accountId) || {}).best_layer);
   const towerRecord = db.get('SELECT * FROM tower_run_results WHERE account_id = ? AND run_id = ?', A.profile.account.accountId, 'qa-tower-1');
   const cap = tw1.result.weekCap;
-  const g3 = Math.min(9, cap - 8);
-  const g4 = Math.min(9, cap - 8 - g3);
-  const g5 = Math.min(10, cap - 8 - g3 - g4);
-  const used5 = 8 + g3 + g4 + g5;
+  const g3 = Math.min(9, cap - 2);
+  const g4 = Math.min(9, cap - 2 - g3);
+  const g5 = Math.min(10, cap - 2 - g3 - g4);
+  const used5 = 2 + g3 + g4 + g5;
   db.tx(() => store.runOnSave(A.profile.account.accountId, ({ save }) => {
     save.towerWeek = { week: '2000-01-01', tickets: 10, runs: [] };
   }));
   const tw6State = await call('GET', '/api/state', undefined, token);
   const tw6 = await call('POST', '/api/action', { name: 'claimEndlessTower', args: [75, 0, 'qa-tower-5'], rev: tw6State.rev }, token);
   const towerBestAfter = Number((db.get('SELECT best_layer FROM tower_bests WHERE account_id = ?', A.profile.account.accountId) || {}).best_layer);
-  ok('无尽塔累计奖励：服务端发奖、额度每周 +10、同一局幂等、100 层无额外奖励、旧周账迁移、明显不合理结算被拒',
+  ok('无尽塔累计奖励：积分发奖、旧结算兼容、额度与幂等、旧周账迁移、不合理结算被拒',
     twBad === 400 && towerRecord.score === 1200 && towerRecord.coins_spent === 300 && towerRecord.ruleset === 'hero' &&
     Number(db.get('SELECT COUNT(*) AS n FROM tower_run_results WHERE account_id = ? AND run_id = ?', A.profile.account.accountId, 'qa-tower-1').n) === 1 &&
-    tw1.result.granted === 8 && tw1.result.raw === 8 && cap >= 10 && cap % 10 === 0 &&
-    tw1.patch.set.towerWeek.tickets === 8 &&
-    Number((tw1.patch.set.props || {})[50]) === twBase + 8 &&
-    tw2.result.duplicate === true && tw2.result.granted === 8 &&
+    tw1.result.granted === 2 && tw1.result.scoreBefore === 0 && tw1.result.scoreTotal === 1200 && cap >= 10 && cap % 10 === 0 &&
+    tw1.patch.set.towerWeek.tickets === 2 &&
+    Number((tw1.patch.set.props || {})[50]) === twBase + 2 &&
+    tw2.result.duplicate === true && tw2.result.granted === 2 && tw2.result.scoreTotal === 1200 &&
     tw3.result.granted === g3 && tw3.result.capped === (g3 < 9) &&
     tw4.result.granted === g4 && tw4.result.capped === (g4 < 9) &&
     tw5.result.granted === g5 && tw5.result.capped === (g5 < 10) &&
@@ -1781,8 +1781,12 @@ async function main() {
 
   /* 周报只记录合理且在每日上限内的对局：超上限的分数/消耗整条作废，当日满额后不再落表。 */
   const towerAcct = Number(A.profile.account.accountId);
+  let badScore = 0;
+  try { await call('POST', '/api/action', { name: 'claimEndlessTower',
+    args: [80, 0, 'qa-tower-invalid-score', false, { score: 999999999, ruleset: 'hero' }], rev: tw6.rev }, token); }
+  catch (e) { badScore = e.status; }
   const statClaim = await call('POST', '/api/action', { name: 'claimEndlessTower',
-    args: [80, 0, 'qa-tower-stat', false, { score: 999999999, coinsSpent: 999999999, ruleset: 'hero' }], rev: tw6.rev }, token);
+    args: [80, 0, 'qa-tower-stat', false, { score: 0, coinsSpent: 999999999, ruleset: 'hero' }], rev: tw6.rev }, token);
   const statRow = db.get('SELECT score, coins_spent, ruleset FROM tower_run_results WHERE account_id = ? AND run_id = ?',
     towerAcct, 'qa-tower-stat');
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
@@ -1803,7 +1807,7 @@ async function main() {
   const capCount = Number(db.get('SELECT COUNT(*) AS n FROM tower_run_results WHERE account_id = ? AND received_at >= ?',
     towerAcct, dayStart.getTime()).n);
   ok('无尽塔周报只记录合理且在每日上限内的对局',
-    statClaim.ok && !!statRow && statRow.score === null && statRow.coins_spent === null && statRow.ruleset === 'hero' &&
+    badScore === 400 && statClaim.ok && !!statRow && statRow.score === 0 && statRow.coins_spent === null && statRow.ruleset === 'hero' &&
     capClaim.ok && !capRow && capCount === capRows,
     { statRow, capCount, capRows, capClaim: capClaim.result });
 

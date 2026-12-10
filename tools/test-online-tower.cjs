@@ -294,34 +294,33 @@ test('联机无尽塔：10 / 50 层里程碑、黑卡、失败保底都不发', 
   assert.equal(preview.online, true, '结算预览走联机口径');
 });
 
-test('联机无尽塔奖励：每累计 10 层 1 张，额度从起始周起每周 +10 且跨周不清零', () => {
+test('联机无尽塔奖励：累计积分跨局兑换，额度从 12 月 14 日起每周增加 20', () => {
   const c = boot();
   const R = c.TowerRewards;
-  assert.equal(R.LAYERS_PER_TICKET, 10, '本局层数奖励改成每 10 层 1 张');
+  assert.equal(R.POINTS_PER_TICKET, 1000);
   assert.equal(R.START_WEEK, '2026-11-23', '累计起点固定为 2026-11-23 当周');
   assert.equal(R.capForWeek('2026-11-16'), 10, '起始周之前按一周额度兜底');
   assert.equal(R.capForWeek('2026-11-23'), 10, '起始周 10 张');
   assert.equal(R.capForWeek('2026-11-30'), 20, '第二周累计 20 张');
   assert.equal(R.capForWeek('2026-12-07'), 30, '第三周累计 30 张');
-  assert.equal(R.compute(9, 0).raw, 0, '第 9 层还没有层数奖励');
-  assert.equal(R.compute(10, 0).raw, 1, '第 10 层给第 1 张');
-  assert.equal(R.compute(99, 0).raw, 9, '第 99 层给 9 张');
-  assert.equal(R.compute(100, 0).raw, 10, '第 100 层给 10 张');
-  const first = R.settle({ week: '2026-11-23', box: R.emptyWeek('2026-11-23'), layer: 90, mint: 0, runId: 'cum-1' });
-  assert.equal(first.result.granted, 9, '第 90 层给 9 张');
-  const over = R.settle({ week: '2026-11-23', box: first.box, layer: 95, mint: 0, runId: 'cum-2' });
-  assert.equal(over.result.granted, 1, '起始周只剩 1 张额度时只补 1 张');
-  const full = R.settle({ week: '2026-11-23', box: over.box, layer: 99, mint: 0, runId: 'cum-3' });
-  assert.equal(full.result.granted, 0, '起始周额度用满后不再发');
-  assert.equal(full.result.weekLeft, 0);
-  // 上周没打满的额度不丢：起始周只领 3 张，第二周额度 20 张，本局可一次补到 20。
-  const sparse = R.settle({ week: '2026-11-23', box: R.emptyWeek('2026-11-23'), layer: 30, mint: 0, runId: 'cum-4' });
-  assert.equal(sparse.result.granted, 3);
-  const catchUp = R.settle({ week: '2026-11-30', box: sparse.box, layer: 170, mint: 0, runId: 'cum-5' });
-  assert.equal(catchUp.result.weekCap, 20, '第二周累计额度 20 张');
-  assert.equal(catchUp.result.granted, 17, '起始周少领的 7 张可以在第二周补领');
-  assert.equal(catchUp.result.weekUsed, 20, '累计已领 20 张');
-  assert.equal(catchUp.result.weekLeft, 0);
+  assert.equal(R.capForWeek('2026-12-14'), 50);
+  assert.equal(R.capForWeek('2026-12-21'), 70);
+  const first = R.settle({ week: '2026-11-23', box: R.emptyWeek('2026-11-23'), layer: 90, mint: 0, score: 999, runId: 'cum-1' });
+  assert.equal(first.result.granted, 0);
+  const next = R.settle({ week: '2026-11-23', box: first.box, layer: 1, mint: 0, score: 2, runId: 'cum-2' });
+  assert.equal(next.result.granted, 1);
+  assert.equal(next.result.scoreBefore, 999);
+  assert.equal(next.result.scoreTotal, 1001);
+  const retry = R.settle({ week: '2026-11-23', box: next.box, layer: 1, mint: 0, score: 2, runId: 'cum-2' });
+  assert.equal(retry.result.duplicate, true);
+  assert.equal(retry.result.scoreBefore, 999);
+  assert.equal(retry.box.score, 1001);
+  const full = R.settle({ week: '2026-11-23', box: next.box, layer: 99, mint: 0, score: 15000, runId: 'cum-3' });
+  assert.equal(full.result.granted, 9);
+  assert.equal(full.result.capped, true);
+  const catchUp = R.settle({ week: '2026-11-30', box: full.box, layer: 0, mint: 0, score: 0, runId: 'cum-4' });
+  assert.equal(catchUp.result.granted, 6);
+  assert.equal(catchUp.result.scoreTickets, 0);
   // 旧档迁移：起始周之前的 tickets 属于旧「每周清零」规则，不计入累计。
   assert.equal(R.normalizeWeek({ week: '2026-11-16', tickets: 10, runs: [] }).tickets, 0,
     '起始周之前的旧周账必须丢弃');

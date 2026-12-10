@@ -3250,7 +3250,7 @@ function checkVillageBuildings() {
   assert.ok(
     /const altarNum = rel\('num1'\)/.test(main) && /blankNames: \[\]/.test(main) &&
     /const bridgeAltarSign = \(\) =>/.test(main) && /altarSignNodes\(\)/.test(main) && /sf-village-sign-bridge/.test(main) &&
-    /showBuildingLevel/.test(vil) && /function openHatch\(/.test(vil) && /function openTeam\(/.test(vil) &&
+    !/showBuildingLevel/.test(vil) && /function openHatch\(/.test(vil) && /function openTeam\(/.test(vil) &&
     /function openFeed\(/.test(vil) && /function openEvolve\(/.test(vil) &&
     /frame: 8, title: '幻兽牧场 · 孵化'/.test(vil) && /frame: 5, title: '幻兽牧场 · 喂养'/.test(vil) &&
     /function wireBeastChoose\(/.test(vil) && /State\.feedPet\(pet\.key, feedDraft\)/.test(vil) &&
@@ -3321,7 +3321,7 @@ function checkClassicTowerShell() {
   const css = fs.readFileSync(path.join(ROOT, 'css/classic-refine.css'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
     /孵化点：' \+ \(Number\(\(State\.state\(\) \|\| \{\}\)\.hatchPoint\)/.test(vil) &&
-    /格子 ' \+ list\.length \+ '\/' \+ cap/.test(vil) &&
+    !/showBuildingLevel/.test(vil) &&
     /function classicTower\(\)/.test(tw) && /classicTowerBar\(\)/.test(tw) && !/classic-tower-title/.test(tw) &&
     /function classicTowerBackground\(mode, layer\)/.test(tw) && /applyClassicTowerBg\(p, 'endless'/.test(tw) && /% 100/.test(tw) &&
     /html\[data-ui-mode="classic"\] \.classic-page\.classic-tower,/.test(css) &&
@@ -3666,17 +3666,16 @@ function checkBagTabVectorSelection() {
   );
 }
 
-/* ---------- 背包/商店/兑换选中格：绿色遮罩必须在道具图下方 ---------- */
+/* ---------- 背包/商店/兑换选中格 ---------- */
 function checkBagSelectedLayer() {
   const css = fs.readFileSync(path.join(ROOT, 'css/classic-refine.css'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
-    /\.bag-grid \.catalog-cell\.selected \.item-icon>img\{[^}]*position:relative[^}]*z-index:1\}/.test(css) &&
-    /\.bag-grid \.catalog-cell\.selected \.item-icon::after\{[^}]*z-index:0[^}]*background:rgba\(125,190,45,\.26\)/.test(css) &&
+    !/\.bag-grid \.catalog-cell\.selected \.item-icon::after\s*\{/.test(css) &&
     /\.bag-grid \.item-icon\{[^}]*cell-normal\.svg/.test(css) &&
     /\.bag-grid \.selected \.item-icon\{[^}]*cell-selected\.svg/.test(css) &&
     /\.bag-grid \.catalog-cell\.locked \.item-icon\{[^}]*cell-locked\.svg/.test(css) &&
     !/repeating-conic-gradient/.test(css),
-    '选中道具时绿色遮罩必须在道具图下方（img z-index:1 / ::after z-index:0），背包格底卡必须走 SVG 矢量而不是 CSS 风车纹'
+    '背包道具格使用原版 SVG 底卡，选中时不能叠加多余遮罩'
   );
 }
 
