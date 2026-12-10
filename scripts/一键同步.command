@@ -10,13 +10,13 @@
 #   bash 一键同步.command files-push /  files-pull
 #   bash 一键同步.command discover / start / stop / watch / token / port / autostart
 HERE="$(cd "$(dirname "$0")" && pwd)" || exit 1
-# 本文件在 scripts/ 里，游戏根（有 index.html 的那层）是上一层
+# 本文件在 scripts/ 里，游戏根（有 sync/sync.js 的那层）是上一层
 ROOT=""
 for c in "$HERE/.." "$HERE" "$HERE/../.."; do
-  if [ -f "$c/scripts/index.html" ] || [ -f "$c/index.html" ]; then ROOT="$(cd "$c" && pwd)"; break; fi
+  if [ -f "$c/scripts/sync/sync.js" ] || [ -f "$c/tools/sync/sync.js" ]; then ROOT="$(cd "$c" && pwd)"; break; fi
 done
 if [ -z "$ROOT" ]; then
-  echo "找不到游戏目录（应该有 index.html）：请把整个文件夹一起解压后再运行。"
+  echo "找不到游戏目录（应该有 scripts/sync/sync.js）：请把整个文件夹一起解压后再运行。"
   printf '按回车键关闭…'; read -r _
   exit 1
 fi

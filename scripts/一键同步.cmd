@@ -25,7 +25,6 @@ set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if not exist "%PS%" set "PS=powershell"
 rem  this file lives in scripts\ ; sync logic is in scripts\sync\
 set "SYNCPS=%~dp0sync\sync-win.ps1"
-if not exist "%SYNCPS%" set "SYNCPS=%~dp0game\tools\sync\sync-win.ps1"
 if not exist "%SYNCPS%" set "SYNCPS=%~dp0tools\sync\sync-win.ps1"
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%SYNCPS%" %*
 set "CODE=%errorlevel%"

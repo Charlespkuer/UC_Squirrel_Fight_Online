@@ -7,7 +7,7 @@
   `scripts/index-online.html`，服务端会把它映射成 `/`）。
 - `build-online.cmd` → `node tools/build-online-app.cjs`：完整包 / 轻壳共用入口（参数原样透传）。
 - `build-online-android.cmd` → `node tools/build-online-apk.cjs`：联机版安卓 APK。
-- `qwen4-workspace.cmd`：双击打开本机 Qwen4 工作区，以本仓库根目录作为初始工作区。Qwen4 安装移动后，可通过 `QWEN4_HOME` 指定新位置。
+- `claude-qwen.cmd`：双击启动 Claude Code 并连接本机 Qwen，项目目录作为附加工作区。Qwen 安装移动后，可通过 `QWEN4_HOME` 指定新位置。  图片内容优先用 `qwen-vision` 的 `inspect_image` 工具：传本地路径和具体问题，仅将视觉模型的文字观察送回主对话。剪贴板图片需先保存为本地文件。
 - `release-online.cmd`：在 Windows 的 `main` 上自动提交未忽略的工作区改动并递增补丁版本，测试后构建 EXE、两种 APK，
   由配对 Mac 构建并拉回两种 IPA，再部署服务端和网页、推送 GitHub 提交及标签并发布五个安装包。
   `--dry-run` 离线显示计划，`--check` 检查前置条件，`--resume` 接续未完成的同一版本。
@@ -30,7 +30,7 @@
 - 忽略规则：以仓库根 `.gitignore` 为准（前导 `/` 只锚定游戏根，改完不用重启服务）。
   被忽略的路径**永远不会同步**；`diffWithPeer` 会把「对端有、但被本机规则挡住」的文件列出来，
   看到那段提示就去改 `.gitignore` / `config.ignore`。
-- `重启同步服务.cmd` / `restart-sync.cmd` → `node sync/sync.js restart`（改过口令或端口后跑一次）。
+- `restart-sync.cmd` → `node sync/sync.js restart`（改过口令或端口后跑一次）。
 
 > **2026-11-10 退役**：单机版启动器（`启动游戏.*` / `停止游戏.command` / `start-game.ps1` /
 > `game-exit-watch.sh` / `serve.js` / `serve.py` / `update-game.js`）、单机出包入口
@@ -39,7 +39,7 @@
 
 ## 从 Qwen4 工作区发布
 
-双击 `qwen4-workspace.cmd` 进入本仓库。Qwen4 负责审查改动、整理 `nextNotes` 和解读检查结果，发布脚本直接执行固定步骤。
+双击 `claude-qwen.cmd` 进入项目工作流。Claude Code 与本地 Qwen 负责审查改动、整理 `nextNotes` 和解读检查结果，发布脚本直接执行固定步骤。
 
 1. 运行 `scripts\release-online.cmd --dry-run --json`，检查 `targetVersion`、`notes`、`changedPaths` 和 `blockers`。正式发布会提交 `changedPaths` 中的未忽略改动。只为玩家可感知的改动补 `nextNotes`，已有发布记录保持原样。默认目标为当前补丁号 +1；里程碑版本在 dry-run / check / publish 都显式加 `--target-version x.y.z`，禁止用改当前版本的方式凑目标。
 2. 运行 `scripts\release-online.cmd --check --expect-version <targetVersion> --json`。它连接 GitHub、发布服务器和配对 Mac 检查前置条件。确认 `ok=true` 后使用这份检查结果。

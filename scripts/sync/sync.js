@@ -97,7 +97,7 @@ const FW_RULE_NAME = 'SSDZ Sync';        // Windows 入站放行规则的名字�
  * 所以：Windows + stdout 真的连着控制台时，**主动把控制台切成 65001**。
  * 改的是"这个控制台"（子进程共享同一个控制台，所以 chcp 生效），不影响调用方之外的任何东西；
  * 输出被重定向时（不是 TTY）什么都不做 —— 那种情况下字节本来就是 UTF-8，由读的人负责。
- * 注：一键同步.cmd / 重启同步服务.cmd 里也先 chcp 了，这里是"直接手敲 node"时的兜底。 */
+ * 注：一键同步.cmd / restart-sync.cmd 里也先 chcp 了，这里是"直接手敲 node"时的兜底。 */
 function ensureUtf8Console() {
   if (process.platform !== 'win32') return;
   if (!process.stdout.isTTY) return;

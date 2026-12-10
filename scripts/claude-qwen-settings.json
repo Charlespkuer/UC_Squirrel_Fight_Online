@@ -1,0 +1,13 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:11443",
+    "ANTHROPIC_AUTH_TOKEN": "ollama",
+    "ANTHROPIC_API_KEY": "",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "qwen4-35b-a3b-iq2s",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "qwen4-35b-a3b-iq2s",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "qwen4-35b-a3b-iq2s",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "qwen4-35b-a3b-iq2s",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "65536",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192"
+  }
+}
