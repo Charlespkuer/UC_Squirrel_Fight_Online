@@ -20,7 +20,9 @@ function run(cmd, args, cwd = ROOT, options = {}) {
   return result;
 }
 function batch(file, args, cwd = ROOT, options = {}) {
-  return run(process.env.ComSpec || 'cmd.exe', ['/d', '/c', file, ...args], cwd, options);
+  // cmd.exe 不会在 cwd 里找相对文件名；.bat 一律给绝对路径，否则报「不是内部或外部命令」。
+  const exe = path.isAbsolute(file) ? file : path.resolve(cwd, file);
+  return run(process.env.ComSpec || 'cmd.exe', ['/d', '/c', exe, ...args], cwd, options);
 }
 const apiArgs = process.argv.slice(2);
 /* 目标 ABI：默认 arm64（正式包）；`SSDZ_ONLINE_ABI=x86_64` 出模拟器测试包
