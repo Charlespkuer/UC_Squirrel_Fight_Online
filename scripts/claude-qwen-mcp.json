@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "qwen-vision": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["Tools/qwen-vision-mcp.cjs"]
-    }
-  }
-}

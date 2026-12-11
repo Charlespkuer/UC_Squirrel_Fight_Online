@@ -1,3 +1,12 @@
+# 开发约定文档：只有维护者/Agent 在本机需要，CI 与客户端打包都不读它们
+# （⚠ 双机同步也按 .gitignore 跑：另一台机器不会收到这些文档）
+AGENTS*.md
+
+# Claude Code + 本机 Qwen/ollama 的启动配置：路径写死 E:\AI\Qwen4-35B-A3B、连本机 11443，纯本机私货
+scripts/claude-qwen.cmd
+scripts/claude-qwen-settings.json
+scripts/claude-qwen-mcp.json
+
 # 参考素材（原 APK、参考图、网页存档、原版源码归档）不进仓库。
 # 本机归档目录叫 `reference/`（单数）；历史文档/旧配置写作 `references/`，两种都忽略。
 # references/orig/*.js 以前是 git add -f 强加进来的，所以 .gitignore 挡不住；
@@ -65,6 +74,8 @@ Thumbs.db
 desktop.ini
 # 本机 IDE 设置（只有 git.ignoreLimitWarning 这类个人项），不进仓库
 .vscode/
+# Claude Code 本机配置目录（预防性：当前仓库根没有，但用户可能随时创建）
+.claude/
 
 # 开发截图是「跑出来」的产物（战斗回归的渲染图现在写 out/battle-check/，out/ 整目录已忽略），
 # 需要留证据时手动 git add -f
