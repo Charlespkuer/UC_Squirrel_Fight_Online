@@ -304,7 +304,7 @@ test('勇者专属货品真实扣费生效，剧情之剑唯一且在镜复制�
     '2 层王者之剑：复制面板生命上限再 −22.5%');
 });
 
-test('勇者新规则：开局无 60 币、习得 5 级、铸币修炼 +3~5、渴血之剑会成长并跨镜保留', () => {
+test('勇者铸币修炼：必定 +1~3 级，升 1/2/3 级权重 3/2/1', () => {
   const { c } = setup(), T = c.Tower, H = c.TowerHero;
   const run = start(c);
   assert.equal(run.coins, 0, '开局不再送 60 试炼币');
@@ -312,13 +312,20 @@ test('勇者新规则：开局无 60 币、习得 5 级、铸币修炼 +3~5、�
   const learned = H.learn(run.hero, { rng: () => 0.99 });
   assert.equal(learned.ok, true, learned.msg);
   assert.equal(learned.level, 5, '所有新习得武技都是 5 级');
-  run.retryToken = 3;
-  const before = Number(run.hero.weapons.find(it => it.startsWith('1:')).split(':')[1]);
-  const trained = T.coinTrainHero('w:1');
-  assert.equal(trained.ok, true, trained.msg);
-  const after = Number(run.hero.weapons.find(it => it.startsWith('1:')).split(':')[1]);
-  assert.ok(after - before >= 3 && after - before <= 5, '铸币修炼应随机 +3~5 级，实际 +' + (after - before));
-  assert.equal(run.retryToken, 2, '铸币修炼消耗 1 枚铸币');
+  const weaponOf = () => Number(run.hero.weapons.find(it => it.startsWith('1:')).split(':')[1]);
+  const table = [1, 1, 1, 2, 2, 3];
+  // 固定流覆盖概率范围：0.99/0.5→+3、0.4/0.334→+2、0.01/0.0→+1
+  for (const r of [0.99, 0.5, 0.4, 0.334, 0.01, 0.0]) {
+    run.retryToken = 3;
+    const before = weaponOf();
+    vm.runInContext('Math.random = () => ' + r + ';', c);
+    const trained = T.coinTrainHero('w:1');
+    assert.equal(trained.ok, true, trained.msg);
+    const gain = weaponOf() - before;
+    const expected = table[Math.floor(r * 6)];
+    assert.equal(gain, expected, 'r=' + r + ' 应 +' + expected + ' 级，实际 +' + gain);
+    assert.equal(run.retryToken, 2, '铸币修炼消耗 1 枚铸币');
+  }
 
   /* 渴血之剑：拿到后每赢一场扣 1 次并要求献祭；献祭让它成长一层。 */
   assert.equal(T.debugGrantBuff('HB01').ok, true);

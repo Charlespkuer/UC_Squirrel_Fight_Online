@@ -2324,7 +2324,10 @@
       try {
         for (const name in VILLAGE_POP_TARGETS) {
           const c = rel(name);
-          if (c) popWrap(c, !!VILLAGE_MC_ACTIONS[name]);
+          if (!c) continue;
+          popWrap(c, !!VILLAGE_MC_ACTIONS[name]);
+          const shell = c.g && c.g.querySelector(':scope > g.uc-pop');
+          if (shell) shell.classList.add('sf-village-idle');
         }
       } finally { endHitBatch(); }
     };
@@ -2606,7 +2609,8 @@
         back.g.style.pointerEvents = 'auto';
         measureHitBox(back); popWrap(back);
         const shell = back.g.querySelector(':scope > g.uc-pop');
-        if (shell) wirePopPress(shell);
+        if (window.SfUiFeedback) SfUiFeedback.bind(back.g, { shell });
+        else if (shell) wirePopPress(shell);
         settleVillage();
         back.g.addEventListener('mouseenter', () => { back.gotoAndStop(2); settleVillage(); });
         back.g.addEventListener('mouseleave', () => { back.gotoAndStop(1); settleVillage(); });

@@ -32,14 +32,17 @@ def main(mode):
         p.add_argument("--allow-equipped", action="store_true", help="允许收回穿戴中的装备")
         p.add_argument("--allow-socketed", action="store_true", help="允许收回含镶嵌宝石的装备（宝石随装备一起收回）")
     else:
-        p.add_argument("--item", type=int, required=True, help="普通道具 ID；先查游戏字典")
+        reward = p.add_mutually_exclusive_group(required=True)
+        reward.add_argument("--item", type=int, help="普通道具 ID；先查游戏字典")
+        reward.add_argument("--gold", type=int, help="金松果数量（1–100000）")
     if mode == "bag":
         action = p.add_mutually_exclusive_group()
         action.add_argument("--add", type=int, help="增加数量（1–9999）")
         action.add_argument("--set", type=int, help="设为指定数量（0–9999）")
     else:
-        p.add_argument("--count", type=int, required=True, help="邮件附件数量（1–9999）")
+        p.add_argument("--count", type=int, help="邮件附件数量（1–9999）")
         p.add_argument("--text", default="管理员奖励", help="邮件正文，最多 200 字")
+        p.add_argument("--title", help="邮件标题，最多 20 字；缺省「管理员奖励」")
     p.add_argument("--request-id", help="本次操作唯一 ID；预览和重试使用同一个 ID")
     p.add_argument("--expect-revision", type=int, help="apply 必须提供预览返回的 revision")
     p.add_argument("--apply", action="store_true", help="实际执行；不指定则只读预览")
@@ -78,21 +81,36 @@ def main(mode):
                "allowSocketed":args.allow_socketed, "requestId":args.request_id,
                "expectRevision":args.expect_revision, "apply":args.apply}
         return execute(req, args.local_data_dir, ROOT / "tools" / "account-gear-core.cjs")
-    if args.item is None or args.item < 1:
+    if mode == "bag" and (args.item is None or args.item < 1):
         p.error("道具 ID 必须是正整数")
     if mode == "bag" and (args.add is None) == (args.set is None):
         p.error("普通道具必须指定 --add 或 --set")
     if mode == "bag" and (args.affixes is not None or args.gear_attr is not None or args.allow_equipped or args.allow_socketed):
         p.error("装备选项不能用于普通道具")
+    if mode == "mail" and args.count is not None and (args.count < 1 or args.count > 9999):
+        p.error("--count 须在 1–9999")
+    if mode == "mail" and args.gold is not None and (args.gold < 1 or args.gold > 100000):
+        p.error("--gold 须在 1–100000（金松果）")
+    if mode == "mail" and args.title is not None and not (1 <= len(args.title.strip()) <= 20):
+        p.error("--title 须为 1–20 个字符")
     action = "mail" if mode == "mail" else ("add" if args.add is not None else "set")
     count = args.count if mode == "mail" else (args.add if action == "add" else args.set)
-    if count < (0 if action == "set" else 1) or count > 9999:
-        p.error("数量超出范围")
     req = {"mode":mode, "action":action, "targetType":kind, "target":target_id,
-           "item":args.item, "count":count, "requestId":args.request_id,
+           "requestId":args.request_id,
            "expectRevision":args.expect_revision, "apply":args.apply}
     if mode == "mail":
+        req["gold"] = args.gold
         req["text"] = args.text
+        if args.title is not None:
+            req["title"] = args.title
+        if args.count is not None:
+            req["item"] = args.item
+            req["count"] = count
+    else:
+        req["item"] = args.item
+        req["count"] = count
+        if count < (0 if action == "set" else 1) or count > 9999:
+            p.error("数量超出范围")
     return execute(req, args.local_data_dir, CORE)
 
 

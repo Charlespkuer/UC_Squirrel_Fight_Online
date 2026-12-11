@@ -129,7 +129,7 @@ function unreadAlerts(accountId) {
   const rows = db.all(
     `SELECT id, text, payload, created_at FROM messages
       WHERE account_id = ? AND kind = 'login_alert' AND read_at IS NULL
-      ORDER BY created_at DESC LIMIT 5`,
+      ORDER BY CASE WHEN id LIKE 'enforcement-warning:%' THEN 0 ELSE 1 END, created_at DESC LIMIT 5`,
     Number(accountId)
   );
   return rows.map((row) => {

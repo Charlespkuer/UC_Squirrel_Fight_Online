@@ -80,11 +80,9 @@ JS
 }
 
 if [[ "$live" == "$old" ]]; then
-  # A configured enforcement verifier must still accept the new deployed source.
-  if [[ "$(systemctl show ssdz-online -p ExecStartPre --value)" == *ssdz-verify-enforcement* ]] &&
-     ! cmp -s unpack/server/game/enforcement.js "$app/server/game/enforcement.js"; then
-    echo 'Enforcement source changed. Update the server verification pin through its established workflow first.' >&2
-    exit 1
+  # Verify the staged tree with the configured startup gate before replacing live files.
+  if [[ "$(systemctl show ssdz-online -p ExecStartPre --value)" == *ssdz-verify-enforcement* ]]; then
+    SSDZ_APP_ROOT="$stage/unpack" /usr/local/bin/ssdz-verify-enforcement
   fi
   sudo -n -u ssdz env DATA_DIR="$data" BACKUP_DIR="$data/backups" "$node" "$app/server/admin-backup.js"
   sudo -n install -d -o ssdz -g ssdz -m 755 "$downloads"

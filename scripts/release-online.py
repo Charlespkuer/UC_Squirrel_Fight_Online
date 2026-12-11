@@ -851,10 +851,7 @@ def execute(args, stack, report):
             raise RuntimeError(f"线上版本 {current} 与此次发布的基线不一致")
         verifier = remote(client, "systemctl show ssdz-online -p ExecStartPre --value")
         if "ssdz-verify-enforcement" in verifier:
-            enforcement = "server/game/enforcement.js"
-            deployed = remote(client, "sha256sum /opt/ssdz/" + enforcement).split()[0]
-            if fingerprint(ROOT / enforcement)["sha256"] != deployed:
-                raise RuntimeError("反作弊源码与服务器验签版本不同，请先同步验签配置")
+            remote(client, "/usr/local/bin/ssdz-verify-enforcement")
         if state.get("deployed") and current != version:
             state.pop("deployed")
             report["deployed"] = False

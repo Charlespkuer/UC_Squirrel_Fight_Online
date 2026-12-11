@@ -63,6 +63,10 @@
 
 /* 页脚返回菜单：原版 3362（f1 金 = 常态、f2 绿 = 悬停），尺寸按原版 107.4×29.45 的宽高比放进页脚 */
 .page-home-btn{position:relative}
+/* 大返回键的可见下缘与原版 3362「返回菜单」对齐；top 不覆盖反馈使用的 transform。 */
+.page-footer>.uc-button.page-home-btn:not([data-vector="menu"]),
+.rank-shop-fallback-footer>.uc-button{top:6px}
+.rank-shop-back{margin-top:6px}
 .page-home-btn .page-home-art{display:none}
 .page-footer>.uc-button.page-home-btn.has-vector-art{width:397px;height:103px;min-width:0;padding:0;border:0;box-shadow:none;
   background:none}
@@ -161,6 +165,8 @@ g.sf-activity-btn.attention{animation:activity-attention 2.2s ease-in-out 2;
 .uc-pop:focus-visible{outline:3px solid #ffe27a;outline-offset:3px}
 /* ⚠ `.sf-hover` 是**点击路由**（ui-main.js 的 routerOf）自己加上去的类：为了让"指针到底停在 */
 .uc-pop:hover,.uc-pop.sf-hover{transform:scale(1.035);filter:drop-shadow(0 0 4px rgba(255,226,122,.9)) brightness(1.04)}
+.uc-pop.sf-village-idle:not(.sf-hover):not(:hover):not(.pressed):not(.picked){animation:village-idle-breathe 2.8s ease-in-out infinite}
+@keyframes village-idle-breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.015)}}
 
 .uc-pop.picked{animation:uc-pop-pick .46s cubic-bezier(.34,1.5,.5,1)}
 .uc-pop.pressed{animation:uc-pop-press .16s ease-out;transition:none}
@@ -171,7 +177,7 @@ g.sf-activity-btn.attention{animation:activity-attention 2.2s ease-in-out 2;
 @media (prefers-reduced-motion: reduce){
   .uc-pop{transition:none}
   .uc-pop:hover,.uc-pop.sf-hover{transform:none}
-  .uc-pop.picked{animation:none}
+  .uc-pop.sf-village-idle,.uc-pop.picked{animation:none}
   .uc-pop.pressed{animation:none}
 }
 
@@ -518,10 +524,11 @@ html[data-ui-mode="classic"] .classic-page.classic-tower,
   transform:translate(-50%,-50%) translate(var(--nx,0px),var(--ny,0px));object-fit:contain;
   filter:drop-shadow(0 1px 0 rgba(90,59,34,.42))}
 .ssfight-state b{position:absolute;right:calc(var(--u,1px) * -6);bottom:calc(var(--u,1px) * -6);
-  min-width:calc(var(--u,1px) * 26);height:calc(var(--u,1px) * 26);box-sizing:border-box;
-  border-radius:calc(var(--u,1px) * 14);background:#835230;color:#fff7d7;font-weight:bold;
-  font-family:Georgia,serif;font-size:calc(var(--u,1px) * 19);line-height:calc(var(--u,1px) * 22);
-  text-align:center;padding:0 calc(var(--u,1px) * 5);font-style:normal;
+  min-width:calc(var(--u,1px) * 32);height:calc(var(--u,1px) * 32);box-sizing:border-box;
+  border-radius:calc(var(--u,1px) * 18);background:#835230;color:#fff7d7;font-weight:bold;
+  font-family:Georgia,serif;font-size:calc(var(--u,1px) * 23);line-height:1;
+  display:flex;align-items:center;justify-content:center;text-align:center;
+  padding:0 calc(var(--u,1px) * 5) calc(var(--u,1px) * 2);font-style:normal;
   border:calc(var(--u,1px) * 2) solid #fff3c9;
   text-shadow:0 1px 0 rgba(60,30,10,.55)}
 
@@ -587,20 +594,22 @@ html[data-ui-mode="classic"] .classic-page.classic-tower,
 .status-sell-icon .status-sell-glyph{transform:translateY(-1px)}
 .status-fusion-text,.status-sell-text{position:relative;z-index:1}
 
-.classic-page[data-screen="shop"] .page-footer>.entry-pill:first-child{position:absolute;left:24px;bottom:34px}
-.classic-page[data-screen="shop"] .page-footer>.entry-pill:last-child{position:absolute;right:24px;bottom:34px}
-/* 页码徽标默认在右下角，会和「金杯商店」那颗入口叠在一起（安卓上字体更宽时更明显）：
-   只有带两颗入口的商店页把它放到「每日抽奖」与「返回菜单」中间的空档，并按自身宽度居中 ——
-   安卓 CJK 字体比 Windows 宽 1.4 倍左右，写死 left 会把徽标顶到右边那颗键上。 */
-.classic-page.shop-entries .page-counter{left:326px;right:auto;bottom:57px;transform:translateX(-50%)}
-/* 注意要压掉 .page-footer>.uc-button 的 min-width:393px，否则 width 不起作用。
-   宽度给 min-width 而不是写死 214px：安卓 CJK 回退字体更宽，写死宽度会把最后半个字裁进圆角。 */
-.uc-button.entry-pill{height:58px;width:auto;min-width:214px;min-height:0;padding:0 16px;white-space:nowrap;border:4px solid #7b5220;border-radius:32px;
-  font:700 26px/1 "Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif;color:#6b3f12;
-  letter-spacing:2px;-webkit-text-stroke:0;text-shadow:0 1px 0 #fff7d0;
-  background:linear-gradient(#fff6c6,#ffd75c 46%,#f0a81b);
-  box-shadow:inset 0 0 0 4px #fffdf3,0 3px 0 #b9832a,0 7px 14px #6b4a2433}
-.uc-button.entry-pill:hover{filter:brightness(1.05)}
+.classic-page[data-screen="shop"] .page-footer>.entry-pill:first-child{position:absolute;left:24px;bottom:8px}
+.classic-page[data-screen="shop"] .page-footer>.entry-pill:last-child{position:absolute;right:24px;bottom:8px}
+/* 页码放在两颗加宽入口之间，并与底部按钮行对齐。 */
+.classic-page.shop-entries .page-counter{left:326px;right:auto;bottom:38px;transform:translateX(-50%)}
+.uc-button.entry-pill{height:90px;width:230px;min-width:230px;min-height:0;padding:0 12px 4px;white-space:nowrap;border:0;border-radius:0;
+  font:700 26px/1 "Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif;color:transparent;
+  letter-spacing:0;--sw:0;--ol:0;--ol-c:transparent;--ol-drop:none;text-shadow:none;
+  background-color:transparent;background-position:center;background-size:100% 100%;background-repeat:no-repeat;box-shadow:none}
+.uc-button.entry-pill[data-action="lottery"]{background-image:url(../images/ui/buttons/shop-lottery-entry.svg)}
+.uc-button.entry-pill[data-action="rank-shop"]{background-image:url(../images/ui/buttons/shop-rank-entry.svg)}
+@media (hover:hover){
+  .uc-button.entry-pill[data-action="lottery"]:hover{background-image:url(../images/ui/buttons/shop-lottery-entry-hover.svg)}
+  .uc-button.entry-pill[data-action="rank-shop"]:hover{background-image:url(../images/ui/buttons/shop-rank-entry-hover.svg)}
+}
+.uc-button.entry-pill[data-action="lottery"]:active{background-image:url(../images/ui/buttons/shop-lottery-entry-hover.svg)}
+.uc-button.entry-pill[data-action="rank-shop"]:active{background-image:url(../images/ui/buttons/shop-rank-entry-hover.svg)}
 .classic-page[data-screen="status"] .status-character{left:-27px;top:15px}
 .status-right{left:510px;right:29px;top:4px}
 .status-exp{position:relative;height:87px;gap:36px;z-index:0}.status-exp:before{content:"";position:absolute;top:-8px;right:-27px;bottom:-1px;left:-105px;inset:-8px -27px -1px -105px;background:linear-gradient(90deg,transparent,#bada73 27%,#aad069);z-index:-1}

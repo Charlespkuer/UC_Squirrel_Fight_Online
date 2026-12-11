@@ -984,7 +984,7 @@
     };
 
     const content = '<h2 class="extra-lottery-heading cartoon">\u6bcf\u65e5\u5e78\u8fd0\u62bd\u5956</h2>' +
-      '<div class="lottery-ticket-corner">\u62bd\u5956\u5377 <b data-lottery-ticket>' + (s.props[TICKET] || 0) + '</b> \u5f20</div>' +
+      '<div class="lottery-ticket-corner" aria-label="\u62bd\u5956\u5377">' + C().icon('prop', TICKET) + '<span>\u00d7 <b data-lottery-ticket>' + (s.props[TICKET] || 0) + '</b></span></div>' +
       '<div class="extra-lottery-prizes">' +
       table.map((prize, i) => '<div class="extra-prize" data-prize="' + i + '">' + lotteryIcon(prize.id) + '<span>' + prize.label + '</span></div>').join('') +
       '</div>' +
@@ -1119,12 +1119,11 @@
       if (cost.tickets) parts.push('\u62bd\u5956\u5377 ' + cost.tickets + ' \u5f20');
       if (cost.gold) parts.push('\u91d1\u677e\u679c ' + cost.gold + '\uff08' + cost.goldDraws + ' \u6b21 \u00d7 ' + cost.price + '\uff09');
       const body = '<p>\u672c\u6b21\u5c06\u8fde\u62bd <b>10</b> \u6b21\u3002</p>' +
-        '<p>\u6d88\u8017\uff1a' + parts.join(' + ') + '\u3002</p>' +
-        '<p class="small-label">\u6309\u300c\u514d\u8d39 \u2192 \u62bd\u5956\u5377 \u2192 \u91d1\u677e\u679c\u300d\u9010\u6b21\u6263\u8d39\uff1b\u7ed3\u679c\u7531\u670d\u52a1\u5668\u5f00\u5956\u3002</p>';
+        '<p>\u6d88\u8017\uff1a' + parts.join(' + ') + '\u3002</p>';
       confirming = true;
       const modal = C().modal('\u786e\u8ba4\u8fde\u62bd 10 \u6b21', body, [
         { label: '\u53d6\u6d88', cls: 'muted', run: () => { confirming = false; } },
-        { label: '\u786e\u8ba4\u8fde\u62bd', cls: 'gold', run: () => { confirming = false; runTen(); } },
+        { label: '\u786e\u5b9a', cls: 'gold', run: () => { confirming = false; runTen(); } },
       ], { small: true });
       const closeX = modal && modal.element && modal.element.querySelector ? modal.element.querySelector('.modal-close') : null;
       if (closeX) closeX.addEventListener('click', () => { confirming = false; });

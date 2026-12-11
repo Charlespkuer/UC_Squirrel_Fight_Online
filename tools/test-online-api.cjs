@@ -1878,6 +1878,17 @@ async function main() {
     }
   }
 
+  {
+    const id = newNameLogin.profile.account.accountId;
+    require('../server/game/enforcement').warnAccount(id, 6, ['测试风险'], {});
+    const before = await call('GET', '/api/state', undefined, newNameLogin.token);
+    const warning = (before.alerts || []).find(a => a.payload && a.payload.kind === 'enforcement_warning');
+    if (warning) await call('POST', '/api/messages/read', { ids: [warning.id] }, newNameLogin.token);
+    const after = await call('GET', '/api/state', undefined, newNameLogin.token);
+    ok('风险警告经登录提醒下发，确认已读后不再重复弹出', !!warning &&
+      !(after.alerts || []).some(a => a.id === warning.id));
+  }
+
   /* 汇总 */
   const failed = results.filter((r) => !r.pass).map((r) => r.name);
   if (failed.length) console.log('FAILED: ' + failed.join(' | '));

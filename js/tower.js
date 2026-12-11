@@ -30,6 +30,9 @@
   const HERO_EARLY_FOE_MUL = 0.90;
   const HERO_EARLY_FOE_LAST_LAYER = 5;
 
+  // 铸币修炼收益：必定 +1~3 级，升 1/2/3 级权重 3/2/1（均匀表即等价概率）。
+  const COIN_TRAIN_LEVEL_TABLE = Object.freeze([1, 1, 1, 2, 2, 3]);
+
   const ENDLESS_EARLY_FOE_MUL = 0.95;
   const ENDLESS_EARLY_FOE_LAST_LAYER = 5;
 
@@ -2036,7 +2039,8 @@
     if (!item) return { ok: false, msg: '勇者尚未掌握这个武技。' };
     if (item.level >= 15) return { ok: false, msg: '该武技已达到真5上限。' };
     if (item.kind === 'skill' && [6, 13].includes(item.id)) return { ok: false, msg: '该技能不能升级。' };
-    const gain = 3 + Math.floor(Math.random() * 3);
+    // CONTRACT: 等级分布唯一真值；改表必须同步 js/classic-ui.js 与 js/ssfight/ui-status.js 的「+1~3 级」文案及 tools/test-tower-hero.cjs 断言。
+    const gain = COIN_TRAIN_LEVEL_TABLE[Math.floor(Math.random() * COIN_TRAIN_LEVEL_TABLE.length)];
     if (!freeCoinSpend()) run.retryToken = tokens - 1;
     const out = TowerHero.addLevels(run.hero, item.ref, gain);
     if (!out.ok) {

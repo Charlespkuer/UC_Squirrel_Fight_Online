@@ -1,7 +1,6 @@
 'use strict';
 // server/game/enforcement.js — 账号风险分级、警告与自动封禁
-// 只读检测 + 分级处置：先警告并给 24h 观察期；观察期内继续出现脚本证据才封号/IP；
-// 7 天内再次命中警告则直接封禁，避免脚本断线躲过到期检查、形成 warn→clear→warn 循环。
+// 自动检测先警告，再根据观察期内的独立证据自动处理账号，不连带封禁 IP。
 // 测试号（dev/sim/hidden）不参与自动处置；手动解封见 server/admin-enforcement.js。
 
 const db = require('../db');
@@ -25,7 +24,7 @@ const UA_FRESH_MS = Math.max(60 * 60 * 1000, Number(process.env.ENFORCEMENT_UA_F
 const FINGERPRINT_MIN_ACTIONS = Math.max(50, Number(process.env.ENFORCEMENT_FINGERPRINT_MIN_ACTIONS) || 200);
 const FINGERPRINT_SHARE = Math.min(1, Math.max(0.5, Number(process.env.ENFORCEMENT_FINGERPRINT_SHARE) || 0.75));
 const FINGERPRINT_MAX_KINDS = Math.max(2, Number(process.env.ENFORCEMENT_FINGERPRINT_MAX_KINDS) || 10);
-// 设备数 >20 是强信号；10-20 只给弱分，单独不足以警告。
+// 设备标识可能因重装或清理数据变化，只作为弱线索。
 const DEVICE_WARN_COUNT = Math.max(1, Number(process.env.ENFORCEMENT_DEVICE_WARN_COUNT) || 10);
 const NEW_HEAVY_MS = 3 * 86400000;
 const NEW_HEAVY_ACTIONS = 200;
@@ -96,9 +95,16 @@ function excludedIds(at) {
   for (const id of visibility.hiddenIdsAt(at)) ids.add(id);
   return ids;
 }
+function sendWarning(accountId, warnedAt) {
+  const text = '账号安全提醒：系统检测到需要核实的异常活动。这并不代表已认定违规，请检查账号和设备是否由本人使用；观察期内若持续出现多项异常，账号可能被自动封禁；如有疑问，请联系管理员。';
+  db.run('INSERT OR IGNORE INTO messages (id, account_id, kind, text, payload, created_at) VALUES (?,?,?,?,?,?)',
+    'enforcement-warning:' + Number(accountId) + ':' + warnedAt, Number(accountId), 'login_alert', text,
+    JSON.stringify({ kind: 'enforcement_warning', warnedAt: warnedAt }), warnedAt);
+}
 function writeWatch(accountId, risk, at) {
   const until = at + GRACE_MS;
-  db.run(`INSERT INTO account_watch(account_id,status,score,reasons,evidence,warned_at,warn_until,evidence_at,banned_at,ban_reason,updated_at)
+  db.tx(() => {
+    db.run(`INSERT INTO account_watch(account_id,status,score,reasons,evidence,warned_at,warn_until,evidence_at,banned_at,ban_reason,updated_at)
           VALUES (?,?,?,?,?,?,?,?,0,'',?)
           ON CONFLICT(account_id) DO UPDATE SET
             status='warned', score=excluded.score, reasons=excluded.reasons, evidence=excluded.evidence,
@@ -106,15 +112,17 @@ function writeWatch(accountId, risk, at) {
             banned_at=0, ban_reason='', updated_at=excluded.updated_at`,
     Number(accountId), 'warned', risk.score, JSON.stringify(risk.reasons), JSON.stringify(risk.evidence),
     at, until, risk.evidenceAt, at);
-  log(accountId, 'warn', risk.reasons.join('；'), risk.evidence, '');
+    sendWarning(accountId, at);
+    log(accountId, 'warn', risk.reasons.join('；'), risk.evidence, '');
+  });
 }
 function clearWatch(accountId, at) {
   db.run('DELETE FROM account_watch WHERE account_id = ?', Number(accountId));
-  log(accountId, 'clear', '观察期结束且未再出现脚本证据', {}, '');
+  log(accountId, 'clear', '观察期结束且未出现新风险线索', {}, '');
 }
 function banText(risk) {
   const detail = (risk.reasons || []).slice(0, 4).join('；');
-  return `自动封禁：检测到自动化脚本/多开行为（${detail}）。解封请加 QQ 群 ${QQ_GROUP} 联系群主。`;
+  return `账号封禁：${detail || '观察期内持续出现异常'}。解封请加 QQ 群 ${QQ_GROUP} 联系群主。`;
 }
 function banAccount(accountId, risk, at) {
   const id = Number(accountId);
@@ -130,14 +138,6 @@ function banAccount(accountId, risk, at) {
         String(s.token_hash), id, 'banned', at);
     }
     db.run('DELETE FROM sessions WHERE account_id = ?', id);
-    for (const row of ips) {
-      const ip = String(row.ip || '');
-      if (!ip || ip === '127.0.0.1' || ip === '::1' || IP_ALLOWLIST.has(ip)) continue;
-      db.run(`INSERT INTO banned_ips(ip,until,reason,account_id,created_at) VALUES (?,?,?,?,?)
-              ON CONFLICT(ip) DO UPDATE SET until=excluded.until, reason=excluded.reason,
-                account_id=excluded.account_id, created_at=excluded.created_at`,
-        ip, at + IP_BAN_MS, reason, id, at);
-    }
     // 直接封禁时可能还没有 watch 行（如 7 天内重复警告），用 upsert；已有 warned 行的警告时间保留。
     db.run(
       `INSERT INTO account_watch(account_id,status,score,reasons,evidence,warned_at,warn_until,evidence_at,banned_at,ban_reason,updated_at)
@@ -168,7 +168,7 @@ function evaluate(at) {
   const devMap = new Map(devRows.map((r) => [Number(r.account_id), r]));
   const burstRows = db.all(`SELECT account_id, CAST(created_at / 1000 AS INTEGER) sec,
       COUNT(*) n, MAX(created_at) last
-    FROM action_log WHERE created_at >= ?
+    FROM action_log WHERE created_at >= ? AND ok = 1
     GROUP BY account_id, sec HAVING n >= 5`, at - 3600000);
   const burstMap = new Map();
   for (const r of burstRows) {
@@ -179,12 +179,12 @@ function evaluate(at) {
   // 7 天动作指纹：一个动作占绝对多数且动作种类极少。
   const actionMap = new Map();
   for (const r of db.all(`SELECT account_id, name, COUNT(*) n, MAX(created_at) last
-      FROM action_log WHERE created_at >= ? GROUP BY account_id, name`, at - 7 * 86400000)) {
+      FROM action_log WHERE created_at >= ? AND ok = 1 AND name <> 'supportPromptTake' GROUP BY account_id, name`, at - 7 * 86400000)) {
     const id = Number(r.account_id);
     const cur = actionMap.get(id) || { total: 0, kinds: 0, topName: '', topN: 0, last: 0 };
     const n = Number(r.n) || 0;
     cur.total += n; cur.kinds += 1;
-    if (n > cur.topN) { cur.topN = n; cur.topName = String(r.name || ''); }
+    if (n > cur.topN) { cur.topN = n; cur.topName = String(r.name || ''); cur.topLast = Number(r.last) || 0; }
     cur.last = Math.max(cur.last, Number(r.last) || 0);
     actionMap.set(id, cur);
   }
@@ -221,7 +221,7 @@ function evaluate(at) {
       evidence.ua = String(ua.ua).slice(0, 160);
     }
     if (Number(dev.total) > 20) {
-      score += 6;
+      score += 2;
       reasons.push('累计绑定 ' + Number(dev.total) + ' 个设备标识（浏览器弱标识可被脚本批量生成）');
       evidenceAt = Math.max(evidenceAt, Number(dev.last_bound) || 0);
       evidence.devicesTotal = Number(dev.total);
@@ -232,7 +232,7 @@ function evaluate(at) {
       evidence.devicesTotal = Number(dev.total);
     }
     if (Number(dev.d1h) >= 5 || Number(dev.d24h) >= 20) {
-      score += 4;
+      score += 2;
       const n = Number(dev.d1h) >= 5 ? Number(dev.d1h) : Number(dev.d24h);
       reasons.push('过去 1 小时/24 小时新增 ' + n + ' 个设备绑定');
       evidenceAt = Math.max(evidenceAt, Number(dev.last_bound) || 0);
@@ -249,14 +249,10 @@ function evaluate(at) {
       score += 4;
       reasons.push('7 天内 ' + act.total + ' 次动作中「' + act.topName + '」占 '
         + Math.round(act.topN / act.total * 100) + '%，仅 ' + act.kinds + ' 种动作');
-      evidenceAt = Math.max(evidenceAt, act.last);
+      evidenceAt = Math.max(evidenceAt, act.topLast);
       evidence.actionFingerprint = { total: act.total, top: act.topName, topN: act.topN, kinds: act.kinds };
     }
-    if (priorWarn) {
-      score += 2;
-      reasons.push('7 天内已有警告记录');
-      evidence.priorWarnAt = priorWarn;
-    }
+    if (priorWarn) evidence.priorWarnAt = priorWarn;
     if (ipBanned >= IP_CLUSTER_BANNED) {
       score += 2;
       reasons.push('与 ' + ipBanned + ' 个已封账号共用 IP');
@@ -269,7 +265,7 @@ function evaluate(at) {
       evidenceAt = Math.max(evidenceAt, act.last);
       evidence.newAccountActions = act.total;
     }
-    if (score >= WARN_SCORE && reasons.length) out.push({ accountId: id, name: a.name, tag: a.tag, score, reasons, evidenceAt, evidence });
+    if (score > 0 && reasons.length) out.push({ accountId: id, name: a.name, tag: a.tag, score, reasons, evidenceAt, evidence });
   }
   return out.sort((a, b) => b.score - a.score || a.accountId - b.accountId);
 }
@@ -334,16 +330,36 @@ function escalateIps(at, dry, risks) {
   return out;
 }
 
-// 7 天内已有警告（含人工）→ 第二次命中直接封，不再进新一轮 24h 观察。
-function priorWarnAt(accountId, at) {
-  const row = db.get(
-    `SELECT created_at FROM enforcement_log
-      WHERE account_id = ? AND action IN ('warn', 'warn_manual')
-        AND created_at >= ? AND created_at <= ?
-      ORDER BY created_at DESC, id DESC LIMIT 1`,
-    Number(accountId), at - REPEAT_WARN_MS, at
-  );
-  return row ? Number(row.created_at) || 0 : 0;
+// Only signals observed after the warning and inside its observation period can
+// contribute to an automatic ban. Persist them because sessions can expire.
+function observationEvidence(id, w, at) {
+  const from = Number(w.warned_at) || 0;
+  const to = Math.min(at, Number(w.warn_until) || 0);
+  const evidence = json(w.evidence, {});
+  const observed = Object.assign({}, evidence.afterWarning || {});
+  if (to <= from) return { evidence, observed };
+  const ua = db.get(`SELECT ua, MAX(last_seen) last_seen FROM sessions
+    WHERE account_id=? AND last_seen>? AND last_seen<=? AND ua<>'' AND (${SCRIPT_UA_SQL})`,
+    id, from, to, ...SCRIPT_UA_TOKENS.map(t => '%' + t + '%'));
+  if (ua && ua.ua) observed.ua = { ua: String(ua.ua).slice(0, 160), at: Number(ua.last_seen) };
+  const burst = db.get(`SELECT COUNT(*) seconds, MAX(n) max, MAX(last) last FROM (
+    SELECT COUNT(*) n, MAX(created_at) last FROM action_log
+    WHERE account_id=? AND created_at>? AND created_at<=? AND ok=1 AND name<>'supportPromptTake'
+    GROUP BY CAST(created_at / 1000 AS INTEGER) HAVING COUNT(*)>=5)`, id, from, to);
+  if (burst && Number(burst.seconds) >= 3) observed.bursts = {
+    seconds: Number(burst.seconds), max: Number(burst.max), at: Number(burst.last),
+  };
+  const actions = db.all(`SELECT name, COUNT(*) n, MAX(created_at) last FROM action_log
+    WHERE account_id=? AND created_at>? AND created_at<=? AND ok=1 AND name<>'supportPromptTake'
+    GROUP BY name ORDER BY n DESC`, id, from, to);
+  const total = actions.reduce((sum, row) => sum + Number(row.n), 0);
+  if (actions.length && total >= FINGERPRINT_MIN_ACTIONS && actions.length <= FINGERPRINT_MAX_KINDS &&
+      Number(actions[0].n) / total >= FINGERPRINT_SHARE) {
+    observed.fingerprint = { total, kinds: actions.length, name: String(actions[0].name),
+      count: Number(actions[0].n), at: Number(actions[0].last) };
+  }
+  evidence.afterWarning = observed;
+  return { evidence, observed };
 }
 
 function scan(opts) {
@@ -351,38 +367,58 @@ function scan(opts) {
   const dry = !!(opts && opts.dry) || DRY_RUN;
   const risks = evaluate(at);
   const byId = new Map(risks.map((r) => [r.accountId, r]));
-  const watches = new Map(db.all('SELECT * FROM account_watch').map((r) => [Number(r.account_id), r]));
-  const result = { at, candidates: risks, warned: [], banned: [], cleared: [], ipBanned: [], dry };
+  const watches = new Map(db.all('SELECT w.* FROM account_watch w JOIN accounts a ON a.id = w.account_id').map((r) => [Number(r.account_id), r]));
+  const excluded = excludedIds(at);
+  const result = { at, candidates: risks, warned: [], review: [], banned: [], cleared: [], ipBanned: [], dry };
+  const resolved = new Map(db.all(`SELECT account_id, MAX(created_at) last FROM enforcement_log
+    WHERE action IN ('clear','unban') GROUP BY account_id`).map(r => [Number(r.account_id), Number(r.last) || 0]));
   const all = new Set([...byId.keys(), ...watches.keys()]);
   for (const id of all) {
+    if (excluded.has(id)) continue;
     const risk = byId.get(id);
     const w = watches.get(id);
     if (w && w.status === 'banned') continue;
+    if (w && w.status === 'review') {
+      // Legacy reviews start a new warning period; old evidence never causes an immediate ban.
+      const renewed = risk || { score: Number(w.score) || WARN_SCORE,
+        reasons: json(w.reasons, []), evidence: json(w.evidence, {}), evidenceAt: at };
+      renewed.evidence = Object.assign({}, renewed.evidence);
+      delete renewed.evidence.afterWarning;
+      if (!dry) writeWatch(id, renewed, at);
+      result.warned.push({ accountId: id, score: renewed.score, reasons: renewed.reasons, migrated: true, dry });
+      continue;
+    }
     if (w && w.status === 'warned') {
       const warnedAt = Number(w.warned_at) || 0;
+      if (!dry && Number(w.score) >= WARN_SCORE && warnedAt > 0) sendWarning(id, warnedAt);
+      const { evidence, observed } = observationEvidence(id, w, at);
+      if (!dry && JSON.stringify(evidence) !== JSON.stringify(json(w.evidence, {}))) {
+        db.tx(() => {
+          db.run('UPDATE account_watch SET evidence=?, updated_at=? WHERE account_id=? AND status=?',
+            JSON.stringify(evidence), at, id, 'warned');
+          log(id, 'evidence', '观察期内的独立风险线索', evidence, '');
+        });
+      }
       if (at >= Number(w.warn_until)) {
-        // 24h 观察期结束：期间又出现脚本证据才封；完全停了就清掉警告。
-        const newEvidence = !!risk && risk.score >= WARN_SCORE && risk.evidenceAt > warnedAt + 60 * 1000;
-        if (newEvidence) result.banned.push(dry ? { accountId: id, dry: true, risk } : banAccount(id, risk, at));
-        else if (!dry) { clearWatch(id, at); result.cleared.push(id); }
-        else result.cleared.push(id);
+        // Action burst and fingerprint can describe the same behavior, so they
+        // do not corroborate each other. Require a separate client signal too.
+        if (observed.ua && (observed.bursts || observed.fingerprint)) {
+          const reasons = ['警告后检测到非游戏客户端', observed.bursts ? '警告后持续出现高频操作' : '警告后出现高度重复的操作'];
+          const banRisk = { score: Number(w.score), reasons, evidence, evidenceAt: at };
+          result.banned.push(dry ? { accountId: id, reasons, dry: true } : banAccount(id, banRisk, at));
+        } else {
+          if (!dry) clearWatch(id, at);
+          result.cleared.push(id);
+        }
       }
       continue;
     }
     if (risk && risk.score >= WARN_SCORE) {
-      const prior = priorWarnAt(id, at);
-      if (prior) {
-        risk.reasons = (risk.reasons || []).concat('7 天内重复警告');
-        risk.evidence = Object.assign({}, risk.evidence || {}, { repeatWarnAt: prior });
-        result.banned.push(dry ? { accountId: id, dry: true, risk } : banAccount(id, risk, at));
-        continue;
-      }
+      if (risk.evidenceAt <= (resolved.get(id) || 0)) continue;
       if (!dry) { writeWatch(id, risk, at); result.warned.push({ accountId: id, score: risk.score, reasons: risk.reasons }); }
       else result.warned.push({ accountId: id, score: risk.score, reasons: risk.reasons, dry: true });
     }
   }
-  result.ipBanned = escalateIps(at, dry, risks);
-  // 先算升级再清理过期行，过期 IP 的再次违规才能按“重复”延长。
   if (!dry) db.run('DELETE FROM banned_ips WHERE until <= ?', at);
   return result;
 }
@@ -396,10 +432,10 @@ function statusFor(accountId) {
     const until = db.get('SELECT MAX(until) until FROM banned_ips WHERE account_id = ?', id);
     return { status: 'banned', reason: String((w && w.ban_reason) || account.ban_reason || '违规'), qq: QQ_GROUP, until: Number(until && until.until) || 0 };
   }
-  if (!w || w.status !== 'warned') return null;
-  if (Number(w.warn_until) <= now()) return null;
+  if (!w || (w.status !== 'warned' && w.status !== 'review')) return null;
+  if (w.status === 'warned' && Number(w.warn_until) <= now()) return null;
   return {
-    status: 'warned', score: Number(w.score), reasons: json(w.reasons, []), qq: QQ_GROUP,
+    status: w.status, score: Number(w.score), reasons: json(w.reasons, []), qq: QQ_GROUP,
     warnedAt: Number(w.warned_at), warnUntil: Number(w.warn_until),
     graceHours: Math.round(GRACE_MS / 3600000), ipBanDays: Math.round(IP_BAN_MS / 86400000),
   };
@@ -440,6 +476,7 @@ function health() {
     enabled: ENABLED,
     dryRun: DRY_RUN,
     warned: count("SELECT COUNT(*) n FROM account_watch WHERE status = 'warned' AND warn_until > ?", at),
+    review: count("SELECT COUNT(*) n FROM account_watch WHERE status = 'review'"),
     banned: count('SELECT COUNT(*) n FROM accounts WHERE banned = 1'),
     bannedIps: count('SELECT COUNT(*) n FROM banned_ips WHERE until > ?', at),
   };
@@ -448,7 +485,7 @@ function health() {
 let timer = null;
 function startScheduler() {
   if (!ENABLED || timer) return;
-  const run = () => { try { const r = scan(); if (r.warned.length || r.banned.length || r.ipBanned.length) console.log('[enforcement] warn=' + r.warned.length + ' ban=' + r.banned.length + ' ip=' + r.ipBanned.length); } catch (e) { console.error('[enforcement] scan failed', e && e.message); } };
+  const run = () => { try { const r = scan(); if (r.warned.length || r.banned.length) console.log('[enforcement] warn=' + r.warned.length + ' ban=' + r.banned.length); } catch (e) { console.error('[enforcement] scan failed', e && e.message); } };
   timer = setInterval(run, SCAN_MS);
   timer.unref();
   const boot = setTimeout(run, 5000);

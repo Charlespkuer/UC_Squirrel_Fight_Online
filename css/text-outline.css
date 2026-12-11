@@ -25,7 +25,7 @@
 }
 
 html.is-android .cartoon,
-html.is-android .uc-button:not(.entry-pill),
+html.is-android .uc-button,
 html.is-android .uc-tab:not(.has-vector-tab),
 html.is-android .home-exp-label,
 html.is-android .status-lines dt,

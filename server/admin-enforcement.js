@@ -49,6 +49,7 @@ function find(db, text) {
 function fmt(t) { return t ? new Date(Number(t)).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '-'; }
 function usage() {
   console.log('用法：node server/admin-enforcement.js --list [--json]');
+  console.log('      node server/admin-enforcement.js --clear-review 40');
   console.log('      node server/admin-enforcement.js --unban 40');
   console.log('      node server/admin-enforcement.js --unban-ip 203.0.113.7');
   console.log('      --db <file>  指定数据库（默认 DATA_DIR/ssdz.db 或 /var/lib/ssdz/ssdz.db）');
@@ -60,6 +61,22 @@ ensure(db);
 const now = Date.now();
 
 if (has('--help') || has('-h')) { usage(); db.close(); process.exit(0); }
+
+if (has('--clear-review')) {
+  const rows = find(db, opt('--clear-review', ''));
+  if (!rows || rows.length !== 1) throw new Error('账号不存在或不唯一');
+  const a = rows[0];
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const removed = Number(db.prepare("DELETE FROM account_watch WHERE account_id=? AND status IN ('warned','review')").run(Number(a.id)).changes);
+    if (!removed) throw new Error('账号没有待复核的风险记录');
+    db.prepare('INSERT INTO enforcement_log(account_id,action,reason,evidence,ip,created_at) VALUES (?,?,?,?,?,?)')
+      .run(Number(a.id), 'clear', '管理员复核后解除风险观察', '{}', '', now);
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+  console.log(JSON.stringify({ ok: true, action: 'clear-review', account: { id: Number(a.id), name: a.name, tag: a.tag } }, null, 2));
+  db.close(); process.exit(0);
+}
 
 if (has('--unban')) {
   const rows = find(db, opt('--unban', ''));
@@ -100,6 +117,11 @@ const out = {
     reasons: JSON.parse(w.reasons || '[]'), warnedAt: Number(w.warned_at), warnUntil: Number(w.warn_until),
     active: Number(w.warn_until) > now,
   })),
+  reviews: watches.filter((w) => w.status === 'review').map((w) => ({
+    accountId: Number(w.account_id), name: w.name, tag: w.tag, score: Number(w.score),
+    reasons: JSON.parse(w.reasons || '[]'), evidence: JSON.parse(w.evidence || '{}'),
+    warnedAt: Number(w.warned_at), evidenceAt: Number(w.evidence_at),
+  })),
   bannedAccounts: watches.filter((w) => w.status === 'banned').map((w) => ({
     accountId: Number(w.account_id), name: w.name, tag: w.tag, reason: String(w.ban_reason || ''),
     bannedAt: Number(w.banned_at),
@@ -111,6 +133,9 @@ console.log('库：' + dbPath);
 console.log('\n=== 警告中 ===');
 if (!out.warnings.length) console.log('（无）');
 for (const w of out.warnings) console.log(`#${w.accountId} ${w.name}#${w.tag} score=${w.score} until ${fmt(w.warnUntil)} ${w.active ? 'ACTIVE' : 'expired'}\n  ${w.reasons.join('；')}`);
+console.log('\n=== 待人工复核 ===');
+if (!out.reviews.length) console.log('（无）');
+for (const w of out.reviews) console.log(`#${w.accountId} ${w.name}#${w.tag} score=${w.score} 新线索 ${fmt(w.evidenceAt)}\n  ${w.reasons.join('；')}\n  ${JSON.stringify(w.evidence)}`);
 console.log('\n=== 已自动封禁账号 ===');
 if (!out.bannedAccounts.length) console.log('（无）');
 for (const b of out.bannedAccounts) console.log(`#${b.accountId} ${b.name}#${b.tag} at ${fmt(b.bannedAt)}\n  ${b.reason}`);

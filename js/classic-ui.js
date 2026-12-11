@@ -619,6 +619,8 @@
     p.innerHTML = head + (opts.above || '') + '<div class="classic-board ' + (opts.cls || '') + '">' + content + '</div>' + foot + (opts.counter ? '<span class="page-counter' + (opts.counterPlace === 'board' ? ' in-board' : '') + '">' + opts.counter + '</span>' : '');
     $('#ui').appendChild(p);
     installVectorChrome(p);
+    const footerHome=$('.page-home-btn',p);
+    if(footerHome && window.SfUiFeedback) SfUiFeedback.bind(footerHome);
     bind(p, Object.assign({}, actions, {home}));
     if(window.Main && Main.resizeLayout)Main.resizeLayout();
     if (keepTop || keepLeft) {
@@ -1329,10 +1331,10 @@
       return '<button type="button" class="hero-train-row" data-hero-train-ref="' + esc(it.ref) + '"' + (maxed ? ' disabled' : '') + '>' +
         '<span class="hero-train-icon">' + icon(it.kind, it.id, false, false, it.level > 10) + '</span>' +
         '<span class="hero-train-name"><b>' + esc(it.name) + '</b><em>' + heroLevelText(it.level) + ' → ' +
-          heroLevelText(Math.min(15, it.level + 3)) + '~' + heroLevelText(Math.min(15, it.level + 5)) + '</em></span>' +
-        '<span class="hero-train-cost">1 铸币<br><i>+3~5 级</i></span></button>';
+          heroLevelText(Math.min(15, it.level + 1)) + '~' + heroLevelText(Math.min(15, it.level + 3)) + '</em></span>' +
+        '<span class="hero-train-cost">1 铸币<br><i>+1~3 级</i></span></button>';
     }).join('');
-    const m = modal('铸币修炼', '<div class="hero-train-panel"><p>选择一门武技，必定提升 <b>3~5</b> 个小级（封顶真5）。' +
+    const m = modal('铸币修炼', '<div class="hero-train-panel"><p>选择一门武技，必定提升 <b>1~3</b> 个小级（封顶真5）。' +
       '当前铸币 <b class="gold-text">' + coins + '</b> 枚。</p><div class="hero-train-list">' + rows + '</div></div>',
       [{ label: '返回', cls: 'muted' }], { small: true });
     if (m && m.element) {
@@ -2104,6 +2106,7 @@
       page.appendChild(foot);
       const b = $('[data-action="rank-shop-fallback"]', foot);
       if (b) b.onclick = onBack;
+      if (b && window.SfUiFeedback) SfUiFeedback.bind(b);
     };
     const mount = () => {
       if (!window.SfRender || !SfRender.mountSymbol) { fallback(); return; }
@@ -2131,6 +2134,7 @@
         view.g.setAttribute('tabindex', '0');
         view.g.setAttribute('aria-label', '返回');
         view.g.style.outline = 'none';
+        if (window.SfUiFeedback) SfUiFeedback.bind(view.g, { shell: host });
         const hover = (on) => { try { view.gotoAndStop(on ? 2 : 1); } catch (e) {} };
         view.g.addEventListener('pointerenter', () => hover(true));
         view.g.addEventListener('pointerleave', () => hover(false));
