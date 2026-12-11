@@ -231,6 +231,10 @@ def bump(state):
     marker = "  const releases = [\n"
     if notice.count(marker) != 1:
         raise RuntimeError("找不到更新公告列表")
+    # 公告条目注入必须幂等：base 已带本版本条目（例如版本号与公告随修复一起进了 HEAD）时
+    # 再注入一次会让 verify_notice 数到两条同版本而失败。
+    if re.search(rf"version: '{re.escape(version)}',", notice):
+        return
     entry = (f"    {{\n      version: '{version}', date: '{date}',\n"
              f"      notes: {json.dumps(note, ensure_ascii=False)},\n    }},\n")
     (ROOT / "js/online-notice.js").write_text(notice.replace(marker, marker + entry) + "\n",
