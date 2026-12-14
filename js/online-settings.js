@@ -21,6 +21,13 @@
     if (m && m.element && m.element.classList) m.element.classList.add('password-dialog');
     const form = m && m.element ? m.element.querySelector('form') : null;
     if (!form) return m;
+    // 返回/确认修改上移到表单上方：m.element 是 overlay，真正的容器是 .classic-modal（section）。
+    // 按钮行是 modal() 的最后一个子节点，整体搬到 .modal-body 前面。
+    // onclick 与矢量按钮都已挂在按钮节点本身，搬运不影响交互；form 留在 .modal-body 内，focus 逻辑不变。
+    const box = m.element.querySelector('.classic-modal');
+    const buttonsRow = box ? box.querySelector('.modal-buttons') : null;
+    const body = box ? box.querySelector('.modal-body') : null;
+    if (buttonsRow && body && body.previousSibling !== buttonsRow) box.insertBefore(buttonsRow, body);
     const note = form.querySelector('[role="alert"]');
     const field = (name) => form.querySelector('input[name="' + name + '"]');
     const buttons = m.element.querySelectorAll('.modal-buttons button');

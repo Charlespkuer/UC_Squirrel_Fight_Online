@@ -24,6 +24,8 @@ Environment=ALLOW_BROWSER_DEVICES=true
 # Environment=ASSET_BASE=https://<bucket>.cos.<region>.myqcloud.com
 Environment=ALLOW_ORIGIN=tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://140.143.142.110:5896,http://127.0.0.1:5896,http://localhost:5896
 Environment=LOG_REQUESTS=0
+# glibc 默认按线程开 arena 且不主动归还空闲页；2 个 arena 足够 2 vCPU，能明显压低 anon RSS。
+Environment=MALLOC_ARENA_MAX=2
 EnvironmentFile=-/etc/ssdz/creator.env
 EnvironmentFile=-/etc/ssdz/owner.env
 # 备份由 ssdz-backup.timer 在独立进程 / cgroup 里跑，避免 VACUUM INTO 阻塞 API 事件循环。
@@ -36,7 +38,7 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/ssdz
-# 常驻 anon 约 200M；页缓存超过 480M 由内核回收，640M 是硬顶。
+# 常驻 anon 约 200–280M；页缓存超过 480M 由内核回收，640M 是硬顶。
 # MemorySwapMax=0 保证页缓存回收不会把 Node 堆换出（换出会造成请求抖动）。
 MemoryHigh=480M
 MemoryMax=640M

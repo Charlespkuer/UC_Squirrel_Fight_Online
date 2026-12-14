@@ -585,14 +585,20 @@ const SCHEMA = [
 function open(opts) {
   if (db) return db;
   const dir = (opts && opts.dir) || config.dataDir;
-  fs.mkdirSync(dir, { recursive: true });
   const file = (opts && opts.file) || path.join(dir, 'ssdz.db');
+  if (opts && opts.readOnly) {
+    db = new DatabaseSync(file, { readOnly: true });
+    return db;
+  }
+  fs.mkdirSync(dir, { recursive: true });
   db = new DatabaseSync(file);
   // 小内存主机只保留 16 MB 页缓存；禁用 mmap，避免数据库映射触发服务内存回收。
   db.exec('PRAGMA cache_size = -16000');
   db.exec('PRAGMA mmap_size = 0');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA temp_store = MEMORY');
+  // WAL 只保留一个有限的回放窗口；checkpoint 后不需要 50MB 的旧 WAL 一直占页缓存。
+  db.exec('PRAGMA journal_size_limit = 33554432');
   for (const sql of SCHEMA) db.exec(sql);
   migrate();
   return db;
@@ -932,7 +938,31 @@ function metaSet(key, value) {
     String(key), String(value));
 }
 
+// 应用侧内存回收：只释放 SQLite 自己的缓存/临时页，并尝试一次非阻塞 checkpoint。
+// 不做 VACUUM，也不阻塞请求；真正的 cgroup 页缓存回收在 root memguard 里。
+function optimizeMemory() {
+  const out = { at: Date.now(), shrink: false, checkpoint: null, optimize: false };
+  try {
+    handle().exec('PRAGMA shrink_memory');
+    out.shrink = true;
+  } catch (e) { out.shrinkError = String((e && e.message) || e); }
+  try {
+    const row = prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+    out.checkpoint = row ? {
+      busy: Number(row.busy) || 0,
+      log: Number(row.log) || 0,
+      checkpointed: Number(row.checkpointed) || 0,
+    } : null;
+  } catch (e) { out.checkpointError = String((e && e.message) || e); }
+  try {
+    handle().exec('PRAGMA optimize');
+    out.optimize = true;
+  } catch (e) { out.optimizeError = String((e && e.message) || e); }
+  out.durationMs = Date.now() - out.at;
+  return out;
+}
+
 module.exports = {
-  open, close, handle, get, all, run, tx, backupTo, SCHEMA_VERSION,
+  open, close, handle, get, all, run, tx, backupTo, optimizeMemory, SCHEMA_VERSION,
   metaGet, metaSet,
 };

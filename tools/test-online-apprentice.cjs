@@ -342,6 +342,80 @@ async function main() {
   assert.equal(combinedClaim.totalGold, combinedView.tribute.gold);
   assert.equal(combinedClaim.details.reduce((n, d) => n + d.exp, 0), 1500, '明细与实际到账一致');
   db.run('DELETE FROM apprenticeships WHERE prentice_id = ?', idC);
+  db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
+
+  /* 4e. 月卡定向补满：窗口内没有徒弟也能领满合计上限，一天只领一次。 */
+  db.run('DELETE FROM apprenticeships WHERE master_id = ?', idA);
+  const fillKey = 'apprentice_special_fill_v1';
+  db.metaSet(fillKey, JSON.stringify({
+    accountIds: [idA],
+    startDate: localDate(), endDate: '9999-12-31',
+  }));
+  const pass = require('../server/game/tribute-pass');
+  const player = db.get('SELECT player_id FROM player_ids WHERE account_id=?', idA).player_id;
+  const { targets } = require('../server/admin-grants/targets.cjs');
+  assert.deepEqual(targets(['--players', player + ',' + player]), [idA]);
+  const command = (mode, ...args) => require('node:child_process').execFileSync('python', [
+    path.join(OUT, '../tools/account-item-transport.py'), mode, '--local-data-dir', DATA,
+    '--player-id', String(player), ...args,
+  ], { encoding: 'utf8' });
+  const grant = (...args) => command('pass', ...args);
+  const pet = (...args) => JSON.parse(command('pet', '--pet-id', '20', '--request-id', 'test_pet_001', ...args));
+  const petRev = String(pet().account.revision);
+  assert.equal(pet('--apply', '--expect-revision', petRev).petAfter.id, 20);
+  assert.equal(pet('--apply', '--expect-revision', petRev).phase, 'duplicate');
+  assert.equal(JSON.parse(command('black-set', '--date', localDate())).mode, 'dry-run');
+  const gift = () => JSON.parse(command('black-set', '--date', localDate(), '--apply'));
+  assert.equal(gift().out[0].granted.length, 4);
+  assert.equal(gift().out[0].skipped, true);
+  assert.equal(JSON.parse(grant('--remove'))[0].applied, false);
+  assert.equal(pass.active(idA), true);
+  grant('--remove', '--apply');
+  assert.equal(pass.active(idA), false);
+  grant('--start', localDate(), '--days', '1', '--apply');
+  assert.equal(pass.active(idA), true);
+  db.metaSet(pass.keyFor(idA), '');
+  assert.equal(pass.windowFor('2026-12-13').endDate, '2027-03-10');
+  assert.throws(() => pass.windowFor('2026-02-29'));
+  assert.throws(() => pass.windowFor('2026-12-13', 0));
+  assert.equal(pass.active(idB), false);
+  db.metaSet(pass.keyFor(idA), 'null');
+  assert.equal(pass.active(idA), false);
+  db.metaSet(pass.keyFor(idA), JSON.stringify(pass.windowFor('2026-12-13')));
+  for (const [day, expected] of [['2026-12-12', false], ['2026-12-13', true], ['2027-03-10', true], ['2027-03-11', false]]) {
+    assert.equal(pass.active(idA, day), expected);
+  }
+  db.metaSet(pass.keyFor(idA), '');
+  for (const [kind, amount] of [['exp', 13], ['gold', 36]]) {
+    db.run('INSERT INTO daily_counts(account_id,kind,date,count) VALUES(?,?,?,?)', idA, 'apprentice_tribute_' + kind, yesterday, amount);
+  }
+  const legacyPass = await ap(A.token);
+  assert.equal(legacyPass.prentices[0].tribute.special, true);
+  assert.equal(legacyPass.prentices[0].tribute.exp, 1487);
+  const preview = await call('GET', '/api/apprentice?tributePass=1', undefined, A.token);
+  assert.equal(preview.prentices.length, 0);
+  assert.deepEqual([preview.tribute.pass.exp, preview.tribute.pass.gold], [1487, 564]);
+  const initial = await state(A.token);
+  const delta = await call('POST', '/api/apprentice/tribute', { rev: initial.rev }, A.token);
+  assert.deepEqual([delta.totalExp, delta.totalGold], [1487, 564]);
+  const credited = await state(A.token);
+  assert.equal(credited.save.goldPoint - initial.save.goldPoint, 564);
+  assert.equal(credited.save.exp - initial.save.exp, 1487);
+  assert.equal((await ap(A.token)).tribute.pass.claimed, true);
+  db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
+  const beforeFill = await state(A.token);
+  const fillClaim = await call('POST', '/api/apprentice/tribute', { rev: beforeFill.rev }, A.token);
+  assert.equal(fillClaim.ok, true, '月卡窗口内应能直接领满额日供');
+  assert.equal(fillClaim.totalExp, 1500, '月卡补满到合计经验上限 1500');
+  assert.equal(fillClaim.totalGold, 600, '月卡补满到合计金松果上限 600');
+  assert.equal((await call('POST', '/api/apprentice/tribute', { rev: (await state(A.token)).rev }, A.token)).ok, false,
+    '月卡日供每天只能领一次');
+  const fillView = await ap(A.token);
+  assert.equal(fillView.tribute.exp, 0, '领完后预览不再可领');
+  db.metaSet(fillKey, '');
+  db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
+  db.run('INSERT INTO apprenticeships (prentice_id, master_id, master_kind, since, since_date, status, last_tribute_date) VALUES (?,?,?,?,?,?,?)',
+    idB, idA, 'account', Date.now(), yesterday, 'active', '');
 
   /* 5. 徒弟加油：每个徒弟一次、随机锁一项属性 +5%；只叠加到师父主动战斗，
    *    防守快照不烘入；徒弟换师父后加成跟到新师父，旧师父自然失效。 */

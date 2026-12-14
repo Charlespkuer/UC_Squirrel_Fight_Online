@@ -103,6 +103,9 @@ function coerceArgs(def, args) {
 // 果实候选只由服务器抽取并随权威存档持久化，重复打开不能重抽。
 function invokeAction(api, save, name, args) {
   const id = args[0];
+  if ((name === 'useProp' || name === 'usePropMany') && (id === 38 || id === 122)) {
+    return require('./holiday').openGift(api, save, id);
+  }
   if (name === 'applyFruitChoice') {
     const pending = save.__onlineFruitChoices && save.__onlineFruitChoices[id];
     if (!pending || !Array.isArray(pending.options) || !pending.options.some(c => c.kind === args[1] && Number(c.id) === args[2])) {

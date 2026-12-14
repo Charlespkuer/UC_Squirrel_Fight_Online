@@ -3128,10 +3128,9 @@
     } catch (error) { interrupted(); }
   }
 
-  function winModal(mode, rw) {
-    modal('战斗胜利', '<div class="result-box"><div class="result-title win">胜 利！</div>' +
-      '<p>' + (mode === 'tower' ? '已累积松果 ' + rw.potGold : '分数 ' + rw.score + ' · 试炼币 ' + rw.coins) + '</p></div>',
-      [{ label: '下一场', cls: 'gold', run: () => fight(mode) }], { small: true });
+  function continueAfterWin(mode, rw) {
+    runToast(mode === 'tower' ? '已累积松果 ' + rw.potGold : '分数 ' + rw.score + ' · 试炼币 ' + rw.coins);
+    fight(mode);
   }
   function afterBattle(mode, rw) {
     flushAchievements(rw.achievements);
@@ -3201,7 +3200,7 @@
     }
     if (rw.choices) { offerChoice(mode, rw.choices); return; }
     if (rw.layerComplete) { towerClear(rw); return; }
-    winModal(mode, rw);
+    continueAfterWin(mode, rw);
   }
 
 
@@ -3397,7 +3396,7 @@
             ? '从下面三个技能里选一个：主动技的触发概率大幅提升；防御技（绝对防御 / 龟甲术）另按被动触发概率加成；'
               + '小宇宙爆发则是「战斗开始后第一招必定放它」（本局有效）。'
             : '从下面三把武器里选一个：它的伤害 +100%（本局有效）。');
-    modal(title, '<p>' + esc(body) + '</p>', buttons, { small: true });
+    modal(title, '<p>' + esc(body) + '</p>', buttons, { small: true, confirmPrimary: false });
   }
 
   const RARITY_SHORT = ['普通', '稀有', '史诗', '传奇'];
@@ -3930,12 +3929,8 @@
          const r = Tower.swapMintBuff(rowRef(b));
          if (!r.ok) { notice(r.msg || '换不了。'); openMintShop(); return; }
          openEndless();
-         modal('交换成功', '<div class="result-box"><div class="result-title win">换到了</div>' +
-           '<p class="dim">拿出去：' + esc(r.fromName) + '（' + (RARITY[r.fromRarity] || '') + '）</p>' +
-           '<p>换回：<b class="q' + (r.buff.rarity || 0) + '">' + esc(r.buff.name) + '</b>' +
-           '（' + (RARITY[r.buff.rarity] || '') + (TowerData.hasTag(r.buff, 'ops') ? ' · 运营类' : '') + '）</p>' +
-           '<p class="small-label">' + esc(TowerData.descOf(r.buff, 'endless')) + '</p></div>',
-           [{ label: '继续冲塔', cls: 'gold', run: () => { if (r.pendingPick) openPickBuff(r.pendingPick); } }], { small: true });
+         runToast('换回【' + r.buff.name + '】');
+         if (r.pendingPick) openPickBuff(r.pendingPick);
        } }], { small: true });
   }
   function openMintShop(flash) {

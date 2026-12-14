@@ -713,9 +713,9 @@ test('每日任务计数：合成/融合装备、宝石、使用/购买道具、
   s.props[24] = 20; s.goldPoint = 1000;
   assert.equal(S.composeGear(24).ok, true);
   assert.equal(c('merge'), 1, '碎片合成装备要计入 merge');
-  // 装备回收价按品质分档：白 50-60 / 绿 65-75 / 蓝 75-85 / 紫 95-105 / 橙 190-210 / 黑 550-650
+  // 装备回收价按品质分档：白 35-40 / 绿 45-50 / 蓝 55-60 / 紫 95-105 / 橙 190-210 / 黑 550-650
   // （回归：gearQuality 曾被同名的「按 id 取品质」函数顶掉，紫装一路掉到 55-60）
-  const SELL_RANGE = [[50, 60], [65, 75], [75, 85], [95, 105], [190, 210]];
+  const SELL_RANGE = [[35, 40], [45, 50], [55, 60], [95, 105], [190, 210]];
   for (let q = 0; q <= 4; q++) {
     const [lo, hi] = S.gearSellRange(q);
     assert.equal(lo, SELL_RANGE[q][0], '第 ' + q + ' 档下限');
@@ -1072,9 +1072,9 @@ test('普通1~9级升级一次 50 松果；每次失败 +2%，封顶 100%，成�
   assert.equal(s2.weapons[0], '15:10');
 });
 
-test('卖出装备按品质给价：白50-60 / 绿65-75 / 蓝75-85 / 紫95-105 / 橙190-210 / 黑550-650', () => {
+test('卖出装备按品质给价：白35-40 / 绿45-50 / 蓝55-60 / 紫95-105 / 橙190-210 / 黑550-650', () => {
   const g = game(), S = g.State;
-  const expect = [[50, 60], [65, 75], [75, 85], [95, 105], [190, 210], [550, 650]];
+  const expect = [[35, 40], [45, 50], [55, 60], [95, 105], [190, 210], [550, 650]];
   expect.forEach(([lo, hi], q) => {
     assert.deepEqual(Array.from(S.gearSellRange(q)), [lo, hi], '品质 ' + q + ' 区间');
     for (let i = 0; i < 60; i++) {
@@ -1083,7 +1083,7 @@ test('卖出装备按品质给价：白50-60 / 绿65-75 / 蓝75-85 / 紫95-105 /
     }
   });
   assert.deepEqual(Array.from(S.gearSellRange(9)), [550, 650], '越界品质夹到最高档');
-  assert.deepEqual(Array.from(S.gearSellRange(-3)), [50, 60], '负品质夹到最低档');
+  assert.deepEqual(Array.from(S.gearSellRange(-3)), [35, 40], '负品质夹到最低档');
 });
 
 test('装备使用等级按原版 Flash：紫狂战 30 / 白装 5 / 橙 50 / 黑 60', () => {

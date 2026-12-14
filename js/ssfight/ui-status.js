@@ -790,10 +790,8 @@
         }
         if (typeof out.left === 'number') hero.coins = Math.max(0, out.left);
         if (window.SfStatus && SfStatus.refresh) SfStatus.refresh();
-        modal('修炼完成', '<div class="result-box"><div class="result-title win">武技精进</div><p>' + esc(out.msg) + '</p>' +
-          '<p class="dim">消耗 1 枚铸币，剩余 ' + Math.max(0, Number(out.left) || 0) + ' 枚。</p></div>',
-          [{ label: '继续修炼', cls: 'gold', run: () => openHeroCoinTrain(hero, view) },
-           { label: '返回', cls: 'muted', run: () => { if (window.SfStatus && SfStatus.refresh) SfStatus.refresh(); } }], { small: true });
+        if (window.UI && UI.toast) UI.toast(out.msg + '，剩余 ' + Math.max(0, Number(out.left) || 0) + ' 枚铸币。');
+        openHeroCoinTrain(hero, view);
       };
     });
   }

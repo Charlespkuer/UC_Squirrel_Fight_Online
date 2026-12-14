@@ -658,6 +658,8 @@
     const orderedIdx = buttons.map((b, i) => ({ b, i }))
       .sort((x, y) => btnRank(x.b, x.i) - btnRank(y.b, y.i) || x.i - y.i)
       .map((x) => x.i);
+    const confirmIndex = opts.confirmPrimary === false ? -1
+      : orderedIdx.reduce((picked, i) => btnRank(buttons[i], i) >= 0 ? i : picked, -1);
     const closable = opts.showClose === true || !opts.locked;
     wrap.innerHTML = '<section class="classic-modal ' + (opts.small ? 'small-modal' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><h2 class="modal-title cartoon">' + esc(title) + '</h2>' + (closable ? '<button class="modal-close" aria-label="关闭">×</button>' : '') + '<div class="modal-body">' + content + '</div><div class="modal-buttons">' + orderedIdx.map((i) => btn(buttons[i].label, String(i), buttons[i].cls || '')).join('') + '</div></section>';
     $('#ui').appendChild(wrap);
@@ -679,11 +681,16 @@
     const closeBtn = $('.modal-close',wrap);
     if (closeBtn) closeBtn.onclick = close;
     const map = {};
-    const vectorSymbols = { '返回': '3644', '取消': '4419', '确定': '4399', '确认': '4399' };
+    const vectorSymbols = { '返回': '3644', '返回菜单': '3362', '取消': '4419', '确定': '4399', '确认': '4399', '知道了': '4399' };
+    const symbols = buttons.map((b, i) => b.svgSymbol === false ? null
+      : (b.svgSymbol || vectorSymbols[b.label] || (i === confirmIndex ? '4399' : null)));
+    const duplicateConfirm = confirmIndex >= 0 && !buttons[confirmIndex].svgSymbol && !vectorSymbols[buttons[confirmIndex].label]
+      && buttons.some((b, i) => i !== confirmIndex && vectorSymbols[b.label] === '4399');
+    const vectorModal = !duplicateConfirm && buttons.every((b, i) => (typeof b.svg === 'string' && b.svg) || symbols[i]);
     buttons.forEach((b, i) => {
       map[i] = () => { if (b.close !== false) close(); if (b.run) b.run(); };
       const button = $('.modal-buttons button[data-action="' + i + '"]', wrap);
-      if (!button) return;
+      if (!button || !vectorModal) return;
       // `svg` 是自带悬停帧的整颗矢量键（目前是奖励邮件的「领取」）；原版元件走下面的 `svgSymbol`。
       if (typeof b.svg === 'string' && b.svg) {
         button.classList.add('sf-svg-button');
@@ -691,11 +698,9 @@
         button.setAttribute('aria-label', String(b.label || ''));
         return;
       }
-      const symbol = b.svgSymbol === false ? null : (b.svgSymbol || vectorSymbols[b.label]);
-      if (!symbol) return;
-      disposeButtons.push(mountVectorButton(button, symbol, b.label, null, b.cls, {
+      disposeButtons.push(mountVectorButton(button, symbols[i], b.label, null, b.cls, {
         decorative: true,
-        bundle: symbol === '3644' ? 'tags-daoju.json' : 'tags-social-dialog.json',
+        bundle: symbols[i] === '3644' || symbols[i] === '3362' ? 'tags-daoju.json' : 'tags-social-dialog.json',
       }));
     });
     bind(wrap,map);
@@ -1344,10 +1349,9 @@
           const out = hero.onCoinTrain ? hero.onCoinTrain(b.dataset.heroTrainRef) : { ok: false, msg: '铸币修炼暂不可用。' };
           m.close();
           if (!out || !out.ok) { modal('铸币修炼', '<p>' + esc((out && out.msg) || '修炼失败。') + '</p>', [{ label: '返回', cls: 'muted', run: refresh }], { small: true }); return; }
-          modal('修炼完成', '<div class="result-box"><div class="result-title win">武技精进</div><p>' + esc(out.msg) + '</p>' +
-            '<p class="dim">消耗 1 枚铸币，剩余 ' + Math.max(0, Number(out.left) || 0) + ' 枚。</p></div>',
-            [{ label: '继续修炼', cls: 'gold', run: () => { refresh(); openHeroTrainModal(hero, refresh); } },
-             { label: '返回', cls: 'muted', run: refresh }], { small: true });
+          refresh();
+          toast(out.msg + '，剩余 ' + Math.max(0, Number(out.left) || 0) + ' 枚铸币。');
+          openHeroTrainModal(hero, refresh);
         };
       });
     }
@@ -3520,7 +3524,7 @@
       }
     }
     if (id === 79) {
-      lines.push('金杯商店：180 积分 + 800 金杯 + 200 金松果，' + (window.__SSDZ_ONLINE__ ? '每月限兑 1 次（每月 1 号 0 点重置）' : '账号限兑 1 次') + '（原版天梯商店的魔法袋）');
+      lines.push('金杯商店：180 积分 + 800 金杯 + 200 金松果，' + (window.__SSDZ_ONLINE__ ? '每周限兑 1 次（每周一重置）' : '账号限兑 1 次') + '（原版天梯商店的魔法袋）');
       lines.push('打开魔法袋（各档互斥）：6级宝石 3%、5级宝石 15%、蓝色碎片 15%（5~10）、召唤证 17%（1~2）、金松果 25%（300~500）、孵化点 25%（100）' + (State.blackGearEnabled() ? '；并额外获得黑色卡片 ×1' : ''));
     }
     if (id === 80) {

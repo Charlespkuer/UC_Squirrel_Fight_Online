@@ -827,21 +827,21 @@ test('抽奖轮换格跨日更新，并按服务端开奖日期显示', async ()
   g.c.State.lotteryDay = () => day;
   g.c.__SSDZ_ONLINE__ = true;
   g.c.Online = { ready: true, serverNow: () => Date.parse('2026-12-10T15:59:00Z'), errText: e => String(e) };
-  g.c.StateCall = async () => ({ ok: true, lotteryDay: '2026-12-11', draws: [{ selected: 9, icon: 39, label: '勇气徽章 ×2', ups: [] }] });
+  g.c.StateCall = async () => ({ ok: true, lotteryDay: '2026-12-11', draws: [{ selected: 9, icon: 82, label: '召唤证 ×2', ups: [] }] });
   g.c.ClassicExtras.lottery();
   assert.match(g.page().html, /英雄帖 ×2/);
   const cell = g.page().querySelector('[data-prize="9"]');
   g.click('lottery-spin');
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(cell.innerHTML, /勇气徽章 ×2/, '跨日请求以服务端开奖日期修正奖池显示');
+  assert.match(cell.innerHTML, /召唤证 ×2/, '跨日请求以服务端开奖日期修正奖池显示');
   day = '2026-12-11';
   g.flushTimers();
   day = '2026-12-12';
   g.c.ClassicExtras.lottery();
-  assert.match(g.page().html, /召唤证 ×2/);
+  assert.match(g.page().html, /英雄帖 ×2/);
   day = '2026-12-13';
   g.timers.shift()();
-  assert.match(g.page().querySelector('[data-prize="9"]').innerHTML, /英雄帖 ×2/, '停留在页面时跨日更新奖位');
+  assert.match(g.page().querySelector('[data-prize="9"]').innerHTML, /召唤证 ×2/, '停留在页面时跨日更新奖位');
 });
 
 test('抽奖里改成随机一枚药丸，不再直接发天使果实种子', () => {

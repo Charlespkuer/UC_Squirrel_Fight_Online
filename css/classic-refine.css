@@ -181,6 +181,15 @@ g.sf-activity-btn.attention{animation:activity-attention 2.2s ease-in-out 2;
   .uc-pop.pressed{animation:none}
 }
 
+/* WebView 的点击高亮按整块 SVG 热区绘制，软件图层下会盖住下一页。 */
+html.render-compat #ui .ssfight-home,
+html.render-compat #ui .ssfight-home svg{ -webkit-tap-highlight-color:transparent }
+html.render-compat #ui .ssfight-home g.uc-pop:not(.sf-village-idle){
+  transition:none;animation:none;transform:none;filter:none
+}
+html.render-compat #ui .ssfight-home g.uc-pop.pressed{opacity:.82}
+html.render-compat #ui .sf-gate-underlay{display:none}
+
 .uc-pop.sf-repairing,
 .uc-pop.sf-repairing:hover,
 .uc-pop.sf-repairing.sf-hover,

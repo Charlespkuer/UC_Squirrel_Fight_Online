@@ -242,6 +242,8 @@ function masterView(prenticeId) {
   });
 }
 
+const { active: specialFillFor } = require('./tribute-pass');
+
 function tributeCaps() {
   const G = globalThis.GData || {};
   return {
@@ -271,6 +273,14 @@ function tributeUsed(masterId, date) {
     }
     return used;
   }, { exp: 0, gold: 0 });
+}
+
+function passReward(accountId, caps, used, today) {
+  if (!specialFillFor(accountId, today)) return null;
+  const exp = Math.max(0, caps.totalExp - used.exp);
+  const gold = Math.max(0, caps.totalGold - used.gold);
+  const claimable = exp > 0 || gold > 0;
+  return { name: '月卡日供', exp, gold, claimable, claimed: !claimable };
 }
 
 function allocateTribute(prentices, caps, used) {
@@ -330,11 +340,16 @@ function prenticeView(row, save) {
 function list(accountId) {
   const save = store.peek(accountId);
   if (!save) throw error('CONFLICT', '还没有存档');
+  const today = localDate(Date.now()), date = previousDate(today);
   // 同一徒弟的存档在视图 / 实时属性 / 日供里各用一次：先解一次再往下传。
   const prentices = rowsForMaster(accountId).map((row) => prenticeView(row, store.peek(row.prentice_id)));
   const caps = tributeCaps();
-  allocateTribute(prentices, caps, tributeUsed(accountId, yesterday()));
-  const claimable = prentices.reduce((sum, p) => sum + (p.tribute.claimable ? 1 : 0), 0);
+  const used = tributeUsed(accountId, date);
+  const pass = passReward(accountId, caps, used, today);
+  if (pass) {
+    for (const p of prentices) Object.assign(p.tribute, { exp: 0, gold: 0, claimable: false });
+  } else allocateTribute(prentices, caps, used);
+  const rewards = pass ? [pass] : prentices.map(p => p.tribute).filter(t => t.claimable);
   return {
     ok: true,
     master: masterView(accountId),
@@ -345,10 +360,10 @@ function list(accountId) {
     myCheer: cheer.forPrentice(accountId),
     oiling: cheer.summaryFor(accountId),
     tribute: {
-      date: yesterday(),
-      exp: prentices.reduce((n, p) => n + (p.tribute.claimable ? p.tribute.exp : 0), 0),
-      gold: prentices.reduce((n, p) => n + (p.tribute.claimable ? p.tribute.gold : 0), 0),
-      claimable,
+      date, pass,
+      exp: rewards.reduce((n, t) => n + t.exp, 0),
+      gold: rewards.reduce((n, t) => n + t.gold, 0),
+      claimable: rewards.filter(t => t.claimable).length,
     },
     config: {
       cap: config.apprenticeCap,
@@ -756,19 +771,26 @@ function kickPrentice(accountId, targetAccountId, rev) {
 
 function claimTribute(accountId, rev) {
   return db.tx(() => {
-    const date = yesterday();
-    const rows = rowsForMaster(accountId);
+    const today = localDate(Date.now()), date = previousDate(today);
     const used = tributeUsed(accountId, date);
-    const candidates = rows.map(row => ({ row, tribute: tributeOf(row) })).filter(p => p.tribute.claimable);
-    allocateTribute(candidates, tributeCaps(), used);
-    const details = [];
-    let totalExp = 0, totalGold = 0;
-    for (const candidate of candidates) {
-      const row = candidate.row, t = candidate.tribute;
-      if (!t.claimable) continue;
-      details.push({ accountId: Number(row.prentice_id), name: String(row.acc_name || ''), exp: t.exp, gold: t.gold });
-      totalExp += t.exp; totalGold += t.gold;
+    const caps = tributeCaps();
+    const pass = passReward(accountId, caps, used, today);
+    let details = [];
+    if (pass) {
+      if (pass.claimable) details.push({ name: pass.name, exp: pass.exp, gold: pass.gold, special: true });
+    } else {
+      const rows = rowsForMaster(accountId);
+      const candidates = rows.map(row => ({ row, tribute: tributeOf(row) })).filter(p => p.tribute.claimable);
+      allocateTribute(candidates, caps, used);
+      details = candidates
+        .filter((candidate) => candidate.tribute.claimable)
+        .map((candidate) => ({
+          accountId: Number(candidate.row.prentice_id), name: String(candidate.row.acc_name || ''),
+          exp: candidate.tribute.exp, gold: candidate.tribute.gold,
+        }));
     }
+    const totalExp = details.reduce((n, d) => n + d.exp, 0);
+    const totalGold = details.reduce((n, d) => n + d.gold, 0);
     if (!details.length) return { ok: false, msg: '暂无可领取的昨日日供，新收徒要等次日结算。', date };
     const out = store.runOnSave(accountId, ({ api: S }) => {
       const ups = totalExp > 0 ? S.gainExp(totalExp, { noTrack: true }) : [];
@@ -779,8 +801,9 @@ function claimTribute(accountId, rev) {
       db.run(`INSERT INTO daily_counts (account_id, kind, date, count) VALUES (?,?,?,?)
         ON CONFLICT(account_id, kind, date) DO UPDATE SET count=excluded.count`, accountId, kind, date, value);
     }
-    for (const candidate of candidates) {
-      db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ? AND status = ?', date, candidate.row.prentice_id, ACTIVE);
+    // 月卡只占用账号日供额度，不改真实师徒关系。
+    if (!pass) for (const d of details) {
+      db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ? AND status = ?', date, d.accountId, ACTIVE);
     }
     return {
       ok: true, date, details, totalExp, totalGold,
@@ -873,6 +896,7 @@ function refreshMasterLevel(prenticeId) {
 module.exports = {
   ACTIVE, yesterday, previousDate, capFor,
   rowFor, rowsForMaster, masterView, tributeOf, prenticeView,
+  specialFillFor,
   list, candidates, botMasterCandidates, recruitCandidates,
   setBotMaster, recruitFoe, targetStats, commitRecruit, sameDevice,
   areFriends, ensureFriendship, backfillFriendships,

@@ -427,11 +427,11 @@
         onEnd: (winner) => {
           reopen(spot);
           if (winner !== 0) {
-            if (modal) modal('复仇失败', '<div class="result-box"><div class="result-title lose">又输了</div><p>复仇消耗了 ' + info.cost + ' 个金松果，失败没有额外补偿。</p></div>', [{ label: '返回' }]);
+            toast('复仇失败：消耗了 ' + info.cost + ' 个金松果，没有额外补偿。');
             return;
           }
           if (!(window.State && State.markRevenged && State.markRevenged(record.id))) {
-            if (modal) modal('复仇成功', '<div class="result-box"><div class="result-title win">胜 利！</div><p>这条败绩之前已经复仇过了，本次不再重复发补偿。</p></div>', [{ label: '返回' }]);
+            toast('这条败绩之前已经复仇过了，本次不再重复发补偿。');
             return;
           }
           if (cups > 0) State.addGoldCup(cups);

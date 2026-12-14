@@ -403,7 +403,7 @@
     lastEnergyTs: 0, reborn: 0, levelFrozen: 0, joinRankCount: 0, rankCupClaimWeek: '', lotteryDate: '', lotteryFree: 1,
 
     rankPurchases: {}, rankPurchaseTotals: {}, rankPurchaseWeek: '',
-    rankMonthPurchases: {}, rankPurchaseMonth: '', rankBerserkMigrated: false,
+    rankMonthPurchases: {}, rankPurchaseMonth: '', rankBerserkMigrated: false, rankBagWeeklyMigrated: false,
 
     chestPending: null,
     // 71~90 级升级金宝箱的账号累计已发数量：上限 20（每级 1 个）。
@@ -458,7 +458,6 @@
   ]);
   const LOTTERY_ROTATION = Object.freeze([
     Object.freeze({ id: 36, count: 2, label: '英雄帖 ×2' }),
-    Object.freeze({ id: 39, count: 2, label: '勇气徽章 ×2' }),
     Object.freeze({ id: 82, count: 2, label: '召唤证 ×2' }),
   ]);
   function lotteryPrizesForDate(date) {
@@ -560,7 +559,7 @@
     ['119', '黄色彩蛋', '集齐3个后使用可获得金杯100个，过期时间2012年12月10日24时。', '', 'false', '1'],
     ['120', '橙色彩蛋', '集齐3个后使用可获得橙色狂战1件，过期时间2012年12月10日24时。', '', 'false', '1'],
     ['121', '紫色彩蛋', '内含紫色狂战装备1件，开启需要100个彩槌，活动结束自动清零。', '', 'false', '1'],
-    ['122', '巧克力', '原版七夕节礼物，收藏纪念。', '', 'false', '2'],
+    ['122', '巧克力', '七夕节礼物，打开后随机获得一份每日任务奖励。', '', 'false', '1'],
   ];
   function registerExtraProps() {
     const map = window.propMap;

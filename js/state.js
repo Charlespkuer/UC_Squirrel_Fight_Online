@@ -258,6 +258,8 @@
     next.rankStatMigrated = raw.rankStatMigrated === true;
     // 一次性迁移标记：把改版前按周账里的狂战件数搬进月度账（只做一次）。
     next.rankBerserkMigrated = raw.rankBerserkMigrated === true;
+    // 一次性迁移标记：魔法袋从每月限兑改回每周限兑（只做一次）。
+    next.rankBagWeeklyMigrated = raw.rankBagWeeklyMigrated === true;
     // 旧存档最多 12 个汉字，保留原样；新昵称在注册时已按 7 个字收口。
     {
       const rawName = typeof next.name === 'string' ? next.name.trim() : '';
@@ -2536,7 +2538,7 @@
     if (g) { g.used = false; save(); }
   }
 
-  const GEAR_SELL_RANGE = Object.freeze([[50, 60], [65, 75], [75, 85], [95, 105], [190, 210], [550, 650]]);
+  const GEAR_SELL_RANGE = Object.freeze([[35, 40], [45, 50], [55, 60], [95, 105], [190, 210], [550, 650]]);
   // 1.0.70 及更早客户端本地预测用这组旧区间；服务端一参路径必须回同一中点，否则每次出售都会触发整档重同步。
   const LEGACY_GEAR_SELL_RANGE = Object.freeze([[55, 60], [60, 65], [65, 70], [90, 110], [180, 220], [500, 700]]);
   const gearSellRange = (quality) => GEAR_SELL_RANGE[Math.max(0, Math.min(GEAR_SELL_RANGE.length - 1, integer(quality, 0)))] || GEAR_SELL_RANGE[0];
@@ -3544,12 +3546,13 @@
     return { ok: true, msg: `购买了${p.name}x${count}`, ...purchaseStatus(id) };
   }
   // 原版 `rankgoodsMap` 的 23 件商品；价格（积分/金杯/金松果）与 `timesLimit` 都在这里判，
-  // 限购分四类：每周 / 每月（魔法袋与狂战）/ 账号累计（仅离线）/ 开服以来累计额度（永久属性货）。
+  // 限购分四类：每周 / 每月（狂战）/ 账号累计（仅离线）/ 开服以来累计额度（永久属性货）。
+  // 魔法袋（goods 19）自 2026-12-13 起改为每周限兑 1 次，按自身 `timesLimit` 走周账。
   // 这里做成 `State.rankBuy` 是为了让服务端动作和单机界面共用同一套判定；
   const RANK_ACCOUNT_LIMIT_GOODS = Object.freeze(ONLINE ? [] : [7, 8, 9, 10, 19]);
 
   const BERSERK_MONTHLY_GOODS = Object.freeze([11, 12, 13, 14, 20, 21, 22, 23]);
-  const RANK_MONTHLY_LIMIT_GOODS = Object.freeze(ONLINE ? [19].concat(BERSERK_MONTHLY_GOODS) : []);
+  const RANK_MONTHLY_LIMIT_GOODS = Object.freeze(ONLINE ? BERSERK_MONTHLY_GOODS.slice() : []);
   const RANK_CONVERT_PILL_GOODS = Object.freeze([15, 16, 17, 18]);
   // 联机版永久属性货（力/敏/速/血）共用一份额度：从开服月起每月 2 次，
   // 未兑换的次数累计、不设上限；新号也从开服月补足，所有人的累计上限一致。
@@ -3613,7 +3616,7 @@
     if (!object(S.rankPurchases) || Array.isArray(S.rankPurchases)) { S.rankPurchases = {}; dirty = true; }
     if (!object(S.rankMonthPurchases) || Array.isArray(S.rankMonthPurchases)) { S.rankMonthPurchases = {}; dirty = true; }
     // 永久属性货改为累计额度后的一次性迁移：月度账里只剩「最后一次重置后」的次数，
-    // 只有记录月份 >= 开服月才计入累计；之后月度账继续给魔法袋 / 狂战用。
+    // 只有记录月份 >= 开服月才计入累计；之后月度账只给狂战用。
     if (ONLINE && S.rankStatMigrated !== true) {
       const savedMonth = String(S.rankPurchaseMonth || '');
       let used = 0;
@@ -3666,11 +3669,16 @@
 
     const oldBag = Math.max(0, Math.floor(Number(S.rankPurchases[19]) || 0));
     if (ONLINE) {
-      // 19 号魔法袋从「账号累计 1 次」改为「每月 1 次」：本周已买过的记进本月账，
-      // 避免改版当周白送一次；以前的账号累计记录没有月份，直接作废。
-      if (S.rankPurchaseWeek === week && String(S.rankPurchaseWeek) >= (month + '-01') && oldBag > 0) {
-        S.rankMonthPurchases[19] = Math.max(Math.floor(Number(S.rankMonthPurchases[19]) || 0), 1);
+      // 19 号魔法袋从「每月 1 次」改回「每周 1 次」：本月账里已兑过的，直接占掉本周
+      // 周账，避免改版当周白送一次；没有月份的老账号累计记录一并作废。
+      if (!S.rankBagWeeklyMigrated) {
+        if (Math.floor(Number(S.rankMonthPurchases[19]) || 0) > 0 && S.rankPurchaseWeek === week) {
+          S.rankPurchases[19] = 1;
+          dirty = true;
+        }
+        delete S.rankMonthPurchases[19];
         dirty = true;
+        S.rankBagWeeklyMigrated = true;
       }
       if (S.rankPurchaseTotals[19] !== undefined) { delete S.rankPurchaseTotals[19]; dirty = true; }
     } else if (oldBag > 0) {

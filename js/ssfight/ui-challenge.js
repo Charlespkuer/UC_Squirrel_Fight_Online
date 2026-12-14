@@ -2784,6 +2784,27 @@
     current.sub = { host: el, view: null };
     return el;
   }
+  // 7638 的关卡面板、返回键和页码与 4756 的难度页重叠。保留背景和顶栏。
+  function coverGateList(page, covered) {
+    const sub = page && page.sub;
+    if (!sub) return;
+    if (sub.coveredNodes) {
+      for (const node of sub.coveredNodes) node.classList.remove('sf-gate-underlay');
+      sub.coveredNodes = null;
+    }
+    if (!covered || page.tab !== 'gates') return;
+    const nodes = [];
+    for (const name of ['fubenSub', 'back', 'page']) {
+      const clip = clipOf(page.view, name);
+      if (clip) nodes.push(clip.g || clip);
+    }
+    // 3358 是无实例名的列表底板。
+    for (const rec of page.view.nodes.values()) {
+      if (rec.node && String(rec.id) === '3358') nodes.push(rec.node);
+    }
+    for (const node of nodes) node.classList.add('sf-gate-underlay');
+    sub.coveredNodes = nodes;
+  }
   async function openSub(frame) {
     const page = current;
     if (!page) return null;
@@ -2807,6 +2828,7 @@
       stopAt(view, frame || 5);
     }
     hideSubBackdrop(view);
+    coverGateList(page, frame === 5);
     return view;
   }
   function isCurrentSub(view, page) {
@@ -2837,6 +2859,7 @@
 
     if (current && current.host) setBaseRouterEnabled(current.host, true);
     if (!current || !current.sub) return;
+    coverGateList(current, false);
     if (current.sub.view) { try { current.sub.view.destroy(); } catch (e) {} }
     if (current.sub.host && current.sub.host.parentNode) current.sub.host.parentNode.removeChild(current.sub.host);
     current.sub = null;

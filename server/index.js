@@ -15,6 +15,7 @@ const settlement = require('./game/settlement');
 const { fail, sendJson, sendError, corsHeaders, readJson, clientIp, rateLimit } = require('./http');
 const auth = require('./auth');
 const enforcement = require('./game/enforcement');
+const memory = require('./game/memory');
 
 const api = {
   account: require('./api/account'),
@@ -194,6 +195,7 @@ function health() {
     uptime: Math.round(process.uptime()),
     serverTime: Date.now(),
     enforcement: enforcement.health(),
+    memory: memory.health(),
   };
 }
 
@@ -814,6 +816,9 @@ function start(port) {
 
   const maintenance = require('./game/maintenance');
   maintenance.startScheduler();
+  const holiday = require('./game/holiday');
+  holiday.startScheduler();
+  memory.startScheduler();
   enforcement.startScheduler();
   // 征战结算不再只能靠玩家轮询触发（否则那个 GET 要替整房跑 4 场模拟 + 逐人结算）。
   try { require('./game/campaign').startScheduler(); } catch (e) { console.error('[campaign] scheduler failed', e && e.message); }
@@ -837,7 +842,9 @@ function start(port) {
   server.keepAliveTimeout = 30000;
   server.headersTimeout = 35000;
   server.on('close', () => {
+    holiday.stopScheduler();
     maintenance.stopScheduler();
+    memory.stopScheduler();
     backup.stopScheduler();
     enforcement.stopScheduler();
     try { require('./game/campaign').stopScheduler(); } catch (_) {}

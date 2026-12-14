@@ -2763,7 +2763,31 @@ function checkRecruitChallengeFlow() {
     '收徒战果把原版 7772 的 shoutu 收益栏拨到第 1 帧');
 }
 
-/* ---------- 35b. 切磋结果确认键：原版 4399 绿胶囊（矢量字烧死，不再写文本） ----------
+/* ---------- 35b. 弹窗按钮只使用 Q 版黄色系原版元件 ---------- */
+function checkModalVectorConsistency() {
+  const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
+  const cu = read('js/classic-ui.js'), status = read('js/ssfight/ui-status.js');
+  const extras = read('js/classic-extras.js'), tower = read('js/tower-ui.js'), message = read('js/ssfight/ui-message.js');
+  const modal = cu.slice(cu.indexOf('function modal('), cu.indexOf('function notice('));
+  assert.ok(
+    !/3801|overlayLabel/.test(cu) &&
+    /i === confirmIndex \? '4399' : null/.test(modal) &&
+    /const vectorModal = !duplicateConfirm && buttons\.every/.test(modal) &&
+    /if \(!button \|\| !vectorModal\) return;/.test(modal) &&
+    /!buttons\[confirmIndex\]\.svgSymbol && !vectorSymbols\[buttons\[confirmIndex\]\.label\]/.test(modal) &&
+    /btnRank\(buttons\[i\], i\) >= 0/.test(modal) &&
+    /'返回菜单': '3362'/.test(modal) && /'知道了': '4399'/.test(modal) &&
+    /SfUiFeedback\.bind\(footer, \{ shell: host \}\)/.test(cu) &&
+    /confirmPrimary: false/.test(extras) && /confirmPrimary: false/.test(tower) &&
+    !cu.includes("modal('修炼完成'") && !status.includes("modal('修炼完成'") &&
+    !extras.includes("c.modal('拜师成功'") && !extras.includes("C().modal('\\u62dc\\u5e08\\u6210\\u529f'") &&
+    !tower.includes("modal('交换成功'") && !tower.includes("modal('战斗胜利'") &&
+    !message.includes("modal('复仇失败'") && !message.includes("modal('复仇成功'"),
+    '冗余结果弹窗改为 toast；每个弹窗必须整套 SVG 或整套 DOM，不能混用，也不得出现两个不同动作的确定键'
+  );
+}
+
+/* ---------- 35c. 切磋结果确认键：原版 4399 绿胶囊（矢量字烧死，不再写文本） ----------
  * 4399 的元件数据自带「确定」，只有确认类动作（rank 2 且标签是「确定」）才允许换用它；
  * 返回/稍后等字面不同的按钮仍走 3801 + 文本标签，防止把别人的字盖掉。 */
 function checkResultBakedConfirm() {
@@ -4187,6 +4211,7 @@ function checkPendingWsChoicePersistence() {
   checkGearColorParity();
   checkRecruitChallengeFlow();
   checkResultBakedConfirm();
+  checkModalVectorConsistency();
   checkClassicActivityButton();
   checkClassicSystemStyle();
   checkFriendViewPolish();

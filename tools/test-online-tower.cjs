@@ -182,7 +182,7 @@ test('移到小径会清除建筑悬停，点击仍打开确认框', () => {
 test('塔战斗收尾不挂主界面：Main.startBattle 必须带 keepScreen', () => {
   const ui = read('js/tower-ui.js');
   const start = ui.indexOf('  function fight(mode) {');
-  const end = ui.indexOf('  function winModal(', start);
+  const end = ui.indexOf('  function continueAfterWin(', start);
   assert.ok(start > 0 && end > start, '应当能切出 fight()');
   assert.match(ui.slice(start, end), /keepScreen:\s*true/,
     '塔战斗结束由 reopen() 自己回塔页；不传 keepScreen 会先 showHome() 再被覆盖');

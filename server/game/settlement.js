@@ -82,6 +82,12 @@ function previousWeekKey(week) {
   return new Date(t - 7 * 86400000).toISOString().slice(0, 10);
 }
 
+function nextWeekKey(week) {
+  const t = Date.parse(String(week || '') + 'T00:00:00Z');
+  if (!Number.isFinite(t)) return '';
+  return new Date(t + 7 * 86400000).toISOString().slice(0, 10);
+}
+
 // 周报的日期范围是周一到周日；daily_counts 按 localDate 存，直接按日期串比较。
 function weekEndKey(week) {
   const t = Date.parse(String(week || '') + 'T00:00:00Z');
@@ -261,14 +267,6 @@ function countPlayerAccounts(extraSql, ...params) {
   return Number(db.get(sql, ...params).n) || 0;
 }
 
-// 周报末尾的“已封禁脚本账号”数：按封禁理由过滤，普通违规封禁不计入。
-function countBannedScriptAccounts() {
-  const row = db.get(`SELECT COUNT(*) AS n FROM accounts
-    WHERE banned = 1 AND (ban_reason LIKE '%脚本%' OR ban_reason LIKE '%自动化%'
-      OR ban_reason LIKE '%多开%' OR ban_reason LIKE '%非游戏客户端%' OR ban_reason LIKE '%外挂%')`);
-  return Number(row && row.n) || 0;
-}
-
 // 单项榜单读取失败只让那一块空着：周报可以缺一块，换周不能因此中断。
 function safeWeekBoard(label, fn, fallback) {
   try {
@@ -317,7 +315,7 @@ function weekPlayerBoard(week) {
   const tower = safeWeekBoard('无尽塔', () => ({ best: towerBestTop10(), ...towerWeekBoards(week) }),
     { best: [], score: [], coinSpend: [], count: [] });
   return {
-    accountsTotal: total, accountsPrev: previous, bannedScriptAccounts: countBannedScriptAccounts(),
+    accountsTotal: total, accountsPrev: previous,
     top, battle, lottery, tower,
   };
 }
@@ -530,7 +528,6 @@ function loadWeekBoard(week) {
     return {
       accountsTotal: Math.max(0, Number(data.accountsTotal) || 0),
       accountsPrev: Math.max(0, Number(data.accountsPrev) || 0),
-      bannedScriptAccounts: Math.max(0, Number(data.bannedScriptAccounts) || 0),
       top: top.map((row, i) => ({
         rank: i + 1, accountId: Number(row.accountId) || 0,
         name: String(row.name || ''), level: Math.max(1, Number(row.level) || 1),
@@ -561,6 +558,22 @@ function postWeeklyReport(week, report) {
     console.warn('[ladder] 周报发帖失败：' + (e && e.message));
   }
   return false;
+}
+
+// 预览正文：默认本周（下一次换周要发的那一份）；优先用换周时落库的快照，
+// 没有快照就按当前库实时算。只读：不换周、不发帖、不写 meta。
+function weeklyReportPreview(week) {
+  const w = String(week || weekKey());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(w)) throw new Error('周键须为 YYYY-MM-DD 的周一');
+  const storedTop = loadWeekTop(w);
+  const storedBoard = loadWeekBoard(w);
+  const divisions = storedTop.length ? storedTop : weekTopRows(nextWeekKey(w));
+  const players = storedBoard || weekPlayerBoard(w);
+  return {
+    week: w, end: weekEndKey(w),
+    sources: { divisions: storedTop.length ? 'snapshot' : 'live', players: storedBoard ? 'snapshot' : 'live' },
+    divisions, players, body: forum.weeklyReportBody(w, { divisions, players }),
+  };
 }
 
 // 发帖失败后按指数退避重试（1/2/4/…/30 分钟，最多 24 次）；无快照时每 5 分钟补读一次。
@@ -1121,7 +1134,7 @@ module.exports = {
   ensureRating, ratingOf, scoreOf, syncIntegral, rankOf, rankPositions, rankDeltaPair, rankBotLoseDelta, rankDefenderDelta,
   clampScore, weekResetScore, weekTopRows,
   todayCount, bumpDaily, refundDaily, rankDailyStatus, weekKey, weekTick, rollWeekIfNeeded,
-  previousWeekKey, weekEndKey, weekBattleBoard, weekLotteryBoard, weekTowerBoard, captureWeekFinals, finalRows,
+  previousWeekKey, weekEndKey, weeklyReportPreview, weekBattleBoard, weekLotteryBoard, weekTowerBoard, captureWeekFinals, finalRows,
   towerBestTop10, towerWeekScoreTop3, towerWeekCoinSpendTop3, towerWeekCountTop3,
   rankAwardStatus, claimRankAward,
   ensureBots, botPlan, botsFor, botById, applyBotResult, divisionRows, invalidateDivisionRows,

@@ -379,6 +379,16 @@
         lines.push(got > 0 ? ('抢夺 ' + got + ' 个金杯（原版应抢 ' + Number(rv.cups || 0) + '）') : '本次没有抢到金杯');
       } else {
         lines.push('复仇失败没有额外补偿');
+        // 弹幕提醒剩余复仇次数：left=0 表示这是第 max 次失败，这条复仇记录即将消失。
+        // 旧客户端的 o.revenge 没有 left 字段，此时不弹（等下一次服务端回传再弹）。
+        if (window.UI && typeof window.UI.danmaku === 'function') {
+          const left = rv && rv.left != null ? Number(rv.left) : null;
+          if (left != null && left >= 0) {
+            window.UI.danmaku(left > 0
+              ? '复仇失败，这条战报还可以复仇 ' + left + ' 次'
+              : '复仇失败，这条战报的复仇次数已用完，记录即将消失');
+          }
+        }
       }
     } else {
       lines.push(st.win ? '天梯赛胜利！' : '天梯赛失利');

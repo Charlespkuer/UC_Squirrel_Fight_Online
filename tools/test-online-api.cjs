@@ -575,6 +575,53 @@ async function main() {
           daily: [beforeRev.daily.played, rev.daily && rev.daily.played],
           chest: !!rev.chest, pickups: !!rev.pickups,
           pending: [pendingBeforeRev.pendingCount, pendingAfterRev.pendingCount] });
+
+      /* 复仇次数上限：同一战报累计满 RANK_REVENGE_MAX 次仍没成功，这条复仇记录直接消失（当天不再出现复仇入口）。
+       * 预置一条 A 打输 B、B 被抢 3 杯、且已失败 max-1 次的战报 → 末次复仇 left=0 可用；
+       * 再把 B 压到必输（1 攻 1 速 1 血，对手 100 血先手 4+ 拳打完）→ 这次复仇是第 max 次，
+       * 失败回传 left=0 供弹幕提醒，count 到达 max → revengeInfoFor 返回 null，记录从复仇页消失、再来一次被拒。 */
+      const fightMod = require('../server/game/fight');
+      const maxAttempts = Math.max(1, Number(process.env.RANK_REVENGE_MAX || 5) || 5);
+      const capCombatId = fightMod.newCombatId();
+      db.tx(() => {
+        db.run('INSERT INTO combats (id, kind, season, attacker_id, defender_id, snapshot_id, seed, result, hash, winner, settlement, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+          capCombatId, 'rank', 'test-rev-cap', foeId, victimId, '', 0,
+          store.encode({ winner: 0 }), '', 0,
+          JSON.stringify({
+            defender: { robbed: 3 }, robbed: 3,
+            __revenge: { [victimId]: { count: maxAttempts - 1, lastAt: Date.now(), lastWin: false } },
+          }),
+          Date.now());
+        store.runOnSave(victimId, ({ save }) => {
+          save.goldPoint = 100000; save.goldCup = 1000;
+          save.power = 1; save.agility = 1; save.speed = 1;
+          save.maxHp = 1; save.hp = 1;
+        }, { snapshotSource: 'test-revenge-cap' });
+      });
+      const capInfo = fightMod.revengeInfoFor(victimId, capCombatId);
+      let capRejected, capResp = null;
+      try {
+        const capState = await call('GET', '/api/state', undefined, victim.token);
+        capResp = await call('POST', '/api/battle', { kind: 'rank', snapshotId: st2.snapshot.id,
+          rev: capState.rev, idemKey: 'revenge-cap-1', revengeOf: capCombatId }, victim.token);
+      } catch (e) { capRejected = e; }
+      const capInfoAfter = fightMod.revengeInfoFor(victimId, capCombatId);
+      let secondRejected;
+      try {
+        const secondState = await call('GET', '/api/state', undefined, victim.token);
+        await call('POST', '/api/battle', { kind: 'rank', snapshotId: st2.snapshot.id,
+          rev: secondState.rev, idemKey: 'revenge-cap-2', revengeOf: capCombatId }, victim.token);
+      } catch (e) { secondRejected = e; }
+      const capRv = capResp && capResp.settlement && capResp.settlement.revenge;
+      ok('复仇上限：满 ' + maxAttempts + ' 次仍失败这条战报直接消失，第 ' + (maxAttempts + 1) + ' 次被拒；末次失败回传 left=0 供弹幕提醒',
+        !!capInfo && capInfo.count === maxAttempts - 1 && capInfo.max === maxAttempts && capInfo.left === 0
+        && capInfo.cost === maxAttempts * 20 && capInfo.cups === maxAttempts * 5 + 3
+        && !!capRv && capRv.count === maxAttempts - 1 && capRv.max === maxAttempts && capRv.left === 0
+        && capRv.win === false
+        && !capInfoAfter && !!secondRejected,
+        { capInfo, capRv, capRejected: capRejected && capRejected.status, capInfoAfter: !!capInfoAfter,
+          secondRejected: secondRejected && secondRejected.status });
+      db.run('DELETE FROM combats WHERE id = ?', capCombatId);
     }
   } else {
     ok('opponents non-empty (skip rank)', false, { count: opp.opponents.length });

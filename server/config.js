@@ -59,6 +59,8 @@ const config = {
   rankLoseCup: int(process.env.RANK_LOSE_CUP, 1, 0, 100),
   rankRobCup: int(process.env.RANK_ROB_CUP, 3, 0, 100),
   rankRobChance: Number(process.env.RANK_ROB_CHANCE || 0.25),
+  // 同一条天梯战报累计复仇次数上限：次数用满仍没成功，这条复仇记录直接消失（当天不再出现复仇入口）。
+  revengeMaxAttempts: int(process.env.RANK_REVENGE_MAX, 5, 1, 50),
   rankLoseExp: int(process.env.RANK_LOSE_EXP, 10, 0, 100000),
   rankWeeklyCup: int(process.env.RANK_WEEKLY_CUP, 50, 0, 10000),
   rankWeeklyTop: int(process.env.RANK_WEEKLY_TOP, 30, 1, 100000),
@@ -195,6 +197,11 @@ const config = {
   securityRetentionDays: int(process.env.SECURITY_RETENTION_DAYS, 90, 1, 3650),
 
   maintenanceIntervalMs: int(process.env.MAINTENANCE_INTERVAL_MS, 6 * 60 * 60 * 1000, 60 * 1000, 7 * 86400000),
+  // 应用层只做 SQLite 临时页释放与观测；cgroup 页缓存回收由 ssdz-memguard.timer 负责。
+  memoryGuardEnabled: bool(process.env.MEMORY_GUARD_ENABLED, true),
+  memoryGuardIntervalMs: int(process.env.MEMORY_GUARD_INTERVAL_MS, 5 * 60 * 1000, 60 * 1000, 3600000),
+  memoryOptimizeRssMiB: int(process.env.MEMORY_OPTIMIZE_RSS_MIB, 300, 100, 4096),
+  memoryOptimizeAnonMiB: int(process.env.MEMORY_OPTIMIZE_ANON_MIB, 280, 64, 4096),
   actionLogRetentionDays: int(process.env.ACTION_LOG_RETENTION_DAYS, 14, 1, 3650),
   messageRetentionDays: int(process.env.MESSAGE_RETENTION_DAYS, 30, 1, 3650),
   dailyCountsRetentionDays: int(process.env.DAILY_COUNTS_RETENTION_DAYS, 35, 1, 3650),

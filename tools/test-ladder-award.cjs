@@ -50,9 +50,6 @@ try {
   // B 登记为开发者、D 隐身：周报与积分快照都必须排除他们。
   db.run('INSERT INTO dev_accounts (account_id,label,note,created_at) VALUES (?,?,?,?)',
     B, '测试开发者', '周报应排除', Date.now());
-  // 一个脚本封禁号：只用于周报末尾的“已封禁脚本账号”计数，不进榜。
-  db.run(`INSERT INTO accounts (name,tag,pass_hash,pass_salt,recovery_hash,created_at,last_seen,banned,ban_reason)
-          VALUES (?,?,?,?,?,?,?,1,?)`, '终榜已封脚本', '9999', 'x', 'y', 'z', Date.now(), Date.now(), '自动封禁：测试脚本');
 
   // 周一第一次请求时人机还是旧周的 300 分；capture 必须看到这份，而不是新周重置后的分数。
   settlement.ensureBots(current);
@@ -181,7 +178,7 @@ try {
   const stats = JSON.parse(db.get('SELECT payload FROM ladder_week_stats WHERE week = ?', prev).payload);
   assert.equal(stats.accountsTotal, 4, 'A/C/D/E 四个注册账号，开发者 B 不计');
   assert.equal(stats.accountsPrev, 3);
-  assert.equal(stats.bannedScriptAccounts, 1);
+  assert.ok(!report.body.includes('【反作弊】'), '周报不公示封禁板块');
   assert.deepEqual(stats.top.map((r) => [r.name, r.level]),
     [['终榜丙', 42], ['终榜甲', 40], ['终榜新号', 35]]);
   assert.deepEqual(stats.battle.most.map((r) => [r.name, r.battles]),
@@ -208,8 +205,6 @@ try {
   assert.match(report.body, /2\. 终榜甲 1000 分（40 层，普通剧本）/);
   assert.match(report.body, /1\. 终榜丙 90 层/);
   assert.match(report.body, /总注册账号数：4（上周 3，净增 \+1）/);
-  assert.match(report.body, /已封禁脚本账号：1 个/);
-  assert.match(report.body, /请勿使用脚本/);
   assert.match(report.body, /1\. 终榜丙 42 级/);
   assert.match(report.body, /2\. 终榜甲 40 级/);
   assert.match(report.body, /3\. 终榜新号 35 级/);

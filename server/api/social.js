@@ -313,6 +313,9 @@ module.exports = {
         if (rewards.cup) api.addGoldCup(rewards.cup);
         if (!rewards.props.length) return;
         if (!save.props || typeof save.props !== 'object' || Array.isArray(save.props)) save.props = {};
+        if (payload.holiday && rewards.props.some(item => Number(save.props[item.id] || 0) + item.count > PROP_HARD_CAP)) {
+          throw fail('CONFLICT', '节日道具数量将超过上限，请先使用一些再领取。');
+        }
         for (const item of rewards.props) {
           save.props[item.id] = Math.min(PROP_HARD_CAP, Math.max(0, Number(save.props[item.id]) || 0) + item.count);
         }

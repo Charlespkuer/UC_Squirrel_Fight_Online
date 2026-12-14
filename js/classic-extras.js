@@ -474,13 +474,13 @@
   }
   function rankWeekKey() { return State.rankWeekKey(); }
   function refreshRankShopDay() {
-    // State 是唯一判定源：周账、月度账（魔法袋 / 狂战）、永久属性货累计额度、账号累计账都在这里统一刷新。
+    // State 是唯一判定源：周账、月度账（狂战）、永久属性货累计额度、账号累计账都在这里统一刷新。
     if (State.refreshRankShopDay) return State.refreshRankShopDay();
     State.save();
   }
 
   const RANK_ACCOUNT_LIMIT_GOODS = Object.freeze(window.__SSDZ_ONLINE__ ? [] : [7, 8, 9, 10, 19]);
-  const RANK_MONTHLY_LIMIT_GOODS = Object.freeze(window.__SSDZ_ONLINE__ ? [7, 8, 9, 10, 19, 11, 12, 13, 14, 20, 21, 22, 23] : []);
+  const RANK_MONTHLY_LIMIT_GOODS = Object.freeze(window.__SSDZ_ONLINE__ ? [7, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 23] : []);
   function rankLimitInfo(goods) {
     if (State.rankLimitInfo) return State.rankLimitInfo(goods || {});
     const item = goods || {};
@@ -1246,6 +1246,8 @@
 
   function tributeRows() {
     if (window.Online && window.Online.ready) {
+      const pass = onlineMasterData && onlineMasterData.tribute && onlineMasterData.tribute.pass;
+      if (pass) return [pass];
       return ((onlineMasterData && onlineMasterData.prentices) || []).map((p) => ({
         name: p.name, level: p.level, exp: p.tribute.exp, gold: p.tribute.gold,
         claimable: p.tribute.claimable, claimed: p.tribute.claimed,
@@ -1379,7 +1381,7 @@
     if (onlineMasterPromise) return onlineMasterPromise;
     const s = State.state(), seq = ++onlineMasterSeq, owner = onlineMasterOwnerId();
     const O = window.Online;
-    onlineMasterPromise = O.get('/api/apprentice').then((data) => {
+    onlineMasterPromise = O.get('/api/apprentice?tributePass=1').then((data) => {
       if (seq !== onlineMasterSeq || State.state() !== s || owner !== onlineMasterOwnerId()) return null;
       onlineMasterData = data; onlineMasterOwner = owner;
       return data;
@@ -1396,7 +1398,7 @@
     if (!c || !c.modal) { if (c && c.toast) c.toast('拜师页面还没有加载好，请刷新后重试。'); return; }
     const s = State.state(), O = window.Online;
     Promise.resolve(Promise.all([
-      O.get('/api/apprentice'),
+      O.get('/api/apprentice?tributePass=1'),
       O.get('/api/apprentice/candidates'),
     ])).then(([data, cands]) => {
       if (State.state() !== s) return;
@@ -1433,11 +1435,8 @@
             if (!r || !r.ok) { if (c.toast) c.toast((r && r.msg) || '拜师失败'); return; }
             onlineMasterData = null;
             const got = r.master || bots[i] || {};
-            c.modal('拜师成功',
-              '<div class="extra-finalist">' + image('images/ui/characters/master-classic.png', '师父') +
-              '<div><h3>师父：' + esc(got.name || '人机师父') + '（' + esc(got.level || 1) + '级）</h3>' +
-              '<p>已学会【师父驾到】</p><p class="extra-master-tip">发动「师父驾到」可恢复师父等级 ×4 的生命，且下一次攻击必中。</p></div></div>',
-              [{ label: '知道了', cls: 'gold' }], { small: true });
+            if (c.toast) c.toast('拜师成功：' + (got.name || '人机师父') + '，已学会【师父驾到】');
+            onlineMaster();
           })
           .catch((e) => { busy = false; if (c.toast) c.toast(O.errText(e)); });
       };
@@ -1449,7 +1448,7 @@
           '<span class="candidate-hp">装备 ' + ((b.gears || []).length) + '</span></div>').join('') + '</div>';
       c.modal('拜师学艺', body,
         bots.map((b, i) => ({ label: '拜师' + ['一', '二', '三'][i], cls: 'gold', run: () => join(i) }))
-          .concat([{ label: '关闭', cls: 'muted' }]), { small: true });
+          .concat([{ label: '关闭', cls: 'muted' }]), { small: true, confirmPrimary: false });
     }).catch((e) => { if (c.toast) c.toast(window.Online.errText(e)); });
   }
   function master(tab) {
@@ -1535,11 +1534,8 @@
       const r = State.setMaster(cand);
       if (!r.ok) { alert(r.msg); return; }
       masterCandidates = [];
-      C().modal('\u62dc\u5e08\u6210\u529f', '<div class="extra-finalist">' + image('images/ui/characters/master-classic.png', '\u5e08\u7236') +
-        '<div><h3>\u5e08\u7236\uff1a' + esc(cand.name) + '\uff08' + cand.level + '\u7ea7\uff09</h3>' +
-        '<p>' + esc((r.learned && r.learned.msg) || '\u5df2\u5b66\u4f1a\u3010\u5e08\u7236\u9a7e\u5230\u3011') + '</p>' +
-        '<p class="extra-master-tip">\u53d1\u52a8\u300c\u5e08\u7236\u9a7e\u5230\u300d\u53ef\u6062\u590d\u5e08\u7236\u7b49\u7ea7 \u00d74 \u7684\u751f\u547d\uff0c\u4e14\u4e0b\u4e00\u6b21\u653b\u51fb\u5fc5\u4e2d\u3002</p></div></div>',
-        [{ label: '\u770b\u5e08\u7236', run: () => master('master') }, { label: '\u8fd4\u56de', cls: 'muted', run: () => master('master') }]);
+      C().toast('\u62dc\u5e08\u6210\u529f\uff1a' + cand.name + '\uff0c' + ((r.learned && r.learned.msg) || '\u5df2\u5b66\u4f1a\u3010\u5e08\u7236\u9a7e\u5230\u3011'));
+      master('master');
     });
     on(p, 'master-leave', () => {
       if(!p.isConnected || State.state()!==s || !s.master)return;

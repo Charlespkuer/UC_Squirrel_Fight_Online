@@ -241,6 +241,7 @@
   }
   function applyRenderCompat() {
     const on = renderCompatOn();
+    document.documentElement.classList.toggle('render-compat', on);
     try {
       const bridge = window.SSDZAndroid;
       if (bridge && typeof bridge.setRenderMode === 'function') bridge.setRenderMode(on ? 'compat' : 'auto');
@@ -521,6 +522,7 @@
       redrawSurface();
     };
     window.__ssdzRenderCompatAuto = () => {
+      document.documentElement.classList.add('render-compat');
       try { localStorage.setItem(RENDER_COMPAT_KEY, '1'); } catch (e) {}
       try { fitCanvas(true); } catch (e) {}
       redrawSurface();

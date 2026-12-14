@@ -1254,8 +1254,10 @@ hr('8. 界面接线（UI 分流 / 战后自动进店 / 两套 API 不串味）')
     assert.equal(run.shop, null, '换完店立刻收摊');
     assert.ok(!(run.permanent || []).some((b) => b.id === 'C01'), '源增益应当被收走');
     const got = ui.last('modal');
-    assert.ok(got && got.title === '交换成功', '应当弹「交换成功」：' + (got && got.title));
-    assert.ok(got.content.includes('运营类'), '换到的应当是运营类（固定随机命中那一支）');
+    assert.ok(got && got.title === '等价交换', '交换成功后只保留确认窗，不再追加结果弹窗');
+    const gained = (run.permanent || []).concat(run.limited || [])[0];
+    assert.ok(gained && c.TowerData.hasTag(c.TowerData.BUFF_BY_ID[gained.id], 'ops'),
+      '换到的应当是运营类（固定随机命中那一支）：' + JSON.stringify(gained));
   });
 
   check('界面冒烟：点「免费刷新」→ 货架换一批且锁掉交换；点「继续战斗」→ 收摊', () => {

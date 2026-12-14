@@ -171,6 +171,9 @@ p.online-update-hint {
 
 .classic-modal-overlay.password-dialog>.classic-modal.small-modal{max-height:625px}
 .classic-modal-overlay.password-dialog>.classic-modal.small-modal>.modal-body{max-height:520px}
+/* 返回/确认修改上移到表单上方后，按钮行的 margin-top 变成离标题胶囊的间距，需要收紧并给表单补回间距。 */
+.classic-modal-overlay.password-dialog>.classic-modal.small-modal>.modal-buttons{margin-top:8px}
+.classic-modal-overlay.password-dialog>.classic-modal.small-modal>.online-account-form{margin-top:24px}
 .password-dialog .online-account-form>.small-label{font-size:18px;margin:8px 8px 0}
 .rename-dialog .online-account-form>.small-label{font-size:18px;margin:10px 8px 0;line-height:1.45}
 .online-account-error { color: #994b30; min-height: 1.4em; }

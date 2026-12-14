@@ -6,7 +6,6 @@ const { fail } = require('../http');
 
 const DAY = 86400000;
 const WORD_LIMIT = 1000;
-const ANTI_CHEAT_QQ_GROUP = process.env.ENFORCEMENT_QQ_GROUP || '1128710765';
 
 const DEFAULT_WORDS = [
   ['傻逼', '辱骂'], ['傻b', '辱骂'], ['煞笔', '辱骂'], ['沙比', '辱骂'], ['脑残', '辱骂'],
@@ -251,12 +250,6 @@ function weeklyReportBody(week, report) {
       if (!count.length) lines.push('暂无数据。');
       else for (const row of count) lines.push(row.rank + '. ' + row.name + ' ' + row.count + ' 次');
     }
-  if (players) {
-    const banned = Math.max(0, Number(players.bannedScriptAccounts) || 0);
-    lines.push('', '【反作弊】',
-      '截至目前，已封禁脚本账号：' + banned + ' 个。',
-      '请勿使用脚本、连点器或第三方客户端；系统会检测异常客户端与异常操作，违者封禁账号，严重者封禁 IP。误封申诉请加 QQ 群 ' + ANTI_CHEAT_QQ_GROUP + '。');
-  }
   return lines.join('\n');
 }
 
@@ -443,5 +436,5 @@ module.exports = {
   words, wordRows, checkContent, addWord, removeWord,
   quota, consumeQuota,
   stats, invalidateStats, assertWritable, prune,
-  LADDER_REPORT_AUTHOR, publishWeeklyReport, unreadFlag,
+  LADDER_REPORT_AUTHOR, publishWeeklyReport, weeklyReportBody, unreadFlag,
 };

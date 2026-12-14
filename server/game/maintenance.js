@@ -99,6 +99,8 @@ function sweep(nowMs) {
           AND COALESCE(NULLIF(closed_at, 0), NULLIF(start_at, 0), created_at) < ?`, roomCut
     ).changes || 0);
   });
+  // 大删除产生的 temp B-tree / page cache 在事务结束后释放；checkpoint 用 PASSIVE，不堵请求。
+  try { db.optimizeMemory(); } catch (e) { console.warn('[maintenance] memory optimize failed', e && e.message); }
   return changes;
 }
 

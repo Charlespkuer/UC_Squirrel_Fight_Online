@@ -176,5 +176,43 @@ def execute(req, local_data_dir, core):
 
 
 if __name__ == "__main__":
-    print("Use account-bag.py or account-mail.py", file=sys.stderr)
-    raise SystemExit(2)
+    modes = ("bag", "mail", "pass", "black-set", "pet")
+    if len(sys.argv) < 2 or sys.argv[1] not in modes:
+        print("用法：account-item-transport.py {bag,mail,pass,black-set,pet} --help")
+        raise SystemExit(0 if "--help" in sys.argv else 2)
+    mode = sys.argv.pop(1)
+    if mode in ("bag", "mail"):
+        raise SystemExit(main(mode))
+    p = argparse.ArgumentParser(allow_abbrev=False, description="默认线上预览，--apply 执行。日期使用 YYYY-MM-DD。")
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--player-id", type=int)
+    target.add_argument("--account-id", type=int)
+    p.add_argument("--local-data-dir", type=Path)
+    p.add_argument("--apply", action="store_true")
+    if mode == "pet":
+        p.add_argument("--pet-id", type=int, required=True)
+        p.add_argument("--level", type=int, default=1)
+        p.add_argument("--request-id", required=True)
+        p.add_argument("--expect-revision", type=int)
+        args = p.parse_args()
+        if args.apply and not args.expect_revision:
+            p.error("--apply 需要 --expect-revision")
+        player = args.player_id is not None
+        request = dict(mode="gear", action="pet", targetType="player" if player else "account",
+                       target=args.player_id if player else args.account_id, petId=args.pet_id,
+                       level=args.level, requestId=args.request_id, expectRevision=args.expect_revision,
+                       apply=args.apply)
+        raise SystemExit(execute(request, args.local_data_dir, ROOT / "tools/account-gear-core.cjs"))
+    if mode == "pass":
+        p.add_argument("--remove", action="store_true")
+        p.add_argument("--start")
+        length = p.add_mutually_exclusive_group()
+        length.add_argument("--days", type=int, help="默认 88 天")
+        length.add_argument("--end")
+    else:
+        p.add_argument("--date", required=True, help="同一账号同一日期只发一次")
+    args = p.parse_args()
+    req = vars(args).copy()
+    req.pop("local_data_dir")
+    req["mode"] = mode
+    raise SystemExit(execute(req, args.local_data_dir, ROOT / "tools" / "account-grant-core.cjs"))

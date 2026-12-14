@@ -16,7 +16,17 @@ function needRev(ctx) {
 
 module.exports = {
   list(ctx) {
-    return apprentice.list(ctx.account.id);
+    const view = apprentice.list(ctx.account.id);
+    const pass = view.tribute.pass;
+    // 旧活动页只从 prentices 汇总日供，兼容行仅存在于响应中。
+    if (pass && pass.claimable && ctx.query.tributePass !== '1') {
+      view.prentices.unshift({
+        accountId: ctx.account.id, name: pass.name, tag: '', level: 0, vipLevel: 0,
+        since: '', snapshotId: '', stats: {}, cheer: null,
+        tribute: { ...pass, date: view.tribute.date, newPrentice: false, special: true },
+      });
+    }
+    return view;
   },
 
   candidates(ctx) {

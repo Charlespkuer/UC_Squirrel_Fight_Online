@@ -283,9 +283,15 @@ function revengeInfoFor(accountId, revengeOf) {
   if ((rec && rec.lastWin) || (saved && saved.__revenged && Number(saved.__revenged[key]) > 0)) return null;
   let count = rec ? Math.max(0, Number(rec.count) || 0) : 0;
   if (!count && saved && saved.__revenged && Number(saved.__revenged[key]) > 0) count = 1;
+  // 次数上限：同一条战报累计复仇满 max 次仍没成功，这条复仇记录直接消失。
+  const max = Math.max(1, Number(config.revengeMaxAttempts) || 5);
+  if (count >= max) return null;
   return {
     combatId: id,
     count,
+    max,
+    // 本次复仇失败后剩余次数；0 表示第 max 次（最后一次）失败，这条记录即将消失。
+    left: Math.max(0, max - count - 1),
     cost: (count + 1) * 20,
     cups: (count + 1) * 5 + 3,
     robbed,
@@ -548,7 +554,8 @@ function runRank({ accountId, snapshotId, rev, idemKey, revengeOf }) {
         defender: { delta: v.defenderDelta, exp: defenderOut.value.exp || 0, ups: defenderOut.value.ups || [] },
         drop: v.drop || null, revengeOf: revengeOf || '',
         revenge: revenge ? {
-          count: revenge.count, cost: revenge.cost, cups: revenge.cups,
+          count: revenge.count, max: revenge.max, left: revenge.left,
+          cost: revenge.cost, cups: revenge.cups,
           stolen: v.stolen, win: v.win,
         } : null,
       },

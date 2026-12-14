@@ -75,6 +75,8 @@ Environment=ALLOW_BROWSER_DEVICES=true
 # Environment=ASSET_BASE=
 Environment=ALLOW_ORIGIN=tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://140.143.142.110:5896,http://127.0.0.1:5896,http://localhost:5896
 Environment=LOG_REQUESTS=0
+# glibc 默认按线程开 arena 且不主动归还空闲页；2 个 arena 足够 2 vCPU，能明显压低 anon RSS。
+Environment=MALLOC_ARENA_MAX=2
 EnvironmentFile=-/etc/ssdz/creator.env
 EnvironmentFile=-/etc/ssdz/owner.env
 # 备份由 ssdz-backup.timer 在独立进程 / cgroup 里跑，避免 VACUUM INTO 阻塞 API 事件循环。
@@ -87,7 +89,7 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/ssdz
-# 常驻 anon 约 200M；页缓存超过 480M 由内核回收，640M 是硬顶。
+# 常驻 anon 约 200–280M；页缓存超过 480M 由内核回收，640M 是硬顶。
 # MemorySwapMax=0 保证页缓存回收不会把 Node 堆换出（换出会造成请求抖动）。
 MemoryHigh=480M
 MemoryMax=640M
@@ -100,27 +102,30 @@ sudo -n systemctl daemon-reload
 sudo -n systemctl enable ssdz-online >/dev/null 2>&1 || true
 
 echo "== 4.1 内存水位线定时器 =="
-sudo -n install -m 755 "$APP/server/memguard.sh" /usr/local/sbin/ssdz-memguard.sh
 sudo -n tee /etc/systemd/system/ssdz-memguard.service >/dev/null <<'UNIT'
 [Unit]
-Description=SSDZ Online memory guard (reclaim cold page cache)
+Description=SSDZ Online memory guard (adaptive page-cache reclaim)
 After=ssdz-online.service
 ConditionPathExists=/sys/fs/cgroup/system.slice/ssdz-online.service/memory.current
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/ssdz-memguard.sh
+ExecStart=/opt/node22/bin/node /opt/ssdz/server/memguard.js
 Nice=10
 IOSchedulingClass=idle
+MemoryMax=128M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
 UNIT
 sudo -n tee /etc/systemd/system/ssdz-memguard.timer >/dev/null <<'UNIT'
 [Unit]
-Description=Run SSDZ Online memory guard every 15 minutes
+Description=Run SSDZ Online memory guard every minute
 
 [Timer]
-OnBootSec=5min
-OnUnitActiveSec=15min
-AccuracySec=30s
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
 
 [Install]
 WantedBy=timers.target

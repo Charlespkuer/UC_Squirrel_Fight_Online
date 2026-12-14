@@ -522,9 +522,9 @@ test('每日抽奖轮换按北京时间跨日，全服奖池和服务端开奖�
     const cases = [
       ['2026-12-09T16:00:00Z', '2026-12-10', 36],
       ['2026-12-10T15:59:59Z', '2026-12-10', 36],
-      ['2026-12-10T16:00:00Z', '2026-12-11', 39],
-      ['2026-12-11T16:00:00Z', '2026-12-12', 82],
-      ['2026-12-12T16:00:00Z', '2026-12-13', 36],
+      ['2026-12-10T16:00:00Z', '2026-12-11', 82],
+      ['2026-12-11T16:00:00Z', '2026-12-12', 36],
+      ['2026-12-12T16:00:00Z', '2026-12-13', 82],
     ];
     for (const [instant, day, id] of cases) {
       Date.now = () => Date.parse(instant);
@@ -646,23 +646,52 @@ test('永久属性货改为开服累计额度：4 件共用每月 2 次，未兑
   }
 });
 
-test('魔法袋改为每月限兑 1 次，价格 800 杯 + 200 金松果，跨月恢复', () => {
+test('魔法袋每周限兑 1 次，价格 800 杯 + 200 金松果，跨周恢复', () => {
   const s = freshSave({ level: 40, integral: 180, goldCup: 800, goldPoint: 200,
     rankPurchaseWeek: '', rankPurchases: {}, rankPurchaseTotals: {}, rankMonthPurchases: {}, rankPurchaseMonth: '' });
   const first = State.rankBuy(19);
-  assert.strictEqual(first.ok, true, '本月第一次魔法袋应能兑换');
+  assert.strictEqual(first.ok, true, '本周第一次魔法袋应能兑换');
   assert.strictEqual(s.goldCup, 0, '价格扣 800 金杯');
   assert.strictEqual(s.goldPoint, 0, '价格扣 200 金松果');
-  assert.strictEqual(s.rankMonthPurchases['19'], 1, '记进本月账');
-  assert.strictEqual(s.rankPurchaseTotals['19'], undefined, '不再走账号累计账');
+  assert.strictEqual(s.rankPurchases['19'], 1, '记进周账');
+  assert.strictEqual(s.rankMonthPurchases['19'], undefined, '不再走月度账');
+  assert.strictEqual(s.rankPurchaseTotals['19'], undefined, '也不走账号累计账');
   s.goldCup = 800; s.goldPoint = 200;
   const again = State.rankBuy(19);
-  assert.strictEqual(again.ok, false, '本月第二次被拦');
-  assert.match(String(again.msg), /本月只能兑换/);
-  s.rankPurchaseMonth = '2000-01';
+  assert.strictEqual(again.ok, false, '本周第二次被拦');
+  assert.match(String(again.msg), /本周/);
   State.refreshRankShopDay();
-  s.goldCup = 800; s.goldPoint = 200;
-  assert.strictEqual(State.rankBuy(19).ok, true, '跨月后恢复 1 次');
+  assert.strictEqual(State.rankLimitInfo(State.rankGoodsOf(19)).monthly, false, '魔法袋不再是月度限购');
+});
+
+test('魔法袋从每月改回每周的一次性迁移：本月已兑过占掉本周名额', () => {
+  const realNow = Date.now;
+  try {
+    Date.now = () => new Date(2026, 11, 13, 12).getTime();
+    const week = State.rankWeekKey();
+    const s = freshSave({ level: 40, integral: 180, goldCup: 800, goldPoint: 200,
+      rankPurchaseWeek: week, rankPurchases: {}, rankPurchaseTotals: { 19: 1 },
+      rankMonthPurchases: { 19: 1 }, rankPurchaseMonth: '2026-12', rankBagWeeklyMigrated: false });
+    State.refreshRankShopDay();
+    assert.strictEqual(s.rankBagWeeklyMigrated, true, '迁移只做一次');
+    assert.strictEqual(s.rankPurchases['19'], 1, '本月账已兑 1 次 → 本周名额被占用');
+    assert.strictEqual(s.rankMonthPurchases['19'], undefined, '月度账里的魔法袋清掉');
+    assert.strictEqual(s.rankPurchaseTotals['19'], undefined, '账号累计记录作废');
+    const again = State.rankBuy(19);
+    assert.strictEqual(again.ok, false, '迁移当周不能再白兑一次');
+    assert.match(String(again.msg), /本周/);
+    // 没兑过的玩家不受影响，下周一起照常每周 1 次。
+    const week2 = '2026-12-21';
+    const s2 = freshSave({ level: 40, integral: 180, goldCup: 800, goldPoint: 200,
+      rankPurchaseWeek: '', rankPurchases: {}, rankPurchaseTotals: {}, rankMonthPurchases: {},
+      rankPurchaseMonth: '2026-12', rankBagWeeklyMigrated: true });
+    s2.rankPurchaseWeek = week2;
+    State.refreshRankShopDay();
+    s2.goldCup = 800; s2.goldPoint = 200;
+    assert.strictEqual(State.rankBuy(19).ok, true, '新一周恢复 1 次');
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test('转化丸每周限兑：2026-11-30 前 1 次，下周起 2 次', () => {
