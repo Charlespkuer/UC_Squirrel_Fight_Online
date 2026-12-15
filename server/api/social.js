@@ -21,6 +21,7 @@ const { config } = require('../config');
 const PROP_HARD_CAP = 9999;
 function mailRewards(payload) {
   const gold = Math.max(0, Math.min(100000, Math.floor(Number(payload && payload.gold) || 0)));
+  const exp = Math.max(0, Math.min(100000, Math.floor(Number(payload && payload.exp) || 0)));
   const cup = Math.max(0, Math.min(100000, Math.floor(Number(payload && payload.cup) || 0)));
   const props = [];
   const raw = payload && payload.props;
@@ -31,7 +32,7 @@ function mailRewards(payload) {
     }
   }
   props.sort((a, b) => a.id - b.id);
-  return { gold, cup, props };
+  return { gold, exp, cup, props };
 }
 
 function publicFrom(accountId) {
@@ -301,14 +302,15 @@ module.exports = {
           throw fail('FORBIDDEN', '达到 ' + needLevel + ' 级后才能领取这封邮件');
       }
       if (payload.claimedAt) return { ok: true, already: true, claimed: true, rewards, message: '奖励已经领取过了。' };
-      if (!rewards.gold && !rewards.cup && !rewards.props.length) {
+      if (!rewards.gold && !rewards.exp && !rewards.cup && !rewards.props.length) {
         payload.claimedAt = Date.now();
         db.run('UPDATE messages SET payload = ? WHERE id = ? AND account_id = ?', JSON.stringify(payload), id, me);
         return { ok: true, already: true, claimed: true, rewards, message: '这条公告没有可领取的奖励。' };
       }
       store.runOnSave(me, ({ api, save }) => {
-        // 邮件金松果是赠送，不是当日个人收益：不写 earnHistory，徒弟日供（按昨日收益 10%）
+        // 邮件金松果与经验是赠送，不是当日个人收益：不写 earnHistory，徒弟日供（按昨日收益 10%）
         // 不能把它算进师傅进贡。只有战斗/关卡/礼包/任务等默认 addGold 的收益才计入。
+        if (rewards.exp) api.gainExp(rewards.exp, { noTrack: true });
         if (rewards.gold) api.addGold(rewards.gold, { count: false });
         if (rewards.cup) api.addGoldCup(rewards.cup);
         if (!rewards.props.length) return;

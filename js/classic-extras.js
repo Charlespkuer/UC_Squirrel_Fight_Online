@@ -1227,8 +1227,8 @@
         (Number(State.TRIBUTE_DAILY_EXP_CAP) || 800) + '</b> · 金松果 <b>' +
         (Number(State.TRIBUTE_DAILY_GOLD_CAP) || 300) + '</b></p>' +
       '<p class="profile-meta">所有徒弟每日合计上限：经验 <b>' +
-        (Number(State.TRIBUTE_TOTAL_EXP_CAP) || 1500) + '</b> · 金松果 <b>' +
-        (Number(State.TRIBUTE_TOTAL_GOLD_CAP) || 600) + '</b></p>' +
+        State.tributeTotalCaps().exp + '</b> · 金松果 <b>' +
+        State.tributeTotalCaps().gold + '</b></p>' +
       '<p class="profile-meta">我 ' + esc(daily.date) + ' 赚到：经验 ' + daily.mine.exp + ' · 金松果 ' + daily.mine.gold + '</p>' +
       '<p class="profile-meta">这个徒弟的份额 ' + pct(daily.weight) + ' → 昨日日贡：' +
         (daily.claimed ? '<b class="done">已领取</b>' : '<b>经验 ' + daily.exp + ' · 金松果 ' + daily.gold + '</b>') +

@@ -27,9 +27,10 @@ function propEntriesOf(input) {
 }
 
 function rewardSuffix(payload, entries) {
-  if (!payload.gold && !payload.cup && !entries.length) return '';
+  if (!payload.gold && !payload.exp && !payload.cup && !entries.length) return '';
   const parts = [];
   if (payload.gold) parts.push('金松果 ' + payload.gold);
+  if (payload.exp) parts.push('经验 ' + payload.exp);
   if (payload.cup) parts.push('金杯 ' + payload.cup);
   for (const entry of entries) parts.push(entry[2] + ' ×' + entry[1]);
   return '（可领取：' + parts.join('、') + '）';

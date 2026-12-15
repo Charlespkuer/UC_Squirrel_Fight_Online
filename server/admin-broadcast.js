@@ -14,15 +14,21 @@ function validate(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('需要 JSON 对象');
   const id = String(input.id || '');
   const text = String(input.text || '').trim();
+  const title = String(input.title || '').trim();
+  if (title.length > 20) throw Error('title 最多 20 字');
   const gold = input.gold === undefined ? 0 : input.gold;
+  const exp = input.exp === undefined ? 0 : input.exp;
   const cup = input.cup === undefined ? 0 : input.cup;
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(id)) throw Error('id 必须是 8–80 位字母、数字、下划线或连字符');
   if (!text || text.length > 200) throw Error('通知文字须为 1–200 字');
   if (!Number.isSafeInteger(gold) || gold < 0 || gold > 100000) throw Error('gold 须为 0–100000 的整数');
+  if (!Number.isSafeInteger(exp) || exp < 0 || exp > 100000) throw Error('exp 须为 0–100000 的整数');
   if (!Number.isSafeInteger(cup) || cup < 0 || cup > 100000) throw Error('cup 须为 0–100000 的整数');
   const entries = propEntriesOf(input);
   // 老的金松果公告 payload 保持 {id,text,gold} 的字段顺序和形状：
   const payload = { id, text, gold };
+  if (title) payload.title = title;
+  if (exp) payload.exp = exp;
   if (cup) payload.cup = cup;
   if (entries.length) payload.props = Object.fromEntries(entries.map(([pid, count]) => [pid, count]));
   return { payload, entries };
@@ -40,13 +46,15 @@ function broadcast(input) {
     const recipients = db.all("SELECT a.id FROM accounts a JOIN saves s ON s.account_id=a.id AND s.mode='classic' WHERE a.banned=0 ORDER BY a.id");
     const now = Date.now();
     db.run('INSERT INTO admin_broadcasts(id,digest,created_at,recipients,payload) VALUES(?,?,?,?,?)', payload.id, digest, now, recipients.length, encoded);
-    const claimable = !!(payload.gold || payload.cup || entries.length);
+    const claimable = !!(payload.gold || payload.exp || payload.cup || entries.length);
     for (const row of recipients) {
       const accountId = Number(row.id);
       // 只写邮件，不碰存档：等玩家在消息页点开并确认「领取」再入账。
       const messageId = 'broadcast:' + payload.id + ':' + accountId;
       const message = '【全服公告】' + payload.text + rewardSuffix(payload, entries);
       const messagePayload = { broadcastId: payload.id, gold: payload.gold };
+      if (payload.title) messagePayload.title = payload.title;
+      if (payload.exp) messagePayload.exp = payload.exp;
       if (payload.cup) messagePayload.cup = payload.cup;
       if (entries.length) messagePayload.props = payload.props;
       if (claimable) messagePayload.claimable = true;
@@ -57,7 +65,7 @@ function broadcast(input) {
 }
 
 function main() {
-  if (process.argv.length !== 3) throw Error('用法：node server/admin-broadcast.js 公告.json；字段 id、text、gold / cup / props（可选）');
+  if (process.argv.length !== 3) throw Error('用法：node server/admin-broadcast.js 公告.json；字段 id、text、gold / exp / cup / props（可选）');
   const file = path.join(config.dataDir, 'ssdz.db');
   if (!fs.existsSync(file)) throw Error('未找到现有数据库：' + file);
   const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8').replace(/^\uFEFF/, ''));

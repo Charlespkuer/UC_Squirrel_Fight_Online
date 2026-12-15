@@ -244,13 +244,16 @@ function masterView(prenticeId) {
 
 const { active: specialFillFor } = require('./tribute-pass');
 
-function tributeCaps() {
+function tributeCaps(date) {
   const G = globalThis.GData || {};
+  const totals = G.apprenticeTributeTotalCaps
+    ? G.apprenticeTributeTotalCaps(date || localDate())
+    : (String(date || localDate()) >= '2026-12-15' ? { exp: 1000, gold: 400 } : { exp: 1500, gold: 600 });
   return {
     exp: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_EXP_CAP) || 800)),
     gold: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_GOLD_CAP) || 300)),
-    totalExp: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_TOTAL_EXP_CAP) || 1500)),
-    totalGold: Math.max(0, Math.floor(Number(G.APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP) || 600)),
+    totalExp: totals.exp,
+    totalGold: totals.gold,
   };
 }
 
@@ -894,7 +897,7 @@ function refreshMasterLevel(prenticeId) {
 }
 
 module.exports = {
-  ACTIVE, yesterday, previousDate, capFor,
+  ACTIVE, yesterday, previousDate, capFor, tributeCaps,
   rowFor, rowsForMaster, masterView, tributeOf, prenticeView,
   specialFillFor,
   list, candidates, botMasterCandidates, recruitCandidates,

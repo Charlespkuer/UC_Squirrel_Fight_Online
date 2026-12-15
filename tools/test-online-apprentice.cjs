@@ -297,6 +297,11 @@ async function main() {
   assert.equal(mailTribute.claimable, false, '只有邮件收益时没有可领的日供');
 
   /* 4d. 每人和合计上限，含分次领取及关系变化。 */
+  assert.deepEqual([
+    apprentice.tributeCaps('2026-12-14').totalExp, apprentice.tributeCaps('2026-12-14').totalGold,
+    apprentice.tributeCaps('2026-12-15').totalExp, apprentice.tributeCaps('2026-12-15').totalGold,
+  ], [1500, 600, 1000, 400], '合计上限在 12 月 15 日切换');
+  const activeCaps = apprentice.tributeCaps();
   db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
   db.tx(() => store.runOnSave(idB, ({ save }) => {
     save.earnHistory = [{ date: yesterday, exp: 50000, gold: 10000 }];
@@ -316,11 +321,11 @@ async function main() {
   db.run('INSERT INTO apprenticeships (prentice_id, master_id, master_kind, since, since_date, status, last_tribute_date) VALUES (?,?,?,?,?,?,?)',
     idC, idA, 'account', Date.now(), yesterday, 'active', '');
   const partialView = await ap(A.token);
-  assert.equal(partialView.tribute.exp, 700, '前一笔 800 已到账，新的徒弟最多再贡献 700');
-  assert.equal(partialView.tribute.gold, 300);
+  assert.equal(partialView.tribute.exp, activeCaps.totalExp - 800, '前一笔 800 已到账，新徒弟只能领剩余额度');
+  assert.equal(partialView.tribute.gold, activeCaps.totalGold - 300);
   const secondClaim = await call('POST', '/api/apprentice/tribute', { rev: (await state(A.token)).rev }, A.token);
-  assert.equal(secondClaim.totalExp, 700);
-  assert.equal(secondClaim.totalGold, 300);
+  assert.equal(secondClaim.totalExp, activeCaps.totalExp - 800);
+  assert.equal(secondClaim.totalGold, activeCaps.totalGold - 300);
   db.run('DELETE FROM apprenticeships WHERE prentice_id = ?', idC);
   db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ?', '', idB);
   assert.equal((await ap(A.token)).tribute.exp, 0, '关系变化与重复领取不能绕过总上限');
@@ -331,16 +336,16 @@ async function main() {
     idC, idA, 'account', Date.now(), yesterday, 'active', '');
   db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ?', yesterday, idB);
   const legacyView = await ap(A.token);
-  assert.equal(legacyView.tribute.exp, 500, '上线前按旧规则领过 1000，需计入合计上限');
-  assert.equal(legacyView.tribute.gold, 300);
+  assert.equal(legacyView.tribute.exp, Math.max(0, activeCaps.totalExp - 1000), '上线前按旧规则领过 1000，需计入合计上限');
+  assert.equal(legacyView.tribute.gold, activeCaps.totalGold - 300);
   db.run('UPDATE apprenticeships SET last_tribute_date = ? WHERE prentice_id = ?', '', idB);
   const combinedView = await ap(A.token);
-  assert.equal(combinedView.tribute.exp, 1500, '多位徒弟预览合计经验封顶 1500');
-  assert.equal(combinedView.tribute.gold, 600, '多位徒弟预览合计金松果封顶 600');
+  assert.equal(combinedView.tribute.exp, activeCaps.totalExp, '多位徒弟预览合计经验使用当日总上限');
+  assert.equal(combinedView.tribute.gold, activeCaps.totalGold, '多位徒弟预览合计金松果使用当日总上限');
   const combinedClaim = await call('POST', '/api/apprentice/tribute', { rev: (await state(A.token)).rev }, A.token);
   assert.equal(combinedClaim.totalExp, combinedView.tribute.exp);
   assert.equal(combinedClaim.totalGold, combinedView.tribute.gold);
-  assert.equal(combinedClaim.details.reduce((n, d) => n + d.exp, 0), 1500, '明细与实际到账一致');
+  assert.equal(combinedClaim.details.reduce((n, d) => n + d.exp, 0), activeCaps.totalExp, '明细与实际到账一致');
   db.run('DELETE FROM apprenticeships WHERE prentice_id = ?', idC);
   db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
 
@@ -391,23 +396,23 @@ async function main() {
   }
   const legacyPass = await ap(A.token);
   assert.equal(legacyPass.prentices[0].tribute.special, true);
-  assert.equal(legacyPass.prentices[0].tribute.exp, 1487);
+  assert.equal(legacyPass.prentices[0].tribute.exp, activeCaps.totalExp - 13);
   const preview = await call('GET', '/api/apprentice?tributePass=1', undefined, A.token);
   assert.equal(preview.prentices.length, 0);
-  assert.deepEqual([preview.tribute.pass.exp, preview.tribute.pass.gold], [1487, 564]);
+  assert.deepEqual([preview.tribute.pass.exp, preview.tribute.pass.gold], [activeCaps.totalExp - 13, activeCaps.totalGold - 36]);
   const initial = await state(A.token);
   const delta = await call('POST', '/api/apprentice/tribute', { rev: initial.rev }, A.token);
-  assert.deepEqual([delta.totalExp, delta.totalGold], [1487, 564]);
+  assert.deepEqual([delta.totalExp, delta.totalGold], [activeCaps.totalExp - 13, activeCaps.totalGold - 36]);
   const credited = await state(A.token);
-  assert.equal(credited.save.goldPoint - initial.save.goldPoint, 564);
-  assert.equal(credited.save.exp - initial.save.exp, 1487);
+  assert.equal(credited.save.goldPoint - initial.save.goldPoint, activeCaps.totalGold - 36);
+  assert.equal(credited.save.exp - initial.save.exp, activeCaps.totalExp - 13);
   assert.equal((await ap(A.token)).tribute.pass.claimed, true);
   db.run('DELETE FROM daily_counts WHERE account_id = ? AND kind IN (?,?)', idA, 'apprentice_tribute_exp', 'apprentice_tribute_gold');
   const beforeFill = await state(A.token);
   const fillClaim = await call('POST', '/api/apprentice/tribute', { rev: beforeFill.rev }, A.token);
   assert.equal(fillClaim.ok, true, '月卡窗口内应能直接领满额日供');
-  assert.equal(fillClaim.totalExp, 1500, '月卡补满到合计经验上限 1500');
-  assert.equal(fillClaim.totalGold, 600, '月卡补满到合计金松果上限 600');
+  assert.equal(fillClaim.totalExp, activeCaps.totalExp, '月卡补满到当日合计经验上限');
+  assert.equal(fillClaim.totalGold, activeCaps.totalGold, '月卡补满到当日合计金松果上限');
   assert.equal((await call('POST', '/api/apprentice/tribute', { rev: (await state(A.token)).rev }, A.token)).ok, false,
     '月卡日供每天只能领一次');
   const fillView = await ap(A.token);

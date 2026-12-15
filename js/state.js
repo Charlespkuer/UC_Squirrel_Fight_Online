@@ -180,7 +180,7 @@
     if (legacyFreePoints > 0) allocateRandomPointsTo(next, legacyFreePoints);
     delete next.freePoints;
     delete next.pointUndo;
-    for (const key of ['exp', 'energy', 'goldPoint', 'goldCup', 'dailyWins', 'allWins', 'dailyFails', 'allFails', 'reborn', 'joinRankCount', 'lotteryFree', 'woodRecord', 'woodCount', 'woodDamage']) {
+    for (const key of ['exp', 'energy', 'goldPoint', 'goldCup', 'cupDebt', 'dailyWins', 'allWins', 'dailyFails', 'allFails', 'reborn', 'joinRankCount', 'lotteryFree', 'woodRecord', 'woodCount', 'woodDamage']) {
       next[key] = integer(next[key], GData.NEW_PLAYER[key]);
     }
     next.levelFrozen = raw.levelFrozen === true || Number(raw.levelFrozen) === 1 ? 1 : 0;
@@ -1525,8 +1525,19 @@
   )));
   const TRIBUTE_DAILY_EXP_CAP = tributeCapOf('APPRENTICE_TRIBUTE_EXP_CAP', 800);
   const TRIBUTE_DAILY_GOLD_CAP = tributeCapOf('APPRENTICE_TRIBUTE_GOLD_CAP', 300);
-  const TRIBUTE_TOTAL_EXP_CAP = tributeCapOf('APPRENTICE_TRIBUTE_TOTAL_EXP_CAP', 1500);
-  const TRIBUTE_TOTAL_GOLD_CAP = tributeCapOf('APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP', 600);
+  const TRIBUTE_TOTAL_EXP_CAP = tributeCapOf('APPRENTICE_TRIBUTE_TOTAL_EXP_CAP', 1000);
+  const TRIBUTE_TOTAL_GOLD_CAP = tributeCapOf('APPRENTICE_TRIBUTE_TOTAL_GOLD_CAP', 400);
+  function dailyEconomyV2(date) {
+    const day = String(date || localDate());
+    return typeof GData !== 'undefined' && GData.dailyEconomyV2
+      ? GData.dailyEconomyV2(day) : day >= '2026-12-15';
+  }
+  function tributeTotalCaps(date) {
+    if (typeof GData !== 'undefined' && GData.apprenticeTributeTotalCaps) {
+      return GData.apprenticeTributeTotalCaps(date || localDate());
+    }
+    return dailyEconomyV2(date) ? { exp: 1000, gold: 400 } : { exp: 1500, gold: 600 };
+  }
   function apprenticeLevelSum(list) {
     return (Array.isArray(list) ? list : []).reduce((sum, p) => sum + Math.max(1, integer(p && p.level, 1)), 0);
   }
@@ -1554,6 +1565,7 @@
     const goldRatio = apprenticeTributeGoldRatio(sum);
     const ratio = expRatio;                                   // 兼容字段：旧界面读它显示「系数」
     const totalExp = Math.floor(mine.exp * expRatio), totalGold = Math.floor(mine.gold * goldRatio);
+    const totalCaps = tributeTotalCaps();
     const weightSum = sum || 1;
     const shares = [];
     let acc = 0, prevExp = 0, prevGold = 0, paidExp = 0, paidGold = 0;
@@ -1562,8 +1574,8 @@
       const last = i === rows.length - 1;
       const cumExp = last ? totalExp : Math.round(totalExp * acc);
       const cumGold = last ? totalGold : Math.round(totalGold * acc);
-      const exp = Math.min(TRIBUTE_DAILY_EXP_CAP, TRIBUTE_TOTAL_EXP_CAP - paidExp, Math.max(0, cumExp - prevExp));
-      const gold = Math.min(TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_GOLD_CAP - paidGold, Math.max(0, cumGold - prevGold));
+      const exp = Math.min(TRIBUTE_DAILY_EXP_CAP, totalCaps.exp - paidExp, Math.max(0, cumExp - prevExp));
+      const gold = Math.min(TRIBUTE_DAILY_GOLD_CAP, totalCaps.gold - paidGold, Math.max(0, cumGold - prevGold));
       shares.push({ exp, gold });
       paidExp += exp; paidGold += gold;
       prevExp = cumExp; prevGold = cumGold;
@@ -4573,7 +4585,10 @@
   function addGoldCup(n) {
     const amount = Math.floor(Number(n) || 0);
     if (!S || !(amount > 0)) return 0;
-    S.goldCup = Math.max(0, Number(S.goldCup) || 0) + amount;
+    const debt = Math.max(0, integer(S.cupDebt, 0));
+    const repaid = Math.min(debt, amount);
+    S.cupDebt = debt - repaid;
+    S.goldCup = Math.max(0, Number(S.goldCup) || 0) + amount - repaid;
     return amount;
   }
   function awardArenaCup(n) {
@@ -5814,7 +5829,8 @@
     const extra = dailyGiftExtra(date);
     // 走独立的 ticket 字段，不占每日礼包的 7 种附加道具轮换。
     const ticket = dailyTicket(date, streak);
-    return { date, claimed, streak, gold: Math.min(200, 100 + (streak - 1) * 10), extra, ticket,
+    return { date, claimed, streak, gold: dailyEconomyV2(date)
+      ? Math.min(300, 200 + (streak - 1) * 10) : Math.min(200, 100 + (streak - 1) * 10), extra, ticket,
       newbie: newbieGift(date),
       // 兼容旧界面/旧调用：只有轮到挑战书时才是 1。
       challengeBooks: extra.id === 23 ? extra.count : 0 };
@@ -5993,8 +6009,8 @@
       }
     }
   }
-  // 兼容旧档：老任务只有 gold/exp/extras，新任务直接存 rewards。
-  function questRewards(q) {
+  // 2026-12-15 起每条固定含 100 金松果；旧档只有 gold/exp/extras，新任务直接存 rewards。
+  function questRewards(q, date) {
     const nameOf = (id) => { const item = propMap.getValue(id); return item ? item.name : '道具'; };
     const out = [];
     if (Array.isArray(q.rewards) && q.rewards.length) {
@@ -6004,12 +6020,17 @@
         else if (r.kind === 'exp') out.push({ kind: 'exp', id: 15, name: '经验', count: Math.max(1, Number(r.count) || 1) });
         else if (r.id) out.push({ kind: 'prop', id: Number(r.id), name: nameOf(r.id), count: Math.max(1, Number(r.count) || 1) });
       }
-      return out;
+    } else {
+      if (q.gold) out.push({ kind: 'gold', id: 8, name: '金松果', count: q.gold });
+      if (q.exp) out.push({ kind: 'exp', id: 15, name: '经验', count: q.exp });
+      for (const extra of Array.isArray(q.extras) ? q.extras : []) {
+        if (extra && extra.id) out.push({ kind: 'prop', id: Number(extra.id), name: nameOf(extra.id), count: Math.max(1, Number(extra.count) || 1) });
+      }
     }
-    if (q.gold) out.push({ kind: 'gold', id: 8, name: '金松果', count: q.gold });
-    if (q.exp) out.push({ kind: 'exp', id: 15, name: '经验', count: q.exp });
-    for (const extra of Array.isArray(q.extras) ? q.extras : []) {
-      if (extra && extra.id) out.push({ kind: 'prop', id: Number(extra.id), name: nameOf(extra.id), count: Math.max(1, Number(extra.count) || 1) });
+    const gold = out.find(r => r.kind === 'gold');
+    if (dailyEconomyV2(date)) {
+      if (gold) gold.count += 100;
+      else out.unshift({ kind: 'gold', id: 8, name: '金松果', count: 100 });
     }
     return out;
   }
@@ -6019,7 +6040,7 @@
     return quests.list.map((q, index) => {
       const type = QUEST_TYPES.find((t) => t.key === q.key) || { name: q.key };
       const progress = Math.min(q.need, Number(counters[q.key]) || 0);
-      const rewards = questRewards(q);
+      const rewards = questRewards(q, quests.date || localDate());
       const pick = (kind) => { const r = rewards.find((x) => x.kind === kind); return r ? r.count : 0; };
       return {
         index, key: q.key, need: q.need,
@@ -6577,7 +6598,7 @@
     GEM_SOCKET_COST, GEM_UNSOCKET_COST,
     gainExp, levelUpPreview, levelFrozen, consumeEnergy, tickPropStates, fightReward, revengeReward, markRevenged, revengeInfo, noteRevenge, REVENGE_EXP_RATIO, expBoostPct, gainExpWithBoost,
     apprenticeTributeExpRatio, apprenticeTributeGoldRatio, TRIBUTE_EXP_MIN, TRIBUTE_EXP_MAX, TRIBUTE_GOLD_MIN, TRIBUTE_GOLD_MAX,
-    TRIBUTE_DAILY_EXP_CAP, TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_EXP_CAP, TRIBUTE_TOTAL_GOLD_CAP,
+    TRIBUTE_DAILY_EXP_CAP, TRIBUTE_DAILY_GOLD_CAP, TRIBUTE_TOTAL_EXP_CAP, TRIBUTE_TOTAL_GOLD_CAP, tributeTotalCaps,
     apprenticeCap, learnSkill, setMaster, clearMaster, addPrentice, removePrentice,
 
     BUILDING_UP_INFO, BUILDING_MAX_LEVEL, BUILDING_KEYS, BUILDING_IDS, BUILDING_LABEL,

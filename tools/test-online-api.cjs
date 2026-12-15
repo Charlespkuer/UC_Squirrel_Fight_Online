@@ -1639,7 +1639,15 @@ async function main() {
 
   const broadcast = require('../server/admin-broadcast').broadcast;
   const beforeGift = await call('GET', '/api/state', undefined, token);
-  const gift = { id: 'test-gift-2026', text: '测试公告', gold: 17, cup: 4, props: { 23: 2, 36: 1 } };
+  let giftExpLevel = Number(beforeGift.save.level) || 1;
+  let giftExpValue = (Number(beforeGift.save.exp) || 0) + 27;
+  if (!beforeGift.save.levelFrozen) {
+    while (giftExpLevel < 90 && giftExpValue >= globalThis.GData.nextExp(giftExpLevel)) {
+      giftExpValue -= globalThis.GData.nextExp(giftExpLevel);
+      giftExpLevel++;
+    }
+  }
+  const gift = { id: 'test-gift-2026', title: '测试奖励', text: '测试公告', gold: 17, exp: 27, cup: 4, props: { 23: 2, 36: 1 } };
   const sentGift = broadcast(gift), duplicateGift = broadcast(gift);
   let changedGiftRejected = false;
   try { broadcast({ ...gift, gold: 18 }); } catch (_) { changedGiftRejected = true; }
@@ -1659,12 +1667,13 @@ async function main() {
     Number(unclaimedGift.save.goldCup || 0) === Number(beforeGift.save.goldCup || 0) &&
     Number(unclaimedGift.save.props[23] || 0) === Number(beforeProps[23] || 0) &&
     !!giftMessage && giftMessage.pinned === true && giftInbox.messages[0].id === giftMessage.id &&
-    giftMessage.payload.claimable === true && !giftMessage.payload.claimedAt &&
-    /可领取：/.test(giftMessage.text) && /挑战书 ×2/.test(giftMessage.text) && /金杯 4/.test(giftMessage.text) &&
+    giftMessage.payload.claimable === true && giftMessage.payload.title === '测试奖励' && !giftMessage.payload.claimedAt &&
+    /可领取：/.test(giftMessage.text) && /挑战书 ×2/.test(giftMessage.text) && /金杯 4/.test(giftMessage.text) && /经验 27/.test(giftMessage.text) &&
     /* 领取才入账；重复领取不叠加 */
     claim.ok && claim.claimed === true && claim.already === false &&
-    claim.rewards && claim.rewards.gold === 17 && claim.rewards.cup === 4 &&
+    claim.rewards && claim.rewards.gold === 17 && claim.rewards.exp === 27 && claim.rewards.cup === 4 &&
     afterGift.save.goldPoint === beforeGift.save.goldPoint + 17 &&
+    Number(afterGift.save.level) === giftExpLevel && Number(afterGift.save.exp) === giftExpValue &&
     Number(afterGift.save.goldCup || 0) === Number(beforeGift.save.goldCup || 0) + 4 &&
     Number(afterGift.save.props[23] || 0) === Number(beforeProps[23] || 0) + 2 &&
     Number(afterGift.save.props[36] || 0) === Number(beforeProps[36] || 0) + 1 &&

@@ -807,7 +807,7 @@ test('破损字段得到校正，非对象存档被拒绝', () => {
   }
 });
 
-test('连续登录：第1天100，每多一天+10，200封顶；附加奖励按日期在7种道具间轮换，断签回第1天', () => {
+test('连续登录：生效日前保持100~200，次日起200~300；附加奖励与断签规则不变', () => {
   const g = game();
   const day = 24 * 60 * 60 * 1000;
   const d1 = g.State.dailyStatus();
@@ -824,7 +824,7 @@ test('连续登录：第1天100，每多一天+10，200封顶；附加奖励按�
     const d = g.State.dailyStatus();
     const x = g.State.dailyGiftExtra(d.date);
     assert.equal(d.streak, n, '第 ' + n + ' 天连续');
-    assert.equal(d.gold, Math.min(200, 100 + (n - 1) * 10), '第 ' + n + ' 天金松果（第 11 天起 200 封顶）');
+    assert.equal(d.gold, Math.min(200, 100 + (n - 1) * 10), '第 ' + n + ' 天金松果（生效日前第 11 天起 200 封顶）');
     assert.equal(d.ticket, n % 3 === 0 ? 1 : 0, '第 ' + n + ' 天征战令（2026-11-23 前的老口径：每 3 天 1 个）');
     assert.equal(d.extra.id, x.id, '第 ' + n + ' 天的附加奖励要轮换');
     ids.push(d.extra.id);
@@ -841,6 +841,19 @@ test('连续登录：第1天100，每多一天+10，200封顶；附加奖励按�
   assert.equal(new Set(ids).size, 7, '连续七天应轮换到七种不同附加道具');
   assert.deepEqual([...new Set(ids)].sort((a, b) => a - b), [23, 36, 39, 41, 42, 43, 82],
     '轮换池只能是挑战书/英雄帖/勇气徽章/召唤证/三种超级药丸');
+
+  const boundary = game();
+  boundary.advance(new Date(2026, 11, 14, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  assert.equal(boundary.State.dailyStatus().date, '2026-12-14');
+  assert.equal(boundary.State.dailyStatus().gold, 100, '12 月 14 日仍按旧曲线');
+  const future = game();
+  future.advance(new Date(2026, 11, 15, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  for (let n = 1; n <= 12; n++) {
+    if (n > 1) future.advance(day);
+    const d = future.State.dailyStatus();
+    assert.equal(d.gold, Math.min(300, 200 + (n - 1) * 10), '新曲线第 ' + n + ' 天');
+    assert.equal(future.State.claimDaily().ok, true);
+  }
 });
 
 test('每日签到征战令：2026-11-23 起周五、周六、周日各送 1 个', () => {
@@ -900,6 +913,14 @@ test('竞技场席位「今日金杯」只记冠军进账：天梯金杯不算�
   S.awardArenaCup(1);
   assert.equal(S.arenaCupToday(), 1);
   assert.equal(s.goldCup, 2);
+  s.cupDebt = 5;
+  S.addGoldCup(3);
+  assert.deepEqual([s.goldCup, s.cupDebt], [2, 2], '金杯进账先偿还调整欠款');
+  S.awardArenaCup(1);
+  assert.deepEqual([s.goldCup, s.cupDebt, S.arenaCupToday()], [2, 1, 2],
+    '偿债不改变竞技场当日冠军计数');
+  S.addGoldCup(3);
+  assert.deepEqual([s.goldCup, s.cupDebt], [4, 0], '欠款结清后的余额正常入账');
 });
 
 test('新号前三天每日礼包额外发 3 个大体力药剂 + 150 金松果，第 4 天停止', () => {
@@ -937,7 +958,7 @@ test('每日奖励按照本地日期发放，同日重载后不重复领取', ()
   g.advance(6 * 60 * 1000);
   assert.equal(g.State.dailyStatus().claimed, false);
   const second = g.State.dailyStatus();
-  const day2Gold = second.gold;   // 连续登录第 2 天：100 + 10
+  const day2Gold = second.gold;   // 生效日前连续登录第 2 天：100 + 10
   assert.equal(g.State.claimDaily().ok, true);
   assert.equal(g.State.state().goldPoint, 200 + day2Gold);
   assert.equal(g.State.state().props[second.extra.id], 1, '第二天的轮换道具进背包');
@@ -2525,7 +2546,7 @@ test('每日任务：当天固定抽取、进度来真实计数、只能领一�
   for (let i = 0; i < 5; i++) S.questStatus();
   assert.equal(S.questStatus().map((q) => q.key).join(','), keys, '同一天反复读取不会重抽');
   assert.ok(list.every((q) => q.need > 0), '每条都有目标');
-  // 奖励：纯随机 1~2 项，金松果/经验/道具都在同一个池子里抽，抽到才有
+  // 生效日前为随机 1~2 项奖励，固定 100 金松果从次日开始
   const seenKinds = new Set();
   for (const q of list) {
     assert.ok(q.rewards.length >= 1 && q.rewards.length <= 2, '每条 1~2 项奖励，实际 ' + q.rewards.length);
@@ -2537,7 +2558,7 @@ test('每日任务：当天固定抽取、进度来真实计数、只能领一�
       // 药丸一次只能给 1 个
       if (r.kind === 'prop' && [3, 4, 5, 7, 44].includes(r.id)) assert.equal(r.count, 1, '药丸数量必须是 1，实际 ' + r.count);
     }
-    // 金松果与经验不是固定奖励：没有就是没有
+    // 生效日前金松果与经验都不是固定奖励
     assert.equal(q.gold, (q.rewards.find((r) => r.kind === 'gold') || { count: 0 }).count);
     assert.equal(q.exp, (q.rewards.find((r) => r.kind === 'exp') || { count: 0 }).count);
   }
@@ -2611,6 +2632,16 @@ test('每日任务：当天固定抽取、进度来真实计数、只能领一�
   assert.equal(next.length, 4);
   assert.ok(next.every((q) => !q.claimed), '新的一天全部重置');
   assert.ok(next.every((q) => q.progress === 0), '新的一天计数归零');
+
+  const future = game();
+  future.advance(new Date(2026, 11, 15, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  const futureList = future.State.questStatus();
+  assert.ok(futureList.every(q => q.gold >= 100 && q.gold <= 130), '12 月 15 日起每条固定增加 100 金松果');
+  const futureTarget = futureList[0];
+  future.State.bumpDaily(futureTarget.key, futureTarget.need);
+  const futureGold = future.State.state().goldPoint;
+  assert.equal(future.State.claimQuest(0).ok, true);
+  assert.equal(future.State.state().goldPoint, futureGold + futureTarget.gold, '展示与领取包含相同固定奖励');
 });
 
 test('每日任务按角色等级抽题：做不了的任务不会出现，升级换题也不多领奖励', () => {

@@ -152,12 +152,13 @@
 
   // 奖励邮件（联机版新增，原版消息页没有附件）
   // 两类发信入口共用这套展示：`server/admin-broadcast.js` 的全服公告，以及
-  // 服务端把奖励写在消息 `payload`（gold / cup / props / title），并标 `claimable`。
+  // 服务端把奖励写在消息 `payload`（gold / exp / cup / props / title），并标 `claimable`。
   function rewardItems(rec) {
     const payload = (rec && rec.payload) || {};
     const classic = window.UI && UI.classic;
     const out = [];
     const gold = Math.floor(Number(payload.gold) || 0);
+    const exp = Math.floor(Number(payload.exp) || 0);
     const cup = Math.floor(Number(payload.cup) || 0);
     const iconFor = (id) => {
       if (classic && typeof classic.propIconSrc === 'function') return classic.propIconSrc(id);
@@ -173,6 +174,7 @@
       });
     }
     if (cup > 0) out.push({ name: '金杯', count: cup, html: art(iconFor(40)) });
+    if (exp > 0) out.push({ name: '经验', count: exp, html: art(iconFor(15)) });
     const props = payload.props;
     if (props && typeof props === 'object' && !Array.isArray(props)) {
       for (const key of Object.keys(props)) {
