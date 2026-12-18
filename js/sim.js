@@ -1898,6 +1898,7 @@
       tickRestrictions, takeMainAction, tryTimeoutRevive,
     } = S;
     let actions = 0;
+    let timedOut = false;
     let lastApActor = null, apRun = 0;
 
     // 持续伤害在单位自己行动前跳一次；`extra` 用于木桩这种永远不会轮到自己的目标。
@@ -1939,14 +1940,6 @@
     }
 
 
-    // 装死 / 补完的主行动不占 60 手窗口：正好卡在第 60 手的装死不能被超时判负吞掉。
-    // 双投 / 魅惑保持原口径：只在联机（非木桩）里越过上限。
-    const capExemptAction = () => {
-      const front = pendingImmediate[0];
-      if (!front) return false;
-      if (front.reason === 'fakeDie' || front.reason === 'resumeTurn') return true;
-      return !!(ONLINE_COMBAT && !practice && front.reason === 'doubleThrow');
-    };
     // 装死协战可能再把对方打进装死；新先手先结算，当前主行动留作续段。
     const deferForFakeDie = (actor, def, followup) => {
       if (!pendingImmediate.some((x) => x.reason === 'fakeDie' && x.actor === def)) return false;
@@ -1961,13 +1954,12 @@
     };
     while (A.hp > 0 && B.hp > 0) {
       while (pendingImmediate.length && pendingImmediate[0].actor.hp <= 0) pendingImmediate.shift();
-      // 一个窗口 = 60 手。窗口打满、双方都没死时：先把装死触发的幻兽协战补齐
-      // （回光术可能改变血量比例），再判断要不要先走涅槃复活；
-      if (actions >= actionCap && !capExemptAction()) {
-        flushPetReactions(A, B, pushRound);
-        flushPetReactions(B, A, pushRound);
+      // 一个窗口 = 60 手。窗口打满、双方都没死时不再补发任何追加行动或反应
+      // （装死 / 补完主行动 / 双投 / 幻兽协战都不能越过上限），只有涅槃复活能开下一轮窗口；
+      // 否则直接按此时双方剩余血量比例结算。
+      if (actions >= actionCap) {
         if (A.hp <= 0 || B.hp <= 0) break;
-        if (!tryTimeoutRevive()) break;
+        if (!tryTimeoutRevive()) { timedOut = true; break; }
         actions = 0;
       }
       const followup = pendingImmediate.shift() || null;
@@ -2105,9 +2097,11 @@
       if (B.hp <= 0 && godSave(B)) B.hp = 1;
     }
 
-    // 60 手上限刚好卡在装死那一拍时，装死触发的幻兽协战仍要补发（可能改变胜负）。
-    flushPetReactions(A, B, pushRound);
-    flushPetReactions(B, A, pushRound);
+    // 超时结算必须止步于第 60 手结束时的血量；只有正常分出胜负时才补发挂起的幻兽协战。
+    if (!timedOut) {
+      flushPetReactions(A, B, pushRound);
+      flushPetReactions(B, A, pushRound);
+    }
 
     let winner;
     if (A.hp <= 0 && B.hp <= 0) winner = 0;

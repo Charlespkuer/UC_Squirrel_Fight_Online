@@ -5861,7 +5861,7 @@
     { key: 'spar',      name: '和好友切磋 {n} 次',        steps: [1, 2, 3] },
     { key: 'lottery',   name: '抽取 {n} 次每日幸运抽奖',  steps: [1, 2] },
     { key: 'merge',     name: '合成或融合 {n} 次装备',    steps: [1, 2, 3], minLevel: 10 },
-    { key: 'gem',       name: '合成 {n} 次宝石',          steps: [1, 2, 3], minLevel: 45 },
+    { key: 'gem',       name: '合成 {n} 次宝石',          steps: [1], minLevel: 45 },
     { key: 'upgrade',   name: '升级武器或技能 {n} 次',    steps: [1], minLevel: 2 },
     { key: 'use',       name: '使用 {n} 个道具',          steps: [2, 4, 6] },
     { key: 'buy',       name: '在商店购买 {n} 件道具',    steps: [1, 2, 3] },

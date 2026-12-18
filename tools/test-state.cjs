@@ -2683,6 +2683,7 @@ test('每日任务按角色等级抽题：做不了的任务不会出现，升�
   assert.equal(gate('arena'), 11, '经验竞技场 11 级开启');
   assert.equal(gate('rank'), 30, '天梯赛 30 级开启');
   assert.equal(gate('gem'), 45, '宝石 45 级才有产出');
+  assert.deepEqual(Array.from(S.QUEST_TYPES.find((t) => t.key === 'gem').steps), [1], '宝石任务固定 1 次');
   assert.equal(gate('upgrade'), 2, '2 级才有第一件武器/技能（能否做还要看手上有没有升得动的）');
   // 1 级当天抽到的 4 条都必须能做
   s.level = 1; s.quests = null;

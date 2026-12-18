@@ -504,4 +504,21 @@ console.log('PASS mace: merged first tick can trigger fake die and gives the def
   assert.equal(firstWeapon, 4, '缴械应正好卡 4 次行动（含额外行动），实测 ' + firstWeapon);
 }
 console.log('PASS disarm/silence counter ticks on every action (extra actions count as a round)');
+/* 第 60 手把对手打进装死时，装死立即行动 / 补完主行动 / 幻兽协战都不能越过 60 手上限：
+ * 回合归 0 直接按双方剩余血量比例结算。 */
+{
+  const mk = (extra) => fighter(Object.assign({ level: 70, power: 20, agility: 20, speed: 20, hp: 1100, maxHp: 1100 }, extra));
+  const me = mk({ skills: [{ id: 6, level: 1 }, { id: 17, level: 6 }], weapons: [{ id: 3, level: 3 }],
+    pets: [{ id: 4, skillId: 4, level: 10 }, { id: 2, skillId: 2, level: 10 }] });
+  const foe = mk({ skills: [{ id: 6, level: 1 }, { id: 17, level: 8 }], weapons: [{ id: 3, level: 3 }],
+    pets: [{ id: 17, skillId: 4, level: 7 }, { id: 2, skillId: 2, level: 10 }] });
+  const res = run(36, me, foe);
+  const actions = res.rounds.filter((r) => Number(r.isRound) !== 0);
+  assert.equal(actions.length, 60, '第 60 手后的装死立即行动不能继续演');
+  const last = actions[60 - 1];
+  assert.equal(last.fakeDie, true, '样本第 60 手应正好打进装死，覆盖边界');
+  assert.equal(last.hpAfter[0] / me.maxHp < last.hpAfter[1] / foe.maxHp ? 1 : 0, res.winner,
+    '超时胜负必须只看第 60 手结束时的剩余血量比例');
+}
+console.log('PASS 60-action timeout settles immediately by HP ratio even when the 60th action triggers fake die');
 console.log(`PASS throws, ordinary/true defensive limits, charm free action and 4 action strip (${casts} casts, ${freeActions} free, ${strips} strip)`);

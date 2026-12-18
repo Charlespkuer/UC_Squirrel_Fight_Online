@@ -23,6 +23,7 @@ def main(mode):
     if mode == "bag":
         operation = p.add_mutually_exclusive_group(required=True)
         operation.add_argument("--item", type=int, help="普通道具 ID")
+        operation.add_argument("--gold-deduct", type=int, metavar="N", help="从背包收回指定数量的金松果（1–100000）")
         operation.add_argument("--gear-list", action="store_true", help="只读列出装备及唯一 key")
         operation.add_argument("--gear-add", type=int, help="发放一件指定装备 ID")
         operation.add_argument("--gear-affixes", metavar="KEY", help="修改指定装备 key 的全部词条")
@@ -35,6 +36,9 @@ def main(mode):
         reward = p.add_mutually_exclusive_group(required=True)
         reward.add_argument("--item", type=int, help="普通道具 ID；先查游戏字典")
         reward.add_argument("--gold", type=int, help="金松果数量（1–100000）")
+    if mode == "mail":
+        p.add_argument("--props", metavar="ID:数量[,ID:数量...]",
+                       help="一封邮件同时带多个普通道具，如 21:400,26:120,50:10；可与 --gold 同用")
     if mode == "bag":
         action = p.add_mutually_exclusive_group()
         action.add_argument("--add", type=int, help="增加数量（1–9999）")
@@ -48,6 +52,7 @@ def main(mode):
     p.add_argument("--apply", action="store_true", help="实际执行；不指定则只读预览")
     p.add_argument("--local-data-dir", type=Path, help="仅本地隔离测试：明确指定包含 ssdz.db 的目录")
     args = p.parse_args()
+    gold_deduct_mode = mode == "bag" and args.gold_deduct is not None
     gear_mode = mode == "bag" and (args.gear_list or args.gear_add is not None or args.gear_affixes is not None or args.gear_remove is not None)
     if not (gear_mode and args.gear_list) and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", args.request_id or ""):
         p.error("--request-id 须为 8–80 位字母、数字、下划线或连字符")
@@ -81,6 +86,17 @@ def main(mode):
                "allowSocketed":args.allow_socketed, "requestId":args.request_id,
                "expectRevision":args.expect_revision, "apply":args.apply}
         return execute(req, args.local_data_dir, ROOT / "tools" / "account-gear-core.cjs")
+    if gold_deduct_mode:
+        if args.add is not None or args.set is not None:
+            p.error("金松果收回不能与 --add / --set 同用")
+        if args.affixes is not None or args.gear_attr is not None or args.allow_equipped or args.allow_socketed:
+            p.error("装备选项不能用于金松果收回")
+        if args.gold_deduct < 1 or args.gold_deduct > 100000:
+            p.error("--gold-deduct 须在 1–100000")
+        req = {"mode": "bag", "action": "gold-deduct", "targetType": kind, "target": target_id,
+               "gold": args.gold_deduct, "requestId": args.request_id,
+               "expectRevision": args.expect_revision, "apply": args.apply}
+        return execute(req, args.local_data_dir, CORE)
     if mode == "bag" and (args.item is None or args.item < 1):
         p.error("道具 ID 必须是正整数")
     if mode == "bag" and (args.add is None) == (args.set is None):
@@ -93,6 +109,24 @@ def main(mode):
         p.error("--gold 须在 1–100000（金松果）")
     if mode == "mail" and args.title is not None and not (1 <= len(args.title.strip()) <= 20):
         p.error("--title 须为 1–20 个字符")
+    props = None
+    if mode == "mail" and args.props is not None:
+        if args.item is not None or args.count is not None:
+            p.error("--props 不能与 --item / --count 同用")
+        props = {}
+        for part in args.props.split(","):
+            part = part.strip()
+            if not re.fullmatch(r"\d+:\d+", part):
+                p.error("--props 格式须为 ID:数量，逗号分隔，如 21:400,26:120")
+            pid, _, amount = part.partition(":")
+            pid, amount = int(pid), int(amount)
+            if pid < 1:
+                p.error("道具 ID 必须是正整数")
+            if amount < 1 or amount > 9999:
+                p.error("props 数量须在 1–9999：" + part)
+            if pid in props:
+                p.error("props 道具 ID 重复：" + part)
+            props[pid] = amount
     action = "mail" if mode == "mail" else ("add" if args.add is not None else "set")
     count = args.count if mode == "mail" else (args.add if action == "add" else args.set)
     req = {"mode":mode, "action":action, "targetType":kind, "target":target_id,
@@ -103,7 +137,9 @@ def main(mode):
         req["text"] = args.text
         if args.title is not None:
             req["title"] = args.title
-        if args.count is not None:
+        if props is not None:
+            req["props"] = {str(k): v for k, v in props.items()}
+        elif args.count is not None:
             req["item"] = args.item
             req["count"] = count
     else:

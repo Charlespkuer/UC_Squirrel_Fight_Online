@@ -2711,9 +2711,11 @@
         rec.roundsLeft = Math.max(1, Math.floor(Number(o.maxRounds) || 60));
       }
 
-      if (!rec.rounds[i] || Number(rec.rounds[i].isRound) !== 0) rec.roundsLeft = Math.max(0, rec.roundsLeft - 1);
       if (rec.hud) refreshBlood(rec.hud);
       await playRound(rec, rec.rounds[i], aborted);
+      // 演完这一手才扣剩余回合：最后一手演出期间仍显示 1，扣到 0 即直接结算；
+      // Sim 同样在第 60 手后立即按血量判胜，不能出现回合为 0 仍继续出手。
+      if (!rec.rounds[i] || Number(rec.rounds[i].isRound) !== 0) rec.roundsLeft = Math.max(0, rec.roundsLeft - 1);
     }
     if (rec.stopped) return;
 
