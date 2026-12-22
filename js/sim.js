@@ -199,7 +199,7 @@
       heroTrueBase: !!f.heroTrueBase,
       baseStats: Object.fromEntries(['power', 'agility', 'speed'].map((key) => [key, stat(f.baseStats == null ? undefined : f.baseStats[key], stat(f[key], 1))])),
       ap: 0, restNext: false, pendingWeapon: null, stun: 0, silence: 0, disarm: 0, shellCharges: 0,
-      mustHitNext: !!(mods && mods.mustHitFirst), stripTurns: 0, usedFakeDie: false, usedMaster: false, shellCount: 0, shellTail: 0, usedCosmos: false, jueDuiCount: 0,
+      mustHitNext: !!(mods && mods.mustHitFirst), stripTurns: 0, stripPending: 0, usedFakeDie: false, usedMaster: false, shellCount: 0, shellTail: 0, usedCosmos: false, jueDuiCount: 0,
 
       healMul: Number.isFinite(Number(f.healMul)) && Number(f.healMul) >= 0 ? Number(f.healMul) : 1,
 
@@ -1072,11 +1072,11 @@
     const { petCleanse } = S;
     if (!c) return false;
     const had = !!(c.debuffs.power || c.debuffs.agility || c.debuffs.speed || c.dot ||
-      c.stun > 0 || c.silence > 0 || c.disarm > 0 || c.stripTurns > 0 ||
+      c.stun > 0 || c.silence > 0 || c.disarm > 0 || c.stripTurns > 0 || c.stripPending > 0 ||
       c.petWeakPct > 0 || c.petDotPlus || c.petHealCut ||
       Object.keys(c.petSealWeapons || {}).length || Object.keys(c.petSealSkills || {}).length);
     c.debuffs.power = 0; c.debuffs.agility = 0; c.debuffs.speed = 0;
-    c.dot = null; c.stun = 0; c.silence = 0; c.disarm = 0; c.stripTurns = 0;
+    c.dot = null; c.stun = 0; c.silence = 0; c.disarm = 0; c.stripTurns = 0; c.stripPending = 0;
     c.petWeakPct = 0; c.petDotPlus = false;
     c.petSealWeapons = {}; c.petSealSkills = {};
     if (c.petHealCut) { c.healMul = Math.min(c.healMulBase, c.healMul * 2); c.petHealCut = false; }
@@ -1157,6 +1157,7 @@
       if (target.silence > 0) target.silence += 1;
       if (target.disarm > 0) target.disarm += 1;
       if (target.stripTurns > 0) target.stripTurns += 1;
+      if (target.stripPending > 0) target.stripPending += 1;
     }
     pushRound(r);
     // 这一下把对手打进装死时，先让对手的逆向推倒/回光术结算完；主行动已经挂起，
@@ -1721,15 +1722,17 @@
       switch (sid) {
         case 8: {
           const raw = Math.round((R(15, 25) + 7 * (Math.min(lv, 10) - 1)) * (1 + effect(att, 33) / 100));
-          // 色诱之术不占本次行动：命中/闪避都立即追加一次行动；不再给对手挂眩晕，
-          // 也不产生眩晕图标。真化只保留脱装。
+          // 色诱之术不占本次行动：命中/闪避都立即追加一次行动；不再给对手挂眩晕。
+          // 脱装在目标下一次行动时才生效，并只按目标自己的行动回合扣减。
           r.actAgain = true;
           if (chance(dodgeChance(att, def))) { att.mustHitNext = false; markDodge(r, def); break; }
           applyDamage(att, def, raw, r, {});
           if (def.hp > 0 && !r.fakeDie && !r.dodge) {
             const stripPct = trueVal(8, lv) * (ONLINE_COMBAT ? 1 : 100);
             if (stripPct > 0 && chance(stripPct)) {
-              def.stripTurns = petDotRounds(def, 4);
+              const turns = petDotRounds(def, 4);
+              if (def.stripTurns > 0) def.stripTurns = turns;
+              else def.stripPending = turns;
               def.stripVersion = (Number(def.stripVersion) || 0) + 1;
               r.stripApplied = Math.round(stripPct);
               r.specialEffect = 1;          // 原版日志字段：中了脱装备特效
@@ -1832,10 +1835,11 @@
     pushRound(r);
   }
   // 缴械 / 沉默按「行动」扣：额外行动（小宇宙、装死、双投、连击）也算一回合，与 `actions++` 同口径。
+  // 脱装只按被脱装者自己的行动回合扣，不把对方回合或受击被动算进去。
   function battleTickRestrictions(S, actor) {
     if (actor.silence > 0) actor.silence--;
     if (actor.disarm > 0) actor.disarm--;
-    if (!ONLINE_COMBAT && actor.stripTurns > 0) actor.stripTurns--;
+    if (actor.stripTurns > 0) actor.stripTurns--;
   }
   // 寒冰禁锢等命中后再落；闪避 / 先机预判 / 没出手都不算命中。
   function battleFreezeIfHit(S, att, def, from) {
@@ -2004,12 +2008,6 @@
         continue;
       }
       actions++;
-      const stripAtStart = ONLINE_COMBAT ? [A.stripTurns > 0 ? (A.stripVersion || 0) : null, B.stripTurns > 0 ? (B.stripVersion || 0) : null] : null;
-      const tickOnlineStrips = () => {
-        if (!stripAtStart) return;
-        if (stripAtStart[0] !== null && stripAtStart[0] === (A.stripVersion || 0) && A.stripTurns > 0) A.stripTurns--;
-        if (stripAtStart[1] !== null && stripAtStart[1] === (B.stripVersion || 0) && B.stripTurns > 0) B.stripTurns--;
-      };
       actor.turnId = Number(actor.turnId || 0) + 1;
       actor.acts = Number(actor.acts || 0) + 1;
       actor.turnSkills = {};
@@ -2066,13 +2064,17 @@
         if (B.hp <= 0 || A.hp <= 0) break;
       }
       if (!(followup && followup.deferredDot === actor.dot) && tickDot(actor)) break;
-      if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); tickOnlineStrips(); continue; }
-      if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); tickOnlineStrips(); continue; }
+      if (actor.stripPending > 0) {
+        actor.stripTurns = actor.stripPending;
+        actor.stripPending = 0;
+        actor.stripVersion = (Number(actor.stripVersion) || 0) + 1;
+      }
+      if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); continue; }
+      if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); continue; }
 
 
       if (deferForFakeDie(actor, def, followup)) {
         tickRestrictions(actor);
-        tickOnlineStrips();
         continue;
       }
       if (petAssist(actor, def, pushRound)) {
@@ -2085,14 +2087,12 @@
         // 否则 1 血的目标在「立即行动」之前就被主行动补刀，装死等于白触发。
         if (deferForFakeDie(actor, def, followup)) {
           tickRestrictions(actor);
-          tickOnlineStrips();
           continue;
         }
       }
 
       takeMainAction(actor, def, followup);
       tickRestrictions(actor);
-      tickOnlineStrips();
       if (A.hp <= 0 && godSave(A)) A.hp = 1;
       if (B.hp <= 0 && godSave(B)) B.hp = 1;
     }

@@ -282,7 +282,8 @@ for(const id of [5,6,8,9,13,14]) {
   assert.ok(rounds.some((r) => r.attacker === 1 && r.action === 'stunned'), '被命中方要实际跳过 1 回合');
   console.log('PASS panda ordinary skill: one stunned turn on hit');
 }
-let casts=0, strips=0, freeActions=0, stunMarks=0, stunnedTurns=0;
+let casts=0, strips=0, delayedStrips=0, freeActions=0, stunMarks=0, stunnedTurns=0;
+const isActionRound = (r) => ['weapon','skill','common','rest','stunned'].includes(r.action);
 for(let seed=0;seed<500;seed++) {
   const rounds=run(seed,fighter({skills:[{id:8,level:15}]}),fighter({speed:200})).rounds;
   for(let i=0;i<rounds.length;i++) {
@@ -293,10 +294,25 @@ for(let seed=0;seed<500;seed++) {
     if(r.stunApplied) stunMarks++;
     if(r.stripApplied) {
       strips++;
-      const actions=rounds.slice(i+1).filter(x=>['weapon','skill','common','rest','stunned'].includes(x.action));
-      if(actions.length>=5 && !actions.slice(0,4).some(x=>x.stripApplied)) {
-        assert(actions.slice(0,4).every(x=>x.stripLeft[1]>0),'strip covers four actions');
-        assert.equal(actions[4].stripLeft[1],0,'strip expires after four actions');
+      const prevLeft=rounds[i-1]&&rounds[i-1].stripLeft;
+      const wasStripped=Array.isArray(prevLeft)&&Number(prevLeft[1])>0;
+      if(!wasStripped){
+        assert.equal(r.stripLeft[1],0,'charm cast turn must not strip gear immediately');
+        const rest=rounds.slice(i+1);
+        const targetTurns=rest.filter(x=>x.attacker===1&&isActionRound(x));
+        if(targetTurns.length>=5) {
+          const fifth=rest.indexOf(targetTurns[4]);
+          if(!rest.slice(0,fifth).some(x=>x.stripApplied)) {
+            const firstTarget=rest.indexOf(targetTurns[0]);
+            const before=rest.slice(0,firstTarget);
+            assert(before.every(x=>!Array.isArray(x.stripLeft)||x.stripLeft[1]===0),
+              'cast turn and extra actions must not consume strip duration');
+            assert.equal(targetTurns[0].stripLeft[1],4,'strip starts on target next action');
+            assert.equal(targetTurns[3].stripLeft[1],1,'fourth stripped target turn is still stripped');
+            assert.equal(targetTurns[4].stripLeft[1],0,'strip expires after four target turns');
+            delayedStrips++;
+          }
+        }
       }
     }
     const next=rounds[i+1];
@@ -307,7 +323,32 @@ for(let seed=0;seed<500;seed++) {
     }
   }
 }
-assert(casts>20&&strips>10&&freeActions>20&&stunMarks===0&&stunnedTurns===0,{casts,strips,freeActions,stunMarks,stunnedTurns});
+assert(casts>20&&strips>10&&delayedStrips>10&&freeActions>20&&stunMarks===0&&stunnedTurns===0,
+  {casts,strips,delayedStrips,freeActions,stunMarks,stunnedTurns});
+let passiveChecked=0;
+for(let seed=0;seed<400&&passiveChecked===0;seed++) {
+  const rounds=run(seed,
+    fighter({skills:[{id:8,level:15}],pattern:['skill']}),
+    fighter({skills:[{id:16,level:15},{id:7,level:15}],speed:200})).rounds;
+  for(let i=0;i<rounds.length;i++) {
+    const r=rounds[i];
+    if(r.attacker!==0||r.action!=='skill'||Number(r.id)!==8||!r.stripApplied) continue;
+    const prevLeft=rounds[i-1]&&rounds[i-1].stripLeft;
+    if(prevLeft&&Array.isArray(prevLeft)&&Number(prevLeft[1])>0) continue;
+    assert.equal(r.stripLeft[1],0,'charm cast turn must not strip gear immediately');
+    const rest=rounds.slice(i+1);
+    const firstTarget=rest.findIndex(x=>x.attacker===1&&isActionRound(x));
+    if(firstTarget<0) continue;
+    const before=rest.slice(0,firstTarget);
+    if(!before.some(x=>x.jueDui||x.guiJia)) continue;
+    assert(before.every(x=>!Array.isArray(x.stripLeft)||x.stripLeft[1]===0),
+      'absolute defense / turtle shell turn must not consume strip duration');
+    assert.equal(rest[firstTarget].stripLeft[1],4,'passive defense must not shorten the four target turns');
+    passiveChecked++;
+    break;
+  }
+}
+assert(passiveChecked>0,'expected a stripped target with passive defense before its next turn');
 for(const level of [1,10]) {
   for(let seed=0;seed<100;seed++) {
     const rounds=run(seed,fighter({skills:[{id:8,level}]}),fighter({speed:200})).rounds;

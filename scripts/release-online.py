@@ -572,6 +572,35 @@ def github(state, files, env, publish=False):
         return info["url"]
 
 
+def ssh_source_address():
+    if explicit := os.environ.get("SSDZ_SSH_SOURCE_IP"):
+        return explicit
+    if os.name != "nt":
+        return None
+    # Clash Verge 的 TUN 网卡会抢走默认路由，把 SSH 流量送进代理节点导致上传极慢；
+    # 绑定物理网卡地址可让 Windows 选择真实局域网出口。可用 SSDZ_SSH_SOURCE_IP 显式覆盖。
+    script = (
+        "$routes = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' "
+        "-ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notmatch "
+        "'Mihomo|Clash|Verge|Tailscale|ZeroTier|vEthernet|Hyper-V|WSL|Loopback|Bluetooth|蓝牙' } "
+        "| Sort-Object { $_.RouteMetric + $_.InterfaceMetric }; "
+        "foreach ($r in $routes) { $ip = Get-NetIPAddress -InterfaceIndex $r.ifIndex "
+        "-AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' "
+        "-and $_.PrefixOrigin -ne 'WellKnown' } | Sort-Object PrefixLength -Descending "
+        "| Select-Object -First 1 -ExpandProperty IPAddress; if ($ip) { $ip; break } }"
+    )
+    result = run("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script,
+                 capture=True, check=False, timeout=8)
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if result.returncode == 0 and lines:
+        try:
+            ip_address(lines[-1])
+            return lines[-1]
+        except ValueError:
+            pass
+    return None
+
+
 def ssh_client():
     import paramiko
 
@@ -593,9 +622,22 @@ def ssh_client():
                     raise paramiko.SSHException("部署服务器 SSH 指纹不匹配")
 
         client.set_missing_host_key_policy(PinnedKey())
-    client.connect(settings["host"], port=int(settings.get("port", 22)),
-                   username=settings["user"], password=settings.get("password"), timeout=20,
-                   banner_timeout=20, auth_timeout=20)
+    port = int(settings.get("port", 22))
+    sock = None
+    if source := ssh_source_address():
+        try:
+            sock = socket.create_connection((settings["host"], port), timeout=20,
+                                            source_address=(source, 0))
+        except OSError:
+            sock = None
+    try:
+        client.connect(settings["host"], port=port,
+                       username=settings["user"], password=settings.get("password"), timeout=20,
+                       banner_timeout=20, auth_timeout=20, sock=sock)
+    except BaseException:
+        if sock is not None:
+            sock.close()
+        raise
     return client
 
 

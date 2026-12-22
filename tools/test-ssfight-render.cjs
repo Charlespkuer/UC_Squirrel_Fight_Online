@@ -1666,8 +1666,9 @@ async function checkClassicFight() {
   assert.ok(/holder\.__hero = hero \|\| null;/.test(uf), 'buildFighter 必须把挂上去的主角本体留在 holder 上');
   assert.ok(/const mc = \(holder && holder\.__hero\)/.test(uf), 'makeFighter 必须优先用回传的主角本体');
   const simSrc = fs.readFileSync(path.join(ROOT, 'js/sim.js'), 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(/r\.stripLeft = \[/.test(simSrc) && /setGearStripped\(side, true\)/.test(uf)
-    && /__gearSlot = true/.test(uf), '真·色诱命中要把装备视觉卸下，并由 stripLeft 到期穿回');
+  assert.ok(/r\.stripLeft = \[/.test(simSrc) && /stripPending/.test(simSrc)
+    && /Number\(r\.stripLeft\[side\]\) > 0/.test(uf) && /__gearSlot = true/.test(uf),
+    '真·色诱在目标下一回合按 stripLeft 卸下装备，并由 stripLeft 到期穿回（旧战报仍兼容）');
   assert.ok(/const holder = view\.attachChild\(SYM\.fighter, 1,/.test(uf), '格斗者容器要挂在战斗视图上');
   assert.ok(/hasMc: !!mc, hasAttacks: !!\(mc && mc\.byName\('attacks'\)\)/.test(uf)
     && /atk: innerOf\('attacks', 'attack'\)/.test(uf) && /def: innerOf\('defenses', 'defense'\)/.test(uf),

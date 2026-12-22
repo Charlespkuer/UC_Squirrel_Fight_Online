@@ -3366,20 +3366,30 @@ test('色诱之术：出手不占回合、不眩晕，真化才追加脱装', ()
     weapons: [], skills: [{ id: 8, level: 15 }], castable: [8], effects: {} };
   const foe = { name: '木桩', level: 50, hp: 9999, maxHp: 9999, power: 10, agility: 1, speed: 10,
     weapons: [], skills: [], effects: {} };
-  let sawFree = false, sawStun = false, sawStrip = false;
-  for (let i = 0; i < 20 && !(sawFree && sawStrip); i++) {
+  let sawFree = false, sawStun = false, sawStrip = false, sawDelayedStrip = false;
+  for (let i = 0; i < 20 && !(sawFree && sawStrip && sawDelayedStrip); i++) {
     const rounds = Sim.simulate(me, foe).rounds || [];
     for (let j = 0; j < rounds.length; j++) {
       const r = rounds[j];
       if (r.stunApplied || r.action === 'stunned') sawStun = true;
       if (r.attacker !== 0 || r.action !== 'skill' || Number(r.id) !== 8) continue;
       if (rounds[j + 1] && rounds[j + 1].attacker === 0) sawFree = true;
-      if (r.stripApplied || r.specialEffect === 1) sawStrip = true;
+      if (r.stripApplied || r.specialEffect === 1) {
+        sawStrip = true;
+        assert.equal(r.stripLeft[1], 0, '色诱命中的当次回合不能立刻脱装');
+        const nextFoe = rounds.slice(j + 1).find((x) => x.attacker === 1 &&
+          ['weapon', 'skill', 'common', 'rest', 'stunned'].includes(x.action));
+        if (nextFoe) {
+          assert.ok(nextFoe.stripLeft[1] > 0, '脱装应在目标下一次行动时生效');
+          sawDelayedStrip = true;
+        }
+      }
     }
   }
   assert.ok(sawFree, '色诱出手后下一拍仍是我方（不占回合）');
   assert.ok(!sawStun, '色诱不能再给对手挂眩晕或眩晕图标');
   assert.ok(sawStrip, '真·色诱 56% 脱装要在 20 场内掷中');
+  assert.ok(sawDelayedStrip, '脱装延后到目标下一回合生效');
 });
 
 test('速度行动条：同一方最多连续行动 5 次', () => {
