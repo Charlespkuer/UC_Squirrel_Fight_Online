@@ -2029,17 +2029,28 @@ test('反击必中：撞上绝对防御也照常结算，不会被闪避 / 弹�
   assert.ok(counters > 0, '样本里应当出现反击');
 });
 
-test('被闪避的攻击不再触发反击（先机预判 / 风影身法同拍不再演“闪避 + 反击”）', () => {
-  /* 用户 2026-10-31 反馈：玩家仍看到反击被闪避。先机预判 / 风影身法在 applyDamage
-   * 里把主攻击判成闪避后，maybeCounter 以前仍按 25% 触发；回放先播闪避再演反击。 */
+test('先机预判 / 风影身法归零的攻击仍不触发反击', () => {
   const g = game();
   g.math.random = () => 0;
   const me = fighter({ hp: 100, maxHp: 100, power: 100, speed: 100, mods: { mustHitAll: 1 } });
   const foe = fighter({ hp: 100, maxHp: 100, power: 10, speed: 1, mods: { firstDodge: 1 } });
   const r = g.Sim.simulate(me, foe).rounds[0];
   assert.equal(r.dodge, true, '先机预判应先闪避这一击');
-  assert.equal(r.counterDmg == null, true, '被闪避的攻击不能触发反击');
-  assert.equal(r.counterBlocked, undefined, '被闪避的攻击不能触发反击（挡下标记也不该有）');
+  assert.equal(r.counterDmg == null, true, '先机预判 / 风影身法归零的攻击不能触发反击');
+  assert.equal(r.counterBlocked, undefined, '归零的攻击不能触发反击（挡下标记也不该有）');
+});
+
+test('普通闪避后仍可反击，致命反击提高反击伤害', () => {
+  const g = game(), Sim = g.Sim;
+  g.math.random = () => 0.5;
+  const me = fighter({ hp: 5000, maxHp: 5000, power: 100, agility: 1, speed: 100, weapons: [], skills: [] });
+  const base = { hp: 5000, maxHp: 5000, power: 100, agility: 10000, speed: 1, weapons: [], effects: { 49: 100 }, mods: { dodgeBonus: 100 } };
+  const rWith = Sim.simulate(me, fighter({ ...base, skills: [{ id: 24, level: 5 }] })).rounds[0];
+  const rWithout = Sim.simulate(me, fighter({ ...base, skills: [] })).rounds[0];
+  assert.equal(rWith.dodge, true, '高敏捷目标应闪避普通攻击');
+  assert.ok(rWith.counterDmg > 0, '普通闪避后仍应能触发反击');
+  assert.ok(rWithout.counterDmg > 0, '普通闪避后仍应能触发反击（无致命反击）');
+  assert.ok(rWith.counterDmg > rWithout.counterDmg, '致命反击应提高闪避后反击的伤害');
 });
 
 test('反击对带先机预判 / 风影身法的目标仍然必中', () => {
@@ -2195,7 +2206,7 @@ test('反击口径：只有近战武器与普攻能触发反击（远程 / 技�
     const me = fighter({ power: 80, speed: 80, hp: 4000, weapons: ['3:5'] });
     const foe = fighter({ power: 20, speed: 20, hp: 60000, mech: ['thorns'] });
     for (const r of g.Sim.simulate(me, foe).rounds) {
-      if (r.attacker !== 0 || r.action !== 'weapon') continue;
+      if (r.attacker !== 0 || r.action !== 'weapon' || r.dodge) continue;
       thornRounds++;
       if (isCounter(r)) thornCounter++;
     }
@@ -2642,6 +2653,10 @@ test('每日任务：当天固定抽取、进度来真实计数、只能领一�
   const futureGold = future.State.state().goldPoint;
   assert.equal(future.State.claimQuest(0).ok, true);
   assert.equal(future.State.state().goldPoint, futureGold + futureTarget.gold, '展示与领取包含相同固定奖励');
+  const late = game();
+  late.advance(new Date(2026, 11, 25, 12, 0).getTime() - new Date(2026, 8, 23, 23, 55).getTime());
+  const lateList = late.State.questStatus();
+  assert.ok(lateList.every(q => q.gold >= 80 && q.gold <= 110), '12 月 25 日起固定 80 金松果');
 });
 
 test('每日任务按角色等级抽题：做不了的任务不会出现，升级换题也不多领奖励', () => {
@@ -2683,7 +2698,9 @@ test('每日任务按角色等级抽题：做不了的任务不会出现，升�
   assert.equal(gate('arena'), 11, '经验竞技场 11 级开启');
   assert.equal(gate('rank'), 30, '天梯赛 30 级开启');
   assert.equal(gate('gem'), 45, '宝石 45 级才有产出');
-  assert.deepEqual(Array.from(S.QUEST_TYPES.find((t) => t.key === 'gem').steps), [1], '宝石任务固定 1 次');
+  const gemType = S.QUEST_TYPES.find((t) => t.key === 'gem');
+  assert.deepEqual(Array.from(gemType.steps), [1], '宝石任务固定 1 次');
+  assert.equal(gemType.weight, 1 / 3, '合成宝石任务抽取权重为其他任务的 1/3');
   assert.equal(gate('upgrade'), 2, '2 级才有第一件武器/技能（能否做还要看手上有没有升得动的）');
   // 1 级当天抽到的 4 条都必须能做
   s.level = 1; s.quests = null;
@@ -2885,6 +2902,11 @@ test('金宝箱/魔法袋：道具已注册，开箱消耗 1 个并落到背包/
   assert.equal(r2.ok, true);
   assert.ok(!(s.props[79] > 0), '魔法袋消耗完');
   assert.equal(g.State.openChestProp(79).ok, false, '没有魔法袋时不能再开');
+  s.props[79] = 1;
+  g.math.random = () => 0.4;
+  const r3 = g.State.openChestProp(79);
+  assert.equal(r3.reward.id, 87, '魔法袋 17% 档已由召唤证改为征战令');
+  assert.equal(r3.reward.count, 1);
 });
 
 test('金宝箱只开一次：无重开接口、确认才入账、读档自动结算', () => {
@@ -3360,7 +3382,7 @@ test('幻兽介绍：多只相同幻兽不会重复触发的效果要写明', ()
 });
 
 /* 色诱之术：出手不占我方回合（下一拍仍是我方），不再给对手挂眩晕；真化只追加脱装。 */
-test('色诱之术：出手不占回合、不眩晕，真化才追加脱装', () => {
+test('色诱之术：出手不占回合、不眩晕，真化才追加脱装并在下一回合生效', () => {
   const g = game(), Sim = g.Sim;
   const me = { name: '我', level: 50, hp: 5000, maxHp: 5000, power: 50, agility: 50, speed: 10,
     weapons: [], skills: [{ id: 8, level: 15 }], castable: [8], effects: {} };
@@ -3376,11 +3398,15 @@ test('色诱之术：出手不占回合、不眩晕，真化才追加脱装', ()
       if (rounds[j + 1] && rounds[j + 1].attacker === 0) sawFree = true;
       if (r.stripApplied || r.specialEffect === 1) {
         sawStrip = true;
-        assert.equal(r.stripLeft[1], 0, '色诱命中的当次回合不能立刻脱装');
+        const firstCast = !rounds.slice(0, j).some((x) => x.stripApplied);
+        if (firstCast) assert.equal(r.stripLeft[1], 0, '色诱命中的当次回合不能立刻脱装');
+        const next = rounds[j + 1];
+        assert.ok(next && Array.isArray(next.stripLeft) && next.stripLeft[1] > 0,
+          '脱装应在色诱成功后（或重复命中后）的下一回合保持生效');
         const nextFoe = rounds.slice(j + 1).find((x) => x.attacker === 1 &&
           ['weapon', 'skill', 'common', 'rest', 'stunned'].includes(x.action));
         if (nextFoe) {
-          assert.ok(nextFoe.stripLeft[1] > 0, '脱装应在目标下一次行动时生效');
+          assert.ok(nextFoe.stripLeft[1] > 0, '目标行动时仍保持脱装');
           sawDelayedStrip = true;
         }
       }

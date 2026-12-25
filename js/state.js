@@ -3826,7 +3826,7 @@
     if (r < 0.03) return prop(106, 1);
     if (r < 0.18) return prop(105, 1);
     if (r < 0.33) return prop(26, 5 + Math.floor(Math.random() * 6));
-    if (r < 0.50) return prop(82, 1 + Math.floor(Math.random() * 2));
+    if (r < 0.50) return prop(87, 1 + Math.floor(Math.random() * 2));
     if (r < 0.75) return { kind: 'gold', count: 300 + Math.floor(Math.random() * 5) * 50, name: '金松果' };
     return { kind: 'hatch', count: 100, name: '孵化点' };
   }
@@ -5861,7 +5861,7 @@
     { key: 'spar',      name: '和好友切磋 {n} 次',        steps: [1, 2, 3] },
     { key: 'lottery',   name: '抽取 {n} 次每日幸运抽奖',  steps: [1, 2] },
     { key: 'merge',     name: '合成或融合 {n} 次装备',    steps: [1, 2, 3], minLevel: 10 },
-    { key: 'gem',       name: '合成 {n} 次宝石',          steps: [1], minLevel: 45 },
+    { key: 'gem',       name: '合成 {n} 次宝石',          steps: [1], minLevel: 45, weight: 1 / 3 },
     { key: 'upgrade',   name: '升级武器或技能 {n} 次',    steps: [1], minLevel: 2 },
     { key: 'use',       name: '使用 {n} 个道具',          steps: [2, 4, 6] },
     { key: 'buy',       name: '在商店购买 {n} 件道具',    steps: [1, 2, 3] },
@@ -5930,13 +5930,21 @@
   function rollQuests() {
     const date = localDate();
     const rnd = questRng(questSeed(date));
-    const pool = questPoolFor(S ? S.level : 1).map((q) => q.key);
-// Fisher–Yates：同一天的抽取顺序固定，刷新页面不会换题
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(rnd() * (i + 1));
-      const t = pool[i]; pool[i] = pool[j]; pool[j] = t;
+    const pool = questPoolFor(S ? S.level : 1).map((q) => ({ key: q.key, weight: Math.max(0, Number(q.weight) || 1) }));
+    // 按任务 weight 加权无放回抽取；同一天固定 seed，刷新页面不会换题。
+    const picked = [];
+    while (picked.length < Math.min(QUEST_COUNT, pool.length)) {
+      const total = pool.reduce((sum, item) => sum + item.weight, 0);
+      let roll = rnd() * total;
+      let pick = pool.length - 1;
+      for (let j = 0; j < pool.length; j++) {
+        roll -= pool[j].weight;
+        if (roll < 0) { pick = j; break; }
+      }
+      picked.push(pool[pick].key);
+      pool.splice(pick, 1);
     }
-    return pool.slice(0, Math.min(QUEST_COUNT, pool.length)).map((key) => {
+    return picked.map((key) => {
       const type = QUEST_TYPES.find((q) => q.key === key);
       const tier = Math.floor(rnd() * type.steps.length);
       const bag = [QUEST_GOLD, QUEST_EXP].concat(QUEST_EXTRA_POOL.map((item) => ({
@@ -6009,7 +6017,13 @@
       }
     }
   }
-  // 2026-12-15 起每条固定含 100 金松果；旧档只有 gold/exp/extras，新任务直接存 rewards。
+  // 2026-12-15 起每条固定含 100 金松果；2026-12-25 起下调为 80；旧档只有 gold/exp/extras，新任务直接存 rewards。
+  const DAILY_QUEST_GOLD_80_FROM = '2026-12-25';
+  function dailyQuestGoldBonus(date) {
+    const day = String(date || '');
+    if (day >= DAILY_QUEST_GOLD_80_FROM) return 80;
+    return dailyEconomyV2(day) ? 100 : 0;
+  }
   function questRewards(q, date) {
     const nameOf = (id) => { const item = propMap.getValue(id); return item ? item.name : '道具'; };
     const out = [];
@@ -6028,9 +6042,10 @@
       }
     }
     const gold = out.find(r => r.kind === 'gold');
-    if (dailyEconomyV2(date)) {
-      if (gold) gold.count += 100;
-      else out.unshift({ kind: 'gold', id: 8, name: '金松果', count: 100 });
+    const bonus = dailyQuestGoldBonus(date);
+    if (bonus > 0) {
+      if (gold) gold.count += bonus;
+      else out.unshift({ kind: 'gold', id: 8, name: '金松果', count: bonus });
     }
     return out;
   }

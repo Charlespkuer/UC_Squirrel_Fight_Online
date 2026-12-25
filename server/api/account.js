@@ -103,6 +103,7 @@ function authenticate(ctx, event, fn) {
 module.exports = {
   register(ctx) {
     return authenticate(ctx, 'register', info => {
+      // registrationLimit 按 accounts 行数计算；注销会 DELETE FROM accounts，因此会立即释放一个名额。
       if (!info.device.creator && config.registrationLimit && Number(db.get('SELECT COUNT(*) AS n FROM accounts').n) >= config.registrationLimit)
         throw fail('UNAVAILABLE', '服务器注册名额已满，请稍后再试');
 

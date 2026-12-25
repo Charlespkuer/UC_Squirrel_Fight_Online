@@ -1670,7 +1670,7 @@
         const d = defensePlan(r, !!(live && live.plans[side]), api.defenseSkillLevel(r), side);
         const frame = d.frame || 1;
 
-        // 新战报的脱装在目标下一回合生效（当回合 stripLeft 为 0）；旧战报仍可在命中帧立即卸下。
+        // 新战报的脱装在色诱成功后下一回合生效（施放回合 stripLeft 为 0）；旧战报仍可在命中帧立即卸下。
         if (r && r.stripApplied && Number(r.specialEffect) === 1 &&
             Array.isArray(r.stripLeft) && Number(r.stripLeft[side]) > 0) setGearStripped(side, true);
 

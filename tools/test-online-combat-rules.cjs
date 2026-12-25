@@ -304,10 +304,12 @@ for(let seed=0;seed<500;seed++) {
           const fifth=rest.indexOf(targetTurns[4]);
           if(!rest.slice(0,fifth).some(x=>x.stripApplied)) {
             const firstTarget=rest.indexOf(targetTurns[0]);
+            assert.ok(rest[0] && Array.isArray(rest[0].stripLeft) && rest[0].stripLeft[1]===4,
+              'strip must start on the very next round after charm');
             const before=rest.slice(0,firstTarget);
-            assert(before.every(x=>!Array.isArray(x.stripLeft)||x.stripLeft[1]===0),
-              'cast turn and extra actions must not consume strip duration');
-            assert.equal(targetTurns[0].stripLeft[1],4,'strip starts on target next action');
+            assert(before.every(x=>!Array.isArray(x.stripLeft)||x.stripLeft[1]===4),
+              'extra actions after charm keep the target stripped without consuming target turns');
+            assert.equal(targetTurns[0].stripLeft[1],4,'first target action starts stripped');
             assert.equal(targetTurns[3].stripLeft[1],1,'fourth stripped target turn is still stripped');
             assert.equal(targetTurns[4].stripLeft[1],0,'strip expires after four target turns');
             delayedStrips++;
@@ -341,8 +343,8 @@ for(let seed=0;seed<400&&passiveChecked===0;seed++) {
     if(firstTarget<0) continue;
     const before=rest.slice(0,firstTarget);
     if(!before.some(x=>x.jueDui||x.guiJia)) continue;
-    assert(before.every(x=>!Array.isArray(x.stripLeft)||x.stripLeft[1]===0),
-      'absolute defense / turtle shell turn must not consume strip duration');
+    assert(before.every(x=>!Array.isArray(x.stripLeft)||x.stripLeft[1]===4),
+      'passive defense before target turn must show stripped state without consuming strip duration');
     assert.equal(rest[firstTarget].stripLeft[1],4,'passive defense must not shorten the four target turns');
     passiveChecked++;
     break;
@@ -553,7 +555,7 @@ console.log('PASS disarm/silence counter ticks on every action (extra actions co
     pets: [{ id: 4, skillId: 4, level: 10 }, { id: 2, skillId: 2, level: 10 }] });
   const foe = mk({ skills: [{ id: 6, level: 1 }, { id: 17, level: 8 }], weapons: [{ id: 3, level: 3 }],
     pets: [{ id: 17, skillId: 4, level: 7 }, { id: 2, skillId: 2, level: 10 }] });
-  const res = run(36, me, foe);
+  const res = run(22, me, foe);
   const actions = res.rounds.filter((r) => Number(r.isRound) !== 0);
   assert.equal(actions.length, 60, '第 60 手后的装死立即行动不能继续演');
   const last = actions[60 - 1];

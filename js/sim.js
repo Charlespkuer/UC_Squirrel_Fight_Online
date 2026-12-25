@@ -1373,7 +1373,7 @@
       pushRound(r);
       return;
     }
-    if (chance(dodgeChance(att, def))) { markDodge(r, def); pushRound(r); return; }
+    if (chance(dodgeChance(att, def))) { markDodge(r, def); maybeCounter(att, def, r, 'common'); pushRound(r); return; }
     let raw = Math.round(fistDamage(att, 0.9 + Math.random() * 0.2));
     if (xhEarly !== 1) raw = Math.round(raw * xhEarly);
     if (att.npcType === 'tl' && att.hp < att.maxHp * 0.25) raw = Math.round(raw * 1.3);
@@ -1390,8 +1390,8 @@
     if (def.practice) return;
 
     if (r.fakeDie || def.hp <= 0 || att.hp <= 0) return;
-    // 被闪避 / 被风影身法归零的主攻击没有“打中”，不能反被对方反击（否则回放先飘
-    if (r.dodge || r.firstDodge || r.firstHitZero) return;
+    // 先机预判 / 风影身法归零的攻击不触发反击；普通闪避仍可反击（原版闪避动画同样进入反击帧）。
+    if (r.firstDodge || r.firstHitZero) return;
 
     if (r.thornsDmg || (r.reboundHurt && !r.jueDui)) return;
 
@@ -1572,6 +1572,7 @@
         // 闪避不挂 DOT；狼王进攻例外只挂 DOT，不补首跳。
         if (wolfClubDodgeDot) applyClubDot(def, w, r);
         markDodge(r, def);
+        maybeCounter(att, def, r, (w.type === '近战' && w.id !== 2) ? 'melee' : 'ranged');
         grantFreeTurn();
         pushRound(r);
         att.weaponBoostImmune = false;
@@ -1723,7 +1724,7 @@
         case 8: {
           const raw = Math.round((R(15, 25) + 7 * (Math.min(lv, 10) - 1)) * (1 + effect(att, 33) / 100));
           // 色诱之术不占本次行动：命中/闪避都立即追加一次行动；不再给对手挂眩晕。
-          // 脱装在目标下一次行动时才生效，并只按目标自己的行动回合扣减。
+          // 脱装在色诱成功后下一回合生效，持续只按目标自己的行动回合扣减。
           r.actAgain = true;
           if (chance(dodgeChance(att, def))) { att.mustHitNext = false; markDodge(r, def); break; }
           applyDamage(att, def, raw, r, {});
@@ -1821,7 +1822,7 @@
     r.action = 'common';
     const dodge = chance(dodgeChance(att, def));
     att.mustHitNext = false;
-    if (dodge) { markDodge(r, def); pushRound(r); return; }
+    if (dodge) { markDodge(r, def); maybeCounter(att, def, r, 'common'); pushRound(r); return; }
     let raw = Math.round(fistDamage(att, 0.9 + Math.random() * 0.2) * (1 + effect(att, 5) / 100));
     if (att.petNextCrit) {
       att.petNextCrit = false;
@@ -2001,6 +2002,14 @@
         }
       }
       const def = actor === A ? B : A;
+      // 色诱脱装在成功后的下一回合生效，不再等目标自己行动；持续仍只按目标行动扣。
+      for (const c of [A, B]) {
+        if (c.stripPending > 0) {
+          c.stripTurns = c.stripPending;
+          c.stripPending = 0;
+          c.stripVersion = (Number(c.stripVersion) || 0) + 1;
+        }
+      }
       if (resumeTurn) {
         takeMainAction(actor, def, followup.resume || followup);
         if (A.hp <= 0 && godSave(A)) A.hp = 1;
@@ -2064,11 +2073,6 @@
         if (B.hp <= 0 || A.hp <= 0) break;
       }
       if (!(followup && followup.deferredDot === actor.dot) && tickDot(actor)) break;
-      if (actor.stripPending > 0) {
-        actor.stripTurns = actor.stripPending;
-        actor.stripPending = 0;
-        actor.stripVersion = (Number(actor.stripVersion) || 0) + 1;
-      }
       if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); continue; }
       if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); continue; }
 

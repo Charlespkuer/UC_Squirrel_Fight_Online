@@ -182,8 +182,9 @@ const config = {
   // 主人面板默认还要过创作者设备：只按 IP 会被同一 NAT / 本机反代放大成“谁都能看”。
   // 明确只信 IP（本地开发/单人服务器）时在 owner.env 里设 OWNER_IP_ONLY=true。
   ownerIpOnly: bool(process.env.OWNER_IP_ONLY, false),
-  // 保守的初始注册阀值；须按实际机器压测结果调整。0 表示不设上限。
-  registrationLimit: int(process.env.REGISTRATION_LIMIT, 1000, 0, 10000000),
+  // 总注册账号数上限；注销会 DELETE accounts 行，立即释放一个名额。
+  // 按同规格 2C2G / 50GB 服务器估算：1000 账号约 0.72GB 数据库，3000 账号约 2.2GB，备份与日志仍有余量；0 表示不设上限。
+  registrationLimit: int(process.env.REGISTRATION_LIMIT, 3000, 0, 10000000),
 
   accountsPerDevice: int(process.env.ACCOUNTS_PER_DEVICE, 3, 1, 100),
   accountsPerIp: int(process.env.ACCOUNTS_PER_IP, 3, 0, 100),

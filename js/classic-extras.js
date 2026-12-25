@@ -228,7 +228,7 @@
         '<span class="item-icon">' + icon(82) + '<span class="item-count">×' + count(82) + '</span></span>' +
       '</button>' +
       '</div>';
-    const m = C().modal('竞技场', html + '<p class="small-label" style="text-align:center;margin-top:10px">召唤证：道具商店 10 金松果/个，或开启魔法袋获得；体力不足 30 时作为幻兽场入场券使用，竞技场不自动喝药。</p>', [], { small: true });
+    const m = C().modal('竞技场', html + '<p class="small-label" style="text-align:center;margin-top:10px">召唤证：道具商店 10 金松果/个；体力不足 30 时作为幻兽场入场券使用，竞技场不自动喝药。</p>', [], { small: true });
     m.element.classList.add('arena-pick-dialog');
     mountArenaCancel(m, m.close);
     m.element.querySelectorAll('[data-arena-kind]').forEach((btn) => {
