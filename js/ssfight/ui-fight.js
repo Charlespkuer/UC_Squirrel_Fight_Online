@@ -892,6 +892,43 @@
   const ROUND_GAP = 170;
   const CLUB_TICK_GAP = 240;
 
+  // ---- 战斗音效（HD 版 audio/，触发点照原版 HD 客户端的 playAudioEffect 调用位置） ----
+  // 出手：普通攻击 normalAttack、近战 weaponAttack、投掷 throwWeapon、
+  //       武技 12 野球拳 yeqiuPunch / 13 师父驾到 / 14 小宇宙爆发 / 15 通灵召唤 /
+  //       17 来点松果 / 18 吸铁大法 / 23 幸运一击；蓄力（Think 帧 11）→ fthj。
+  // 防御：装死 fakeDie、龟甲术 guijia、绝对防御 absDefense、闪避 runAround、受击 hit。
+  // 收尾：倒地 Die、结算 win / lose。音频池与音量在 js/sfx.js（window.SfSfx）。
+  const SKILL_SFX = {
+    12: 'yeqiuPunch', 13: 'masterCome', 14: 'spiritOut', 15: 'tongling',
+    17: 'eatNut', 18: 'magnetic', 23: 'luckyStrike',
+  };
+  function sfx(key) {
+    if (!key) return;
+    try { if (window.SfSfx && typeof window.SfSfx.play === 'function') window.SfSfx.play(key); } catch (e) {}
+  }
+  function attackSfxKey(r) {
+    if (!r) return '';
+    if (r.action === 'rest') return r.preparingWeapon ? 'fthj' : '';
+    if (r.action === 'skill') return SKILL_SFX[Number(r.id)] || '';
+    if (r.action === 'weapon') return RANGED.has(Number(r.id)) ? 'throwWeapon' : 'weaponAttack';
+    if (r.action === 'common' || r.action === 'attack') return 'normalAttack';
+    return '';
+  }
+  // 与 defensePlan 同一套判断：这一拍受击方（`side`）演的是哪一段。
+  function defenseSfxKey(r, side) {
+    if (!r) return 'hit';
+    const fakeSide = r.fakeDieSide == null ? r.attacker : Number(r.fakeDieSide);
+    if (r.fakeDie && (side == null || Number(side) === Number(fakeSide))) return 'fakeDie';
+    if (r.action === 'pet') {
+      const pf = PET_DEFENSE_FRAME[Number(r.petId)];
+      return pf > 0 ? 'hit' : '';
+    }
+    if (r.dodge) return 'runAround';
+    if (r.guiJia) return 'guijia';
+    if (r.jueDui) return 'absDefense';
+    return 'hit';
+  }
+
   const backHook = (acts, hooks, key) => {
     const at = acts && acts.back;
     if (!at || !hooks || !hooks[key || 'back']) return undefined;
@@ -2734,7 +2771,7 @@
       rec.phase = 'ending';
       // 倒地多半已经在本回合"血见底"那一刻起过了（见 `playRound` 的 `impact`）——
       // 这里只补没起过的。⚠ `dead()` 是方法、恒为真，判"演过没有"要问 `isDead()`。
-      if (loserF && !loserF.isDead()) await loserF.dead(0);
+      if (loserF && !loserF.isDead()) { sfx('Die'); await loserF.dead(0); }
 
       if (!aborted()) {
         showWinWords(rec.view && rec.view.byName('winWords'), winner);
@@ -2813,6 +2850,7 @@
 
         const who = rec.fighters[att];
         if (who) {
+          sfx(attackSfxKey(r));
           await who.attack(r, {});
           if (aborted()) return;
         }
@@ -2863,8 +2901,10 @@
     const reactToHit = () => {
       if (rec.hps[def] <= 0 && !r.fakeDie && !defender.isDead()) {
         if (canBack) back = wait(500).then(() => (aborted() || attacker.isDead() ? null : attacker.comeBack(0)));
+        sfx('Die');
         return defender.dead(0);
       }
+      sfx(defenseSfxKey(r, def));
       return defender.beAttack(r, { guarded: guarded, back: startBack });
     };
     // 命中那一拍（`_root.beAttack()`）：扣血 + 飘字 + 血条，并让受击方起手。
@@ -2919,6 +2959,7 @@
       if (rec.hud) refreshBlood(rec.hud);
     };
 
+    sfx(attackSfxKey(r));
     await attacker.attack(r, { heal: onHeal, hit: () => impact('hook') });
 
     if (!hit && !aborted()) {
@@ -2930,6 +2971,7 @@
 
     if (!aborted() && r.fakeDie && Number(r.fakeDieSide == null ? def : r.fakeDieSide) === att
       && rec.hps[att] > 0 && !attacker.isDead()) {
+      sfx('fakeDie');
       await attacker.beAttack({ fakeDie: true, fakeDieSide: att });
     }
     if (back) await back;
@@ -2961,12 +3003,12 @@
         const who = r.counterFakeDieSide == null ? att : Number(r.counterFakeDieSide);
         if (who === att) {
           const f = rec.fighters[who];
-          if (f && !f.isDead()) reaction = f.beAttack({ fakeDie: true, fakeDieSide: who });
+          if (f && !f.isDead()) { sfx('fakeDie'); reaction = f.beAttack({ fakeDie: true, fakeDieSide: who }); }
         }
         return;
       }
 
-      if (rec.hps[att] <= 0 && !attacker.isDead()) { reaction = attacker.dead(1); return; }
+      if (rec.hps[att] <= 0 && !attacker.isDead()) { sfx('Die'); reaction = attacker.dead(1); return; }
       // 反击不可闪避：0 伤害只可能是被护盾/龟甲术挡住，绝不能用 `comeBack(2)`
       if (!attacker.isDead()) reaction = attacker.comeBack(1);
     };
@@ -2989,11 +3031,11 @@
       const who = r.counterFakeDieSide == null ? att : Number(r.counterFakeDieSide);
       if (who === att) return;
       const f = rec.fighters[who];
-      if (f && !f.isDead()) await f.beAttack({ fakeDie: true, fakeDieSide: who });
+      if (f && !f.isDead()) { sfx('fakeDie'); await f.beAttack({ fakeDie: true, fakeDieSide: who }); }
       return;
     }
 
-    if (rec.hps[att] <= 0 && !attacker.isDead()) { await attacker.dead(1); return; }
+    if (rec.hps[att] <= 0 && !attacker.isDead()) { sfx('Die'); await attacker.dead(1); return; }
   }
 
 
@@ -3074,6 +3116,8 @@
       if (f) f.blood.finalBlood = rec.hps[i];
     }
     stopAt(view, winner === 0 ? F.win : F.lose);
+    // 原版 Win 类第 4 帧：赢家是自己播 win.mp3，输了播 lose.mp3。
+    sfx(winner === 0 ? 'win' : 'lose');
     const backgd = view.byName('backgd'); if (backgd) stopAt(backgd, winner === 0 ? 1 : 2);
     const prizeBackg = view.byName('prizeBackg');
     const getExp = view.byName('getExp');

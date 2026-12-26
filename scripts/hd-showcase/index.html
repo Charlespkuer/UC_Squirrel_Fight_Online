@@ -16,29 +16,28 @@
     <div id="section-tabs" class="section-tabs"></div>
     <div id="item-list" class="item-list"></div>
     <div class="side-foot">
-      <span>← → 切换</span><span>空格 重播</span><span>M 静音</span>
+      <span>← → 切换</span><span>空格 重播</span><span>R 回主界面</span>
     </div>
   </aside>
 
   <main id="main">
+    <div class="stage-head">
+      <div id="status" class="status">准备中…</div>
+      <div id="screen-chip" class="screen-chip"></div>
+    </div>
     <div id="stage-wrap">
       <div id="stage" class="stage">
-        <div id="stage-inner" class="stage-inner"></div>
-        <div id="stage-badge" class="stage-badge"></div>
+        <iframe id="game" class="game-frame" title="真实游戏画面（scripts/index-online.html）"></iframe>
+        <div id="fatal" class="fatal" hidden></div>
       </div>
     </div>
 
     <div id="transport" class="transport">
       <button id="btn-prev" class="tbtn" title="上一个 (←)">◀ 上一个</button>
-      <button id="btn-play" class="tbtn primary" title="重播 (空格)">▶ 重播</button>
+      <button id="btn-play" class="tbtn primary" title="重播当前场景 (空格)">▶ 重播当前场景</button>
       <button id="btn-next" class="tbtn" title="下一个 (→)">下一个 ▶</button>
-      <button id="btn-auto" class="tbtn" title="播完自动切到下一项">连播：关</button>
-      <div class="volume">
-        <button id="btn-mute" class="tbtn icon" title="静音 (M)">🔊</button>
-        <input id="volume" type="range" min="0" max="100" value="80" aria-label="音量">
-      </div>
-      <div class="progress"><div id="progress-fill" class="progress-fill"></div></div>
-      <div id="time" class="time">0:00 / 0:00</div>
+      <button id="btn-home" class="tbtn" title="回到真实主界面 (R)">⌂ 回主界面</button>
+      <span id="sfx-last" class="sfx-last" title="最近一次真实游戏播出的音效"></span>
     </div>
 
     <div id="info" class="info"></div>
