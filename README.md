@@ -11,7 +11,9 @@
 
 ```powershell
 # 起联机服务（静态页 + /api，默认 127.0.0.1:3100）
-node server/index.js
+# 浏览器登录/注册需要放行 browser 设备（线上 production 同样用 ALLOW_BROWSER_DEVICES=true）；
+# 本机多次建号超过「同 IP 3 个账号」上限时，注册会提示 DEVICE_ACCOUNT_LIMIT，可加 ACCOUNTS_PER_IP=100 放宽。
+ALLOW_BROWSER_DEVICES=true node server/index.js
 
 # 浏览器打开
 #   http://127.0.0.1:3100/        → 联机版入口 scripts/index-online.html

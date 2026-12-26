@@ -194,7 +194,7 @@
     state.booting = true;
     if (location.protocol === 'file:') {
       setStatus('请用本地服务打开工作台', 'err');
-      showFatal('工作台直接驱动真实游戏页面（同源 iframe + /api），不能用 file:// 打开。\n\n请在仓库根目录运行：\n  node server/index.js\n然后访问：\n  http://127.0.0.1:3100/scripts/hd-showcase/index.html');
+      showFatal('工作台直接驱动真实游戏页面（同源 iframe + /api），不能用 file:// 打开。\n\n请在仓库根目录运行（浏览器登录必须放行 browser 设备）：\n  ALLOW_BROWSER_DEVICES=true node server/index.js\n然后访问：\n  http://127.0.0.1:3100/scripts/hd-showcase/index.html');
       state.booting = false;
       return;
     }
@@ -214,7 +214,7 @@
     }, 20000);
     if (!ok) {
       setStatus('真实游戏入口加载超时', 'err');
-      showFatal('没有等到真实游戏页面就绪。\n请确认本地服务已启动（node server/index.js），且 scripts/index-online.html 可以正常打开。');
+      showFatal('没有等到真实游戏页面就绪。\n请确认本地服务已启动（ALLOW_BROWSER_DEVICES=true node server/index.js），且 scripts/index-online.html 可以正常打开。');
       state.booting = false;
       return;
     }
@@ -235,6 +235,9 @@
       } else {
         const msg = lastErr && (lastErr.message || lastErr.code) || lastErr;
         setStatus('自动登录未成功（' + msg + '）：请直接在右侧真实游戏里登录或注册，登录后会自动继续', 'err');
+        if (lastErr && lastErr.code === 'DEVICE_REQUIRED') {
+          setStatus('服务端未放行浏览器设备：请用 ALLOW_BROWSER_DEVICES=true node server/index.js 重启本地服务后刷新', 'err');
+        }
       }
     }
 
