@@ -8,7 +8,7 @@ version=${2:?missing target version}
 cd -- "$(dirname -- "$0")"
 stage=$PWD
 [[ "$stage" =~ ^/tmp/ssdz-release\.[A-Za-z0-9]{8}$ ]]
-node=/opt/node22/bin/node
+node=/opt/node24/bin/node
 app=/opt/ssdz
 data=/var/lib/ssdz
 downloads=$data/downloads

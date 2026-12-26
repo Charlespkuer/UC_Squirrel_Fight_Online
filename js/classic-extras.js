@@ -1299,7 +1299,7 @@
     // 日供由服务端按真人徒弟昨日的收益结算；客户端只展示结果。
     if (window.Online && window.Online.ready) {
       if (c && c.toast) c.toast('正在结算昨日日供…');
-      window.Online.post('/api/apprentice/tribute', { rev: window.Online.rev }, { preserveMirror: true })
+      window.Online.post('/api/apprentice/tribute', { rev: window.Online.rev }, { preserveMirror: true, idem: true })
         .then(async (r) => {
           onlineMasterData = null;
           if (!r || !r.ok) { if (c && c.toast) c.toast((r && r.msg) || '暂无可领取的昨日日供'); done(); return; }
@@ -1413,7 +1413,7 @@
           masterProfile(m) + '</div>' +
           '<p class="extra-master-tip">已学会「师父驾到」：发动时恢复师父等级 ×4 的生命，且下一次攻击必中。<br>出师需要 20 金松果，出师后可以重新拜师。</p>',
           [{ label: '出师', cls: 'gold', run: () => {
-            O.post('/api/apprentice/leave', { rev: O.rev }, { preserveMirror: true })
+            O.post('/api/apprentice/leave', { rev: O.rev }, { preserveMirror: true, idem: true })
               .then((r) => {
                 if (!r || !r.ok) { if (c.toast) c.toast((r && r.msg) || '出师失败'); return; }
                 onlineMasterData = null;

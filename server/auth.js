@@ -469,6 +469,7 @@ function deleteAccount(accountId, password) {
     db.run('DELETE FROM apprenticeships WHERE prentice_id = ? OR master_id = ?', id, id);
     db.run('DELETE FROM friend_messages WHERE to_id = ? OR from_id = ?', id, id);
     db.run('DELETE FROM action_log WHERE account_id = ?', id);
+  db.run('DELETE FROM action_idempotency WHERE account_id = ?', id);
     db.run('DELETE FROM rank_awards WHERE account_id = ?', id);
     db.run("UPDATE security_events SET device_hash = '', ip = '' WHERE account_id = ?", id);
     db.run('DELETE FROM accounts WHERE id = ?', id);

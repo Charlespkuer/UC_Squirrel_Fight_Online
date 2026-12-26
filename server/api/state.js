@@ -4,6 +4,7 @@
 const db = require('../db');
 const store = require('../game/store');
 const actions = require('../game/actions');
+const idempotency = require('../game/idempotency');
 const snapshot = require('../game/snapshot');
 const visibility = require('../game/visibility');
 const enforcement = require('../game/enforcement');
@@ -85,18 +86,16 @@ module.exports = {
     rateLimit('action:' + accountId);
     const name = String(ctx.body.name || '');
     const def = actions.actionDef(name);
-    // 服务端连点闸门：买/升级/使用道具这类 async 动作，同一账号两次至少间隔
-    // actionIntervalMs（默认 80ms）。sync 动作是客户端预测后的廉价补发（教学步骤 /
-    // 消息已读），不拦，避免一次操作里连发补确认被误伤；它们仍受 240 次/分限制。
-    // 闸门不依赖客户端设置，抛错的请求不提交，下一次动作不会被它拖慢。
+    // 同一动作编号的重试直接回放首次结算；不能用连点闸门挡住回放。
+    const actionId = idempotency.fromRequest(ctx);
     const commitPace = def && def.mode === 'async'
-      ? pace('action:' + accountId, config.actionIntervalMs) : () => {};
+      ? pace('action:' + accountId, config.actionIntervalMs, actionId) : () => {};
     const args = Array.isArray(ctx.body.args) ? ctx.body.args : [];
     const rev = ctx.body.rev;
     if (!Number.isSafeInteger(rev) || rev <= 0) throw fail('BAD_REQUEST', 'rev 必须是正整数，请重新同步存档');
-    const out = actions.execute({ accountId, name, args, rev, ip: clientIp(ctx.req) });
-    commitPace();
-    return {
+    const out = actions.execute({ accountId, name, args, rev, ip: clientIp(ctx.req), actionId });
+    if (!out.duplicate) commitPace();
+    const response = {
       ok: true,
       name,
       result: out.result,
@@ -105,6 +104,8 @@ module.exports = {
       summary: out.summary,
       daily: settlement.rankDailyStatus(accountId),
     };
+    if (out.duplicate) response.duplicate = true;
+    return response;
   },
 
   // 当前快照（含战斗体），调试与好友切磋预览用。

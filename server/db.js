@@ -328,6 +328,18 @@ const SCHEMA = [
    )`,
   `CREATE INDEX IF NOT EXISTS ix_action_log_account ON action_log (account_id, created_at DESC)`,
 
+  // 经济动作编号唯一：重试返回首次结算，不能再扣费/发奖。
+  `CREATE TABLE IF NOT EXISTS action_idempotency (
+     account_id   INTEGER NOT NULL,
+     action_id    TEXT    NOT NULL,
+     action       TEXT    NOT NULL,
+     request_hash TEXT    NOT NULL,
+     response     TEXT    NOT NULL,
+     created_at   INTEGER NOT NULL,
+     PRIMARY KEY (account_id, action_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_action_idempotency_created ON action_idempotency(created_at)`,
+
 
   `CREATE TABLE IF NOT EXISTS campaign_rooms (
      id         TEXT    PRIMARY KEY,

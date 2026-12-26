@@ -36,7 +36,7 @@ const files = fs.readdirSync(path.join(ROOT, 'tools'))
   /* 长的先跑：整体耗时由最慢的套件决定，先排它们能让并行末尾少空等几秒。 */
   .sort((a, b) => {
     const slow = ['test-fixes-round.cjs', 'test-ssfight-render.cjs', 'test-mint-shop.cjs', 'test-state.cjs',
-      'test-online-api.cjs', 'test-extras.cjs', 'test-tower-hero.cjs'];
+      'test-online-api.cjs', 'test-browser-regression.cjs', 'test-extras.cjs', 'test-tower-hero.cjs'];
     const ra = slow.indexOf(a), rb = slow.indexOf(b);
     if (ra !== rb) return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
     return a.localeCompare(b);

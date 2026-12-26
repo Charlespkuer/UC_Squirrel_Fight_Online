@@ -1,5 +1,5 @@
 'use strict';
-// Node 22+，独立浏览器配置与临时数据库。MCP 父进程不加载游戏运行时。
+// Node 24+，独立浏览器配置与临时数据库。MCP 父进程不加载游戏运行时。
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { spawn } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');

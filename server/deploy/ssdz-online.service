@@ -30,7 +30,7 @@ EnvironmentFile=-/etc/ssdz/creator.env
 EnvironmentFile=-/etc/ssdz/owner.env
 # 备份由 ssdz-backup.timer 在独立进程 / cgroup 里跑，避免 VACUUM INTO 阻塞 API 事件循环。
 Environment=BACKUP_ENABLED=false
-ExecStart=/opt/node22/bin/node index.js
+ExecStart=/opt/node24/bin/node index.js
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true

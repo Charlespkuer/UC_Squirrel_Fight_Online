@@ -16,6 +16,41 @@
   const clickGuard = new Map();
   const syncClickGuard = new Map();
 
+  let actionSeq = 0;
+  function newActionId() {
+    try {
+      if (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function') {
+        return 'act_' + crypto.randomUUID();
+      }
+    } catch (_) {}
+    actionSeq += 1;
+    return 'act_' + Date.now().toString(36) + '_' + actionSeq.toString(36) + '_' +
+      Math.random().toString(36).slice(2, 10);
+  }
+
+  function sleep(ms) {
+    if (typeof setTimeout !== 'function') return Promise.resolve();
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  // 同一个动作编号在弱网重试时必须复用，服务端才能把重复请求回放成首次结算。
+  async function postAction(path, body, actionId, opts) {
+    const options = Object.assign({}, opts || {}, { idemKey: actionId });
+    const payload = Object.assign({}, body, { actionId });
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await Net.post(path, payload, options);
+      } catch (e) {
+        lastErr = e;
+        const retryable = e && (e.code === 'NETWORK' || e.status === 0 || e.status >= 500);
+        if (!retryable || attempt >= 2) throw e;
+        await sleep(250 * (attempt + 1));
+      }
+    }
+    throw lastErr;
+  }
+
   function clickKey(name, args) {
     try { return name + '\u0000' + JSON.stringify(args); } catch (e) { return ''; }
   }
@@ -353,9 +388,10 @@
     const key = String(name);
     if (!S.ready) return Promise.reject(new Error('还没有连上服务器'));
     return enqueue(async () => {
+      const actionId = newActionId();
       let out;
       try {
-        out = await Net.post('/api/action', { name: key, args, rev: S.rev });
+        out = await postAction('/api/action', { name: key, args, rev: S.rev }, actionId);
       } catch (e) {
         if (e && e.code === 'NETWORK' && S.ready) markResync();
         if (e && e.code === 'CONFLICT' && e.body && e.body.error && e.body.error.extra && e.body.error.extra.rev != null) {
@@ -363,10 +399,13 @@
         }
         throw e;
       }
-      S.rev = Number(out.rev) || S.rev;
-      S.summary = out.summary || S.summary;
-      S.daily = out.daily || S.daily;
-      if (out.patch) applyPatch(out.patch);
+      const staleReplay = !!out.duplicate && Number.isSafeInteger(out.rev) && out.rev > 0 && out.rev <= S.rev;
+      if (!staleReplay) {
+        S.rev = Number(out.rev) || S.rev;
+        S.summary = out.summary || S.summary;
+        S.daily = out.daily || S.daily;
+        if (out.patch) applyPatch(out.patch);
+      }
       emit('action', { name: key, result: out.result });
       return out.result;
     });
@@ -383,15 +422,19 @@
   function predict(name, args, localResult) {
     if (!S.ready) return localResult;
     S.pendingPredict += 1;
+    const actionId = newActionId();
     enqueue(async () => {
       try {
-        const out = await Net.post('/api/action', { name, args, rev: S.rev });
-        S.rev = Number(out.rev) || S.rev;
-        S.summary = out.summary || S.summary;
-        S.daily = out.daily || S.daily;
+        const out = await postAction('/api/action', { name, args, rev: S.rev }, actionId);
+        const staleReplay = !!out.duplicate && Number.isSafeInteger(out.rev) && out.rev > 0 && out.rev <= S.rev;
+        if (!staleReplay) {
+          S.rev = Number(out.rev) || S.rev;
+          S.summary = out.summary || S.summary;
+          S.daily = out.daily || S.daily;
+        }
         // 这两个动作在战斗播放期间也会发生，而且本地状态可能已经领先于服务端
         if (name === 'setTutorialStep') {
-          if (!out.patch) return;
+          if (staleReplay || !out.patch) return;
           const set = Object.assign({}, out.patch.set || {});
           delete set.tutorial;
           applyPatch({ set, del: (out.patch.del || []).filter(key => key !== 'tutorial') });
@@ -399,7 +442,7 @@
         }
         if (name === 'markMessagesSeen') {
           // 消息红点记账：本地已把 `msgSeenAt` 推到最新，服务端 patch 就是同一个值。
-          if (out.patch) applyPatch(out.patch);
+          if (!staleReplay && out.patch) applyPatch(out.patch);
           return;
         }
         if (!sameResult(out.result, localResult)) {
@@ -407,7 +450,7 @@
           markResync();
           return;
         }
-        if (!out.patch) return;
+        if (staleReplay || !out.patch) return;
         // 本地预测已经把镜像改对了；只有在队列里没有后续预测（`pendingPredict <= 1`）
         // 时才把 patch 落下来补 housekeeping 字段，避免回滚玩家刚做的下一步操作。
         if (S.pendingPredict <= 1) applyPatch(out.patch);
@@ -646,11 +689,21 @@
     // 弱网下一次慢 POST 不能把好友 / 师徒 / 邮箱的 GET 全堵在身后。
     get: (path, opts) => Net.get(path, Object.assign({ parallel: true }, opts)),
     post: (path, body, opts) => enqueue(async () => {
-      const options = Object.assign({}, opts, { owner: typeof Net.account === 'function' ? String((Net.account() || {}).accountId || '') : '' });
+      const o = opts || {};
+      const actionId = o.idem ? newActionId() : '';
+      const options = Object.assign({}, o, { owner: typeof Net.account === 'function' ? String((Net.account() || {}).accountId || '') : '' });
+      if (actionId) options.idemKey = actionId;
       const payload = body && Object.prototype.hasOwnProperty.call(body, 'rev')
         ? Object.assign({}, body, { rev: S.rev }) : body;
-      try { return acceptResponse(await Net.post(path, payload, opts), options); }
-      catch (e) {
+      const withId = actionId ? Object.assign({}, payload || {}, { actionId }) : payload;
+      const send = () => actionId ? postAction(path, withId, actionId, options) : Net.post(path, payload, options);
+      try {
+        const raw = await send();
+        if (raw && raw.duplicate && Number.isSafeInteger(raw.rev) && raw.rev > 0 && raw.rev <= S.rev) {
+          return Object.assign({}, raw, { patch: null });
+        }
+        return acceptResponse(raw, options);
+      } catch (e) {
         if (S.ready && e && (e.code === 'NETWORK' || e.code === 'CONFLICT')) markResync();
         throw e;
       }

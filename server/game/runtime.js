@@ -243,11 +243,25 @@ function withState(raw, fn, opts) {
 
   // `savePayload()` 直接给可序列化对象：省掉 exportPayload 的 stringify 再立刻 parse 回来
   // （每个写请求一次，存档越大越贵）。旧内核没有这个导出时退回字符串往返。
-  let payload = null;
-  try {
-    payload = normalizeSlotPayload(typeof State.savePayload === 'function' ? State.savePayload() : JSON.parse(State.exportPayload()));
-  } catch (_) { payload = null; }
+  const payload = exportSlotPayload(State);
   return { value, payload };
+}
+
+function exportSlotPayload(State) {
+  let raw;
+  try {
+    raw = typeof State.savePayload === 'function' ? State.savePayload() : JSON.parse(State.exportPayload());
+  } catch (_) {
+    throw badSave('存档导出失败，本次改动未保存');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw badSave('存档导出结果无效，本次改动未保存');
+  }
+  const payload = normalizeSlotPayload(raw);
+  if (!validSlotPayload(payload)) {
+    throw badSave('存档导出结果无效，本次改动未保存');
+  }
+  return payload;
 }
 
 // 只读：装填存档 → 执行 fn → 返回 fn 的结果，不 export / 不 parse 回来。
@@ -280,10 +294,16 @@ function normalizeSlotPayload(raw) {
   return out;
 }
 
+function validSlotPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (typeof payload.level !== 'number' || !Number.isFinite(payload.level)) return false;
+  return Object.keys(payload).some((key) => key !== 'settings' && key !== '__dualMode');
+}
+
 function badSave(msg) {
   const e = new Error(msg || '存档不合法');
   e.code = 'SAVE_INVALID';
   return e;
 }
 
-module.exports = { boot, withState, withStateRead, normalizeSlotPayload, GAME_ROOT, SLOT_MODE, badSave };
+module.exports = { boot, withState, withStateRead, normalizeSlotPayload, validSlotPayload, GAME_ROOT, SLOT_MODE, badSave };

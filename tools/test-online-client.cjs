@@ -171,6 +171,37 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   assert.equal(stateGets, 1, 'divergent sync result must resync');
   console.log('PASS sync patch is applied without a full resync; real divergence still resyncs');
 
+  /* 动作编号：每次请求带 actionId；弱网重试复用同一编号，服务端回放首次结算。 */
+  {
+    const originalPost = mirror.Net.post;
+    const actionIds = [];
+    const arenaIds = [];
+    let actionTries = 0;
+    mirror.Net.post = async (p, body, ...rest) => {
+      if (p === '/api/action') {
+        actionIds.push(body.actionId);
+        actionTries += 1;
+        if (actionTries === 1) throw Object.assign(new Error('模拟断网'), { code: 'NETWORK', status: 0 });
+        return { ok: true, name: body.name, result: { ok: true, count: 1 }, rev: 6, patch: null, summary: {}, daily: {}, duplicate: true };
+      }
+      if (p === '/api/arena/join') {
+        arenaIds.push(body.actionId);
+        return { ok: true, rev: 6, patch: null, run: {} };
+      }
+      return originalPost(p, body, ...rest);
+    };
+    try {
+      const replay = await O.call('buyProp', 1, 1);
+      assert.equal(actionTries, 2, '弱网失败后自动重试一次动作');
+      assert.ok(actionIds[0] && actionIds[0] === actionIds[1], '重试必须复用同一 actionId');
+      assert.deepEqual(replay, { ok: true, count: 1 }, '返回原始结算结果');
+      await O.post('/api/arena/join', { kind: 0, rev: O.rev }, { idem: true });
+      assert.ok(arenaIds[0] && /^act_/.test(arenaIds[0]), '竞技场报名也带唯一动作编号');
+    } finally {
+      mirror.Net.post = originalPost;
+    }
+  }
+
   /* 被动消息红点：主界面 NEW 读 `Online.badge`；打开消息页才清零，主动动作不碰它。 */
   const restoreGet = mirror.Net.get, restorePost = mirror.Net.post;
   mirror.Net.get = async (p, ...rest) => p === '/api/messages/badge'
@@ -524,7 +555,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
     && /button\('修改昵称', 'rename'\)/.test(uiSrc)
     && !/button\('连点保护', 'anti-click'/.test(uiSrc) && !/antiClick/.test(guardSrc)
     && /rateLimit\('action:' \+ accountId\)/.test(stateApiSrc)
-    && /pace\('action:' \+ accountId, config\.actionIntervalMs\)/.test(stateApiSrc)
+    && /pace\('action:' \+ accountId, config\.actionIntervalMs, actionId\)/.test(stateApiSrc)
     && /actionIntervalMs: int\(process\.env\.ACTION_INTERVAL_MS/.test(cfgSrc),
   '设置页要显示设备已创建账号 x/y；登录顶掉旧设备时要有提示；联机账号栏要有修改昵称；连点保护固定开启、由服务端闸门兜底');
   console.log('PASS 设置页显示设备账号额度 x/y；第二端登录提示顶号；联机账号可修改昵称；连点保护无开关且服务端自动限流');

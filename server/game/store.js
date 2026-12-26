@@ -135,6 +135,7 @@ function runOnSave(accountId, fn, opts) {
     throw e;
   }
   const before = decode(row.payload);
+  if (!runtime.validSlotPayload(before)) throw runtime.badSave('已有存档结构不合法，本次未修改');
   const out = runtime.withState(before, (ctx) => {
     housekeeping();
     return fn(ctx);
@@ -151,20 +152,28 @@ function samePayload(stored, buf) {
 }
 
 function commit(accountId, mode, row, before, after, value, o) {
+  if (!runtime.validSlotPayload(after)) throw runtime.badSave('存档导出结果无效，本次改动未保存');
+  let afterBuf;
+  try {
+    afterBuf = encode(after);
+  } catch (_) {
+    throw runtime.badSave('存档序列化失败，本次改动未保存');
+  }
   const summary = summaryOf(after);
-  const afterBuf = encode(after);
   let rev = Number(row.revision);
   if (!samePayload(row.payload, afterBuf)) {
     const patch = diffPayload(before, after);
     rev = Number(row.revision) + 1;
-    db.run(
-      `UPDATE saves SET revision = ?, payload = ?, level = ?, name = ?, power = ?, agility = ?, speed = ?, hp = ?,
-        gold = ?, gold_cup = ?, integral = ?, vip_level = ?, vip_until = ?, updated_at = ? WHERE account_id = ? AND mode = ?`,
-      rev, afterBuf, summary.level, summary.name, summary.power, summary.agility, summary.speed, summary.hp,
-      summary.gold, summary.goldCup, summary.integral, summary.vipLevel, summary.vipUntil, Date.now(),
-      Number(accountId), mode
-    );
-    if (o.snapshotSource) snapshots.ensureCurrent(accountId, mode, o.snapshotSource);
+    db.tx(() => {
+      db.run(
+        `UPDATE saves SET revision = ?, payload = ?, level = ?, name = ?, power = ?, agility = ?, speed = ?, hp = ?,
+          gold = ?, gold_cup = ?, integral = ?, vip_level = ?, vip_until = ?, updated_at = ? WHERE account_id = ? AND mode = ?`,
+        rev, afterBuf, summary.level, summary.name, summary.power, summary.agility, summary.speed, summary.hp,
+        summary.gold, summary.goldCup, summary.integral, summary.vipLevel, summary.vipUntil, Date.now(),
+        Number(accountId), mode
+      );
+      if (o.snapshotSource) snapshots.ensureCurrent(accountId, mode, o.snapshotSource);
+    });
     return { value, patch, rev, payload: after, summary, changed: true };
   }
   return { value, patch: null, rev, payload: after, summary, changed: false };
@@ -178,6 +187,7 @@ function createSave(accountId, name, mode) {
     return save.name;
   });
   const payload = out.payload;
+  if (!runtime.validSlotPayload(payload)) throw runtime.badSave('新存档导出结果无效');
   const sum = summaryOf(payload);
   const ts = Date.now();
   db.run(

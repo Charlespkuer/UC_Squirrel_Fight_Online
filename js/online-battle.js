@@ -546,7 +546,7 @@
   async function arenaJoin(kind, opts) {
     const o = opts || {};
     try {
-      const resp = await O.post('/api/arena/join', { kind: Number(kind) || 0, rev: O.rev });
+      const resp = await O.post('/api/arena/join', { kind: Number(kind) || 0, rev: O.rev }, { idem: true });
       if (resp.patch) O.applyPatch(resp.patch);
       O.emit('arena', resp);
       return resp;

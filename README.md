@@ -47,12 +47,17 @@ node tools/build-online-ios.cjs                 # iOS（需要已配对的 Mac +
 ## 测试
 
 ```powershell
-node tools/run-tests.cjs --jobs 4      # 全部 41 个套件，4 路并行
+node tools/run-tests.cjs --jobs 4      # 全部 44 个套件，4 路并行
 node tools/run-tests.cjs --only online # 只跑联机专属套件
 node tools/run-tests.cjs --serial      # 串行（排查顺序问题时用）
 node tools/check-asset-paths.cjs       # 资源引用 / 大小写 / 断链
 node tools/check-encodings.cjs         # UTF-8 与 .ps1 BOM
 ```
+
+真实浏览器回归 `tools/test-browser-regression.cjs` 会自动查找本机 Chrome/Edge（也可设 `CHROME_PATH`），
+以 640×360@2x 移动视口 + 4× CPU 降速截取经典登录/主页/状态/背包/装备/挑战页到
+`out/browser-regression/`，并检查首页加载、动画帧时间、长时间切换页面内存与页面 JS/4xx 错误。
+CI 与生产统一使用 Node 24。
 
 ## 目录
 

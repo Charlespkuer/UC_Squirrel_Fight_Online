@@ -9,6 +9,7 @@ const db = require('../db');
 const { config } = require('../config');
 const store = require('./store');
 const settlement = require('./settlement');
+const idempotency = require('./idempotency');
 
 const DEFS_PATH = path.resolve(__dirname, '..', '..', 'shared', 'actions.json');
 const DEFS = JSON.parse(fs.readFileSync(DEFS_PATH, 'utf8'));
@@ -185,7 +186,7 @@ function invokeAction(api, save, name, args) {
   return fn.apply(api, args);
 }
 
-function execute({ accountId, name, args, rev, ip }) {
+function execute({ accountId, name, args, rev, ip, actionId }) {
   if (!Number.isSafeInteger(rev) || rev <= 0) {
     const e = new Error('rev 必须是正整数，请重新同步存档'); e.code = 'BAD_REQUEST'; throw e;
   }
@@ -196,17 +197,19 @@ function execute({ accountId, name, args, rev, ip }) {
     throw e;
   }
   const callArgs = coerceArgs(def, args);
+  const key = idempotency.normalizeKey(actionId);
   const row = store.getRow(accountId);
   if (!row) {
     const e = new Error('还没有存档，请先创建角色');
     e.code = 'CONFLICT';
     throw e;
   }
+  const replay = idempotency.replay(accountId, key, name, callArgs);
+  if (replay) return replay;
   const revBefore = Number(row.revision);
   // expectRev 由 store.runOnSave 统一校验（与 fight/apprentice 等调用方同一口径），此处不重复比对。
-  let out;
   try {
-    const run = () => {
+    return db.tx(() => {
       const result = store.runOnSave(accountId, ({ api, save }) => {
         // 天梯商店按积分限购：积分真值在 ratings（每周一重置），存档镜像可能落后。
         if (name === 'rankBuy') save.integral = settlement.ratingOf(accountId);
@@ -249,9 +252,21 @@ function execute({ accountId, name, args, rev, ip }) {
              best_layer = MAX(best_layer, excluded.best_layer), updated_at = excluded.updated_at`,
           Number(accountId), Math.floor(Number(result.value.layer)), now);
       }
-      return result;
-    };
-    out = name === 'claimEndlessTower' ? db.tx(run) : run();
+      if (name === 'lotteryDraw' && result.value && result.value.ok
+        && Array.isArray(result.value.draws) && result.value.draws.length) {
+        settlement.bumpDaily(accountId, 'lottery', result.value.draws.length);
+      }
+      if (result.changed) {
+        db.run(
+          'INSERT INTO action_log (account_id, name, args, rev_before, rev_after, ok, msg, ip, created_at) VALUES (?,?,?,?,?,1,?,?,?)',
+          Number(accountId), String(name), JSON.stringify(callArgs).slice(0, 2000),
+          revBefore, result.rev, '', String(ip || ''), Date.now()
+        );
+      }
+      const response = { ok: true, result: result.value, rev: result.rev, patch: result.patch, summary: result.summary };
+      idempotency.remember(accountId, key, name, callArgs, response);
+      return response;
+    });
   } catch (e) {
     db.run(
       'INSERT INTO action_log (account_id, name, args, rev_before, rev_after, ok, msg, ip, created_at) VALUES (?,?,?,?,?,0,?,?,?)',
@@ -260,19 +275,6 @@ function execute({ accountId, name, args, rev, ip }) {
     );
     throw e;
   }
-  if (name === 'lotteryDraw' && out.value && out.value.ok
-    && Array.isArray(out.value.draws) && out.value.draws.length) {
-    try { settlement.bumpDaily(accountId, 'lottery', out.value.draws.length); }
-    catch (e) { console.warn('[lottery] 抽奖计数失败：' + (e && e.message)); }
-  }
-  if (out.changed) {
-    db.run(
-      'INSERT INTO action_log (account_id, name, args, rev_before, rev_after, ok, msg, ip, created_at) VALUES (?,?,?,?,?,1,?,?,?)',
-      Number(accountId), String(name), JSON.stringify(callArgs).slice(0, 2000),
-      revBefore, out.rev, '', String(ip || ''), Date.now()
-    );
-  }
-  return { ok: true, result: out.value, rev: out.rev, patch: out.patch, summary: out.summary };
 }
 
 module.exports = { actionDef, execute, ACTIONS, SERVER_ONLY, DEFS, coerceArgs };

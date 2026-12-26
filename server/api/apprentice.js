@@ -4,8 +4,10 @@
 // POST /api/apprentice/recruit     收真人徒弟（异步战斗）
 // POST /api/apprentice/refresh     战斗前刷新徒弟存档里的师父等级
 
+const db = require('../db');
 const apprentice = require('../game/apprentice');
 const fight = require('../game/fight');
+const idempotency = require('../game/idempotency');
 const { fail, rateLimit } = require('../http');
 
 function needRev(ctx) {
@@ -49,7 +51,7 @@ module.exports = {
     rateLimit('apprentice-recruit:' + ctx.account.id);
     const rev = needRev(ctx);
     const targetAccountId = Number(ctx.body && ctx.body.targetAccountId) || 0;
-    const idemKey = String(ctx.headers['idempotency-key'] || (ctx.body && ctx.body.idemKey) || '').slice(0, 120);
+    const idemKey = String(ctx.headers['idempotency-key'] || (ctx.body && (ctx.body.idemKey || ctx.body.actionId)) || '').slice(0, 120);
     return fight.runRecruit({ accountId: ctx.account.id, targetAccountId, rev, idemKey });
   },
 
@@ -63,12 +65,30 @@ module.exports = {
 
   leave(ctx) {
     rateLimit('apprentice-leave:' + ctx.account.id);
-    return apprentice.leaveMaster(ctx.account.id, needRev(ctx));
+    const accountId = ctx.account.id;
+    const actionId = idempotency.fromRequest(ctx);
+    const replay = idempotency.replay(accountId, actionId, 'apprentice.leave', []);
+    if (replay) return replay;
+    const rev = needRev(ctx);
+    return db.tx(() => {
+      const out = apprentice.leaveMaster(accountId, rev);
+      idempotency.remember(accountId, actionId, 'apprentice.leave', [], out);
+      return out;
+    });
   },
 
   tribute(ctx) {
     rateLimit('apprentice-tribute:' + ctx.account.id);
-    return apprentice.claimTribute(ctx.account.id, needRev(ctx));
+    const accountId = ctx.account.id;
+    const actionId = idempotency.fromRequest(ctx);
+    const replay = idempotency.replay(accountId, actionId, 'apprentice.tribute', []);
+    if (replay) return replay;
+    const rev = needRev(ctx);
+    return db.tx(() => {
+      const out = apprentice.claimTribute(accountId, rev);
+      idempotency.remember(accountId, actionId, 'apprentice.tribute', [], out);
+      return out;
+    });
   },
 
   cheer(ctx) {

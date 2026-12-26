@@ -1018,12 +1018,14 @@ async function main() {
   const noTicketAfter = await call('GET', '/api/state', undefined, C.token);
   db.tx(() => store.runOnSave(cid, ({ save }) => { save.props[36] = 1; }));
   const withTicket = await call('GET', '/api/state', undefined, C.token);
-  const joined = await call('POST', '/api/arena/join', { kind: 0, rev: withTicket.rev }, C.token);
+  const joined = await call('POST', '/api/arena/join', { kind: 0, rev: withTicket.rev, actionId: 'qa-arena-join-1' }, C.token);
+  const joinedRetry = await call('POST', '/api/arena/join', { kind: 0, rev: withTicket.rev, actionId: 'qa-arena-join-1' }, C.token);
   const afterJoin = await call('GET', '/api/state', undefined, C.token);
   ok('竞技场只消耗对应门票，失败报名不扣其他场门票；不自动喝药', wrongTicket && wrongTicket.status === 409
     && same(noTicketBefore.save, noTicketAfter.save)
     && noTicketAfter.save.props[1] === 2 && noTicketAfter.save.props[2] === 1
     && joined.paid.itemId === 36
+    && joinedRetry.duplicate === true && same(joinedRetry.run, joined.run) && joinedRetry.rev === joined.rev
     && !afterJoin.save.props[36] && afterJoin.save.props[39] === 1
     && afterJoin.save.props[1] === 2 && afterJoin.save.props[2] === 1);
 
@@ -1943,6 +1945,152 @@ async function main() {
     const after = await call('GET', '/api/state', undefined, newNameLogin.token);
     ok('风险警告经登录提醒下发，确认已读后不再重复弹出', !!warning &&
       !(after.alerts || []).some(a => a.id === warning.id));
+  }
+
+  /* 经济动作幂等：同一 actionId 重试返回原结算；重复请求不重复扣费/发奖；冲突复用拒绝。 */
+  {
+    const idemToken = newNameLogin.token;
+    const idemAccount = Number(newNameLogin.profile.account.accountId);
+    db.tx(() => store.runOnSave(idemAccount, ({ save }) => {
+      save.goldPoint = 1000; save.props = {};
+    }, { snapshotSource: 'qa-idempotency-setup' }));
+    const before = await call('GET', '/api/state', undefined, idemToken);
+    const logBefore = Number(db.get(
+      "SELECT COUNT(*) AS n FROM action_log WHERE account_id = ? AND name = 'buyProp' AND ok = 1", idemAccount).n);
+    const first = await call('POST', '/api/action', {
+      name: 'buyProp', args: [1, 1], rev: before.rev, actionId: 'qa-idem-buy-1',
+    }, idemToken);
+    const retry = await call('POST', '/api/action', {
+      name: 'buyProp', args: [1, 1], rev: before.rev, actionId: 'qa-idem-buy-1',
+    }, idemToken);
+    const after = await call('GET', '/api/state', undefined, idemToken);
+    let reuse = 0;
+    try {
+      await call('POST', '/api/action', {
+        name: 'buyProp', args: [1, 2], rev: before.rev, actionId: 'qa-idem-buy-1',
+      }, idemToken);
+    } catch (e) { reuse = e.status; }
+    const headerFirst = await call('POST', '/api/action', {
+      name: 'buyProp', args: [2, 1], rev: after.rev,
+    }, idemToken, { 'idempotency-key': 'qa-idem-buy-2' });
+    const headerRetry = await call('POST', '/api/action', {
+      name: 'buyProp', args: [2, 1], rev: after.rev,
+    }, idemToken, { 'idempotency-key': 'qa-idem-buy-2' });
+    const logAfter = Number(db.get(
+      "SELECT COUNT(*) AS n FROM action_log WHERE account_id = ? AND name = 'buyProp' AND ok = 1", idemAccount).n);
+    ok('经济动作幂等：同账号同 actionId 重试返回原结算，不重复扣费/发奖，复用不同参数被拒',
+      first.ok && first.result && first.result.ok !== false && retry.ok && retry.duplicate === true
+      && same(retry.result, first.result) && retry.rev === first.rev && same(retry.patch, first.patch)
+      && Number(after.save.props[1]) === 1 && reuse === 409
+      && headerFirst.ok && headerRetry.duplicate === true && same(headerRetry.result, headerFirst.result)
+      && Number(store.peek(idemAccount).props[2]) === 1
+      && logAfter === logBefore + 2,
+      { first, retry, reuse, headerFirst, headerRetry, props: after.save.props, logBefore, logAfter });
+  }
+
+  /* 事务一致性：快照写入失败时，存档、快照、动作账本、幂等记录一起回滚；同编号可重新执行。 */
+  {
+    const idemToken = newNameLogin.token;
+    const idemAccount = Number(newNameLogin.profile.account.accountId);
+    const snapshots = require('../server/game/snapshot');
+    const before = await call('GET', '/api/state', undefined, idemToken);
+    const originalEnsure = snapshots.ensureCurrent;
+    let snapCalls = 0;
+    let failedStatus = 0;
+    try {
+      snapshots.ensureCurrent = () => {
+        snapCalls += 1;
+        throw new Error('qa snapshot rollback');
+      };
+      try {
+        await call('POST', '/api/action', {
+          name: 'buyProp', args: [1, 1], rev: before.rev, actionId: 'qa-idem-tx-1',
+        }, idemToken);
+      } catch (e) { failedStatus = e.status; }
+    } finally {
+      snapshots.ensureCurrent = originalEnsure;
+    }
+    const afterFailRow = db.get('SELECT revision FROM saves WHERE account_id = ? AND mode = ?', idemAccount, store.MODE);
+    const leaked = db.get('SELECT 1 AS x FROM action_idempotency WHERE account_id = ? AND action_id = ?',
+      idemAccount, 'qa-idem-tx-1');
+    const afterFail = await call('GET', '/api/state', undefined, idemToken);
+    const retried = await call('POST', '/api/action', {
+      name: 'buyProp', args: [1, 1], rev: afterFail.rev, actionId: 'qa-idem-tx-1',
+    }, idemToken);
+    const afterRetry = await call('GET', '/api/state', undefined, idemToken);
+    ok('经济动作事务：快照失败时存档/幂等记录一起回滚，同编号重试重新执行',
+      snapCalls >= 1 && failedStatus >= 500 && !leaked
+      && Number(afterFailRow.revision) === before.rev
+      && same(economy(afterFail.save), economy(before.save))
+      && retried.ok && retried.duplicate !== true
+      && Number(afterRetry.save.props[1]) === Number(before.save.props[1] || 0) + 1,
+      { snapCalls, failedStatus, leaked, beforeRev: before.rev, storedRev: afterFailRow.revision,
+        afterFailRev: afterFail.rev, retried, afterRetry: afterRetry.save.props });
+  }
+
+  /* 存档导出故障注入：导出抛错或返回空 payload 时不能把有效存档覆盖成 null/1 级空档。 */
+  {
+    const faultToken = newNameLogin.token;
+    const faultAccount = Number(newNameLogin.profile.account.accountId);
+    db.tx(() => store.runOnSave(faultAccount, ({ save }) => {
+      save.level = 42; save.goldPoint = 123;
+    }, { snapshotSource: 'qa-save-fault-setup' }));
+    const beforeRow = db.get(
+      'SELECT revision, payload, level, gold FROM saves WHERE account_id = ? AND mode = ?',
+      faultAccount, store.MODE
+    );
+    const beforeBuf = Buffer.from(beforeRow.payload);
+    const faultState = globalThis.State;
+    const origSavePayload = faultState.savePayload;
+    const origExportPayload = faultState.exportPayload;
+    let thrownFault = 0, nullFault = 0;
+    let thrownCode = '';
+    try {
+      faultState.savePayload = () => { throw new Error('qa export fault'); };
+      try {
+        await call('POST', '/api/action', {
+          name: 'buyProp', args: [1, 1], rev: beforeRow.revision, actionId: 'qa-fault-buy-1',
+        }, faultToken);
+      } catch (e) {
+        thrownFault = e.status;
+        thrownCode = e.body && e.body.error ? String(e.body.error.code || '') : '';
+      }
+      faultState.savePayload = () => null;
+      try {
+        await call('POST', '/api/action', {
+          name: 'buyProp', args: [1, 1], rev: beforeRow.revision, actionId: 'qa-fault-buy-2',
+        }, faultToken);
+      } catch (e) {
+        nullFault = e.status;
+      }
+    } finally {
+      faultState.savePayload = origSavePayload;
+      faultState.exportPayload = origExportPayload;
+    }
+    const afterRow = db.get(
+      'SELECT revision, payload, level, gold FROM saves WHERE account_id = ? AND mode = ?',
+      faultAccount, store.MODE
+    );
+    const afterBuf = Buffer.from(afterRow.payload);
+    const idemLeak = db.get(
+      "SELECT 1 AS x FROM action_idempotency WHERE account_id = ? AND action_id IN ('qa-fault-buy-1','qa-fault-buy-2')",
+      faultAccount
+    );
+    const recovery = await call('POST', '/api/action', {
+      name: 'buyProp', args: [1, 1], rev: beforeRow.revision, actionId: 'qa-fault-recovery',
+    }, faultToken);
+    const afterRecovery = db.get(
+      'SELECT revision FROM saves WHERE account_id = ? AND mode = ?', faultAccount, store.MODE
+    );
+    ok('存档导出故障：导出抛错或返回空 payload 时拒绝写入并回滚，API 报错而非覆盖原存档',
+      thrownFault === 422 && thrownCode === 'SAVE_INVALID' && nullFault === 422
+      && Number(afterRow.revision) === Number(beforeRow.revision)
+      && Number(afterRow.level) === 42 && Number(afterRow.gold) === 123
+      && afterBuf.equals(beforeBuf) && !idemLeak
+      && recovery.ok && Number(afterRecovery.revision) === Number(beforeRow.revision) + 1,
+      { thrownFault, thrownCode, nullFault, beforeRev: beforeRow.revision, afterRev: afterRow.revision,
+        beforeLevel: beforeRow.level, afterLevel: afterRow.level, beforeGold: beforeRow.gold, afterGold: afterRow.gold,
+        payloadEqual: afterBuf.equals(beforeBuf), idemLeak: !!idemLeak, recovery });
   }
 
   /* 汇总 */

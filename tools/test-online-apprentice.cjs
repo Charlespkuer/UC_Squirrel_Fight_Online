@@ -111,8 +111,11 @@ async function main() {
 
   /* 2. 出师：扣 20 金松果，师父与师徒表一起清掉。 */
   const beforeLeave = await state(A.token);
-  const left = await call('POST', '/api/apprentice/leave', { rev: beforeLeave.rev }, A.token);
+  const left = await call('POST', '/api/apprentice/leave', { rev: beforeLeave.rev, actionId: 'qa-leave-1' }, A.token);
+  const leftRetry = await call('POST', '/api/apprentice/leave', { rev: beforeLeave.rev, actionId: 'qa-leave-1' }, A.token);
   assert.equal(left.ok, true);
+  assert.equal(leftRetry.duplicate, true, '出师重试回放首次结果，不重复扣金松果');
+  assert.deepEqual(leftRetry.result, left.result);
   const afterLeave = await state(A.token);
   assert.equal(afterLeave.save.master, null);
   assert.equal(afterLeave.save.goldPoint, beforeLeave.save.goldPoint - 20);
@@ -259,8 +262,11 @@ async function main() {
     apprentice.previousDate(yesterday), '', idB);
   const beforeTribute = await state(A.token);
   const beforeB = await state(B.token);
-  const tribute = await call('POST', '/api/apprentice/tribute', { rev: beforeTribute.rev }, A.token);
+  const tribute = await call('POST', '/api/apprentice/tribute', { rev: beforeTribute.rev, actionId: 'qa-tribute-1' }, A.token);
+  const tributeRetry = await call('POST', '/api/apprentice/tribute', { rev: beforeTribute.rev, actionId: 'qa-tribute-1' }, A.token);
   assert.equal(tribute.ok, true);
+  assert.equal(tributeRetry.duplicate, true, '日供重试回放首次结果，不重复发奖');
+  assert.deepEqual(tributeRetry.result, tribute.result);
   assert.equal(tribute.totalExp, 100, '徒弟昨日 1000 经验 → 师父 100');
   assert.equal(tribute.totalGold, 50, '徒弟昨日 500 金松果 → 师父 50');
   const afterTribute = await state(A.token);

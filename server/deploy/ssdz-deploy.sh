@@ -18,10 +18,10 @@ set -euo pipefail
 PKG="${1:-/tmp/ssdz-api.tgz}"
 APP=/opt/ssdz
 DATA=/var/lib/ssdz
-NODE=/opt/node22/bin/node
+NODE=/opt/node24/bin/node
 
 echo "== 0. 前置检查 =="
-[ -x "$NODE" ] || { echo "缺少 $NODE；先按 docs/服务器与部署.md 装 Node 22（apt 的 Node 18 不能用 node:sqlite）"; exit 1; }
+[ -x "$NODE" ] || { echo "缺少 $NODE；先按 docs/服务器与部署.md 装 Node 24（apt 的 Node 18 不能用 node:sqlite）"; exit 1; }
 tar -tzf "$PKG" >/dev/null || { echo "坏包：$PKG"; exit 1; }
 
 echo "== 1. 用户与目录 =="
@@ -81,7 +81,7 @@ EnvironmentFile=-/etc/ssdz/creator.env
 EnvironmentFile=-/etc/ssdz/owner.env
 # 备份由 ssdz-backup.timer 在独立进程 / cgroup 里跑，避免 VACUUM INTO 阻塞 API 事件循环。
 Environment=BACKUP_ENABLED=false
-ExecStart=/opt/node22/bin/node index.js
+ExecStart=/opt/node24/bin/node index.js
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
@@ -110,7 +110,7 @@ ConditionPathExists=/sys/fs/cgroup/system.slice/ssdz-online.service/memory.curre
 
 [Service]
 Type=oneshot
-ExecStart=/opt/node22/bin/node /opt/ssdz/server/memguard.js
+ExecStart=/opt/node24/bin/node /opt/ssdz/server/memguard.js
 Nice=10
 IOSchedulingClass=idle
 MemoryMax=128M
@@ -174,7 +174,7 @@ Environment=TZ=Asia/Shanghai
 Environment=NODE_NO_WARNINGS=1
 Environment=BACKUP_RETENTION_DAYS=7
 Environment=BACKUP_MAX_FILES=56
-ExecStart=/opt/node22/bin/node /opt/ssdz/server/admin-backup.js
+ExecStart=/opt/node24/bin/node /opt/ssdz/server/admin-backup.js
 Nice=10
 IOSchedulingClass=idle
 NoNewPrivileges=true
@@ -240,7 +240,7 @@ else
 fi
 
 echo "== 6. 清理旧包（只留当前版本） =="
-VERSION=$(/opt/node22/bin/node -p "require('/opt/ssdz/scripts/version.json').version" 2>/dev/null || true)
+VERSION=$(/opt/node24/bin/node -p "require('/opt/ssdz/scripts/version.json').version" 2>/dev/null || true)
 if [ -n "$VERSION" ] && [ -f "$DATA/downloads/squirrel_fight_online-$VERSION.exe" ]; then
   KEEP="squirrel_fight_online-$VERSION.exe squirrel_fight_online-$VERSION-arm64.apk squirrel_fight_online-$VERSION-x86_64.apk squirrel_fight_online_${VERSION}_ios_unsigned.ipa squirrel_fight_online_${VERSION}_ios_legacy_unsigned.ipa"
   for k in $KEEP; do

@@ -10,6 +10,7 @@ const settlement = require('../game/settlement');
 const apprentice = require('../game/apprentice');
 const visibility = require('../game/visibility');
 const vip = require('../game/vip');
+const idempotency = require('../game/idempotency');
 const { fail, clientIp, rateLimit, pace } = require('../http');
 const { config } = require('../config');
 
@@ -90,8 +91,16 @@ module.exports = {
   arenaJoin(ctx) {
     const accountId = ctx.account.id;
     rateLimit('arena:' + accountId);
+    const actionId = idempotency.fromRequest(ctx);
+    const kind = Number(ctx.body.kind) || 0;
+    const replay = idempotency.replay(accountId, actionId, 'arena.join', [kind]);
+    if (replay) return replay;
     if (!Number.isSafeInteger(ctx.body.rev) || ctx.body.rev < 1) throw fail('BAD_REQUEST', '报名需要有效的存档版本，请先同步');
-    return fight.arenaJoin({ accountId, kind: Number(ctx.body.kind) || 0, rev: ctx.body.rev });
+    return db.tx(() => {
+      const out = fight.arenaJoin({ accountId, kind, rev: ctx.body.rev });
+      idempotency.remember(accountId, actionId, 'arena.join', [kind], out);
+      return out;
+    });
   },
 
 

@@ -47,6 +47,7 @@ function sweep(nowMs) {
 
 
     changes += Number(db.run('DELETE FROM action_log WHERE created_at < ?', actionCut).changes || 0);
+    changes += Number(db.run('DELETE FROM action_idempotency WHERE created_at < ?', actionCut).changes || 0);
 
     // 消息：带防守录像的条目跟录像同一个保留期，否则消息页还留着「查看录像」，
     changes += Number(db.run(

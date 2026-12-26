@@ -192,7 +192,7 @@ def execute(req, local_data_dir, core):
                        timeout=20, banner_timeout=20, auth_timeout=20)
         command = " ".join(shlex.quote(v) for v in (
             "sudo", "-n", "-u", "ssdz", "env", "NODE_NO_WARNINGS=1", "GAME_ROOT=/opt/ssdz",
-            "DATA_DIR=/var/lib/ssdz", "SSDZ_ITEM_REQUEST=" + packed, "/opt/node22/bin/node", "-"))
+            "DATA_DIR=/var/lib/ssdz", "SSDZ_ITEM_REQUEST=" + packed, "/opt/node24/bin/node", "-"))
         try:
             stdin, stdout, stderr = client.exec_command(command, timeout=120)
             stdin.write(source)

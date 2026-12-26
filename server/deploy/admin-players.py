@@ -20,7 +20,7 @@ if not os.path.exists(CRED_FILE):
 
 cred = json.load(open(CRED_FILE, encoding='utf-8'))
 remote_args = ' '.join(shlex.quote(arg) for arg in sys.argv[1:])
-remote_cmd = ('sudo -u ssdz env NODE_NO_WARNINGS=1 /opt/node22/bin/node /opt/ssdz/server/admin-players.js ' + remote_args).strip()
+remote_cmd = ('sudo -u ssdz env NODE_NO_WARNINGS=1 /opt/node24/bin/node /opt/ssdz/server/admin-players.js ' + remote_args).strip()
 
 try:
     if hasattr(sys.stdout, 'reconfigure'):
