@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HD 版并入工作台 · 松鼠大战 Online</title>
+<link rel="stylesheet" href="showcase.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side" aria-label="并入选单">
+    <div class="brand">
+      <div class="brand-title">HD 版并入工作台</div>
+      <div class="brand-sub" id="brand-sub"></div>
+    </div>
+    <div id="section-tabs" class="section-tabs"></div>
+    <div id="item-list" class="item-list"></div>
+    <div class="side-foot">
+      <span>← → 切换</span><span>空格 重播</span><span>M 静音</span>
+    </div>
+  </aside>
+
+  <main id="main">
+    <div id="stage-wrap">
+      <div id="stage" class="stage">
+        <div id="stage-inner" class="stage-inner"></div>
+        <div id="stage-badge" class="stage-badge"></div>
+      </div>
+    </div>
+
+    <div id="transport" class="transport">
+      <button id="btn-prev" class="tbtn" title="上一个 (←)">◀ 上一个</button>
+      <button id="btn-play" class="tbtn primary" title="重播 (空格)">▶ 重播</button>
+      <button id="btn-next" class="tbtn" title="下一个 (→)">下一个 ▶</button>
+      <button id="btn-auto" class="tbtn" title="播完自动切到下一项">连播：关</button>
+      <div class="volume">
+        <button id="btn-mute" class="tbtn icon" title="静音 (M)">🔊</button>
+        <input id="volume" type="range" min="0" max="100" value="80" aria-label="音量">
+      </div>
+      <div class="progress"><div id="progress-fill" class="progress-fill"></div></div>
+      <div id="time" class="time">0:00 / 0:00</div>
+    </div>
+
+    <div id="info" class="info"></div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script src="showcase.js"></script>
+</body>
+</html>
