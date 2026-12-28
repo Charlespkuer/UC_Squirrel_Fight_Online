@@ -7,7 +7,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { config } = require('./config');
 
-const SCHEMA_VERSION = 24;
+const SCHEMA_VERSION = 26;
 
 let db = null;
 // stmtCache 只收静态 SQL；动态拼接（IN (${marks}) 等）不进缓存，否则无界增长。
@@ -162,6 +162,43 @@ const SCHEMA = [
    )`,
 
   // 每级战斗快照：升级时落一条，同级换装写新 revision；只读战斗字段。
+  `CREATE TABLE IF NOT EXISTS families (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+     notice TEXT NOT NULL DEFAULT '', xp INTEGER NOT NULL DEFAULT 0, fame INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS family_members (
+     account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+     family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+     role INTEGER NOT NULL, points INTEGER NOT NULL DEFAULT 0, joined INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_family_members ON family_members(family_id,role)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS ix_family_leader ON family_members(family_id) WHERE role=0`,
+  `CREATE TABLE IF NOT EXISTS family_requests (
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+     created INTEGER NOT NULL, PRIMARY KEY(account_id,family_id)
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_family_requests ON family_requests(family_id,created)`,
+  `CREATE TABLE IF NOT EXISTS family_feed (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+     chat INTEGER NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS ix_family_feed ON family_feed(family_id,chat,id)`,
+  `CREATE TABLE IF NOT EXISTS family_event_state (
+     id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS family_limits (
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     item TEXT NOT NULL, period TEXT NOT NULL, used INTEGER NOT NULL,
+     PRIMARY KEY(account_id,item)
+   )`,
+  `CREATE TRIGGER IF NOT EXISTS family_successor AFTER DELETE ON family_members WHEN OLD.role=0
+     BEGIN
+       UPDATE family_members SET role=0 WHERE account_id=(
+         SELECT account_id FROM family_members WHERE family_id=OLD.family_id ORDER BY role,joined,account_id LIMIT 1);
+       DELETE FROM families WHERE id=OLD.family_id AND NOT EXISTS (SELECT 1 FROM family_members WHERE family_id=OLD.family_id);
+     END`,
+
   `CREATE TABLE IF NOT EXISTS battle_snapshots (
      id         TEXT    PRIMARY KEY,
      account_id INTEGER NOT NULL,
@@ -650,6 +687,7 @@ function migrate() {
     if (version < 22) migrateV22();
     if (version < 23) migrateV23();
     if (version < 24) migrateV24();
+    // v25 家族基础表与 v26 家族活动表由 SCHEMA 创建。
     db.exec('PRAGMA user_version = ' + SCHEMA_VERSION);
   });
 }

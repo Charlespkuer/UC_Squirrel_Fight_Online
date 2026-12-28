@@ -1340,7 +1340,7 @@
   function petTeam() { return (S.petsTeam || []).map(petByKey).filter(Boolean).map(petInfo); }
   function randomPetDef(grade) {
     ensurePetTables();
-    const pool = PETS.filter((p) => !grade || p.grade === grade);
+    const pool = PETS.filter((p) => (!grade || p.grade === grade) && !(window.__SSDZ_LEGACY_PET_POOL__ && p.id > 32));
     return pool.length ? pool[Math.floor(Math.random() * pool.length)] : PETS[0];
   }
 

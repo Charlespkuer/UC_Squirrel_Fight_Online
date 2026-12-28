@@ -40,6 +40,8 @@
 <!-- 联机标记必须先于任何游戏脚本置位：state.js 靠它决定「只经典 + 不落本地存档」。 -->
 <script>
 window.__SSDZ_ONLINE__ = true;
+// 家族系统暂存封存中：解封时改为 true，并恢复下方加载链里的 family-*.js 与 server/index.js 的 /api/family 路由。
+window.__SSDZ_FAMILY_ENABLED__ = false;
 // 安卓描边回退（css/text-outline.css）要在首帧前就命中。
 if (/Android/i.test(navigator.userAgent || '')) document.documentElement.classList.add('is-android');
 window.__errs = [];
@@ -90,6 +92,7 @@ window.addEventListener('unhandledrejection', function (e) {
 <script src="js/ssfight/ui-feedback.js"></script>
 <script src="js/ssfight/ui-levelup.js"></script>
 <script src="js/ssfight/ui-guide.js"></script>
+<!-- 家族系统封存中；解封时恢复 family-type.js / family-events.js / family-preview.js / ui-family.js 四条脚本并把 __SSDZ_FAMILY_ENABLED__ 置为 true。 -->
 <script src="js/ssfight/ui-village.js"></script>
 <script src="js/ssfight/ui-status.js"></script>
 <script src="js/ssfight/ui-compose.js"></script>

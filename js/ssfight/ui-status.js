@@ -109,6 +109,26 @@
     });
   }
 
+  // 状态页 `b_change`(7199) / `b_fusion`(7207) 第 1 帧里的内层键（7186/7202）第 2 帧才是原版绿底；
+  // 外层第 2 帧是未开启灰档，不能直接给外层挂 hover:2，只在悬停时拨内层并跟随启用状态。
+  function wireInnerGreenHover(clip, enabled) {
+    if (!clip || !clip.g || clip.__innerGreenHover) return;
+    clip.__innerGreenHover = true;
+    const inner = () => {
+      const rec = clip.nodes && clip.nodes.get(1);
+      return rec && rec.clip ? rec.clip : null;
+    };
+    clip.g.addEventListener('mouseenter', () => {
+      if (enabled && !enabled()) return;
+      const b = inner();
+      if (b) b.gotoAndStop(2);
+    });
+    clip.g.addEventListener('mouseleave', () => {
+      const b = inner();
+      if (b) b.gotoAndStop(1);
+    });
+  }
+
   function settleStatusButton(clip) {
     if (!clip) return;
     const idle = SfUiFeedback.idleOfSvg(clip);
@@ -2068,6 +2088,7 @@
             });
           }
         } });
+        wireInnerGreenHover(outer);
       }
       wireHeroChrome();
       return;
@@ -2139,6 +2160,8 @@
         if (window.UI && UI.toast) UI.toast('20级就可以进行装备融合啦！高级装备任你做，亲手打造出极品！');
       },
     });
+    wireInnerGreenHover(clipOf(view, 'b_change'), () => lv() >= 5);
+    wireInnerGreenHover(clipOf(view, 'b_fusion'), () => lv() > 19);
 
     wireClickable(clipOf(view, 'back'), {
       hover: 2,

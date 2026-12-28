@@ -319,6 +319,8 @@
     [21, '小恶魔', 1, 10, 5, 9], [22, '大嘴恶花', 1, 10, 5, 11], [23, '哈拉兽', 2, 20, 8, 3], [24, '异星人', 2, 20, 8, 9],
     [25, '哇哇', 2, 20, 8, 11], [26, '铁嘴蜂', 3, 30, 15, 3], [27, '铃音海豚', 3, 30, 15, 5], [28, '招财熊猫', 3, 30, 15, 10],
     [29, '稻草人', 3, 30, 15, 6], [30, '酷法', 3, 30, 15, 7], [31, '神灯', 4, 40, 24, 3], [32, '仙玲', 4, 40, 24, 10],
+    [33, '冰融火山', 3, 30, 15, 9], [34, '独角蜥龙', 3, 30, 15, 11], [35, '毒龙蛇', 3, 30, 15, 12],
+    [36, '悠拉', 4, 40, 24, 5], [37, '花仙子', 4, 40, 24, 4], [38, '毒炎怪', 4, 40, 24, 12], [39, '巨石怪', 4, 40, 24, 1],
   ].map(([id, name, grade, maxLevel, leadership, skillId]) => ({ id, name, grade, maxLevel, leadership, skillId }));
   // 原版 `petsSkills`（MainMovie.as:19148）逐行抄下来的显示字段。
   // 例如奋力一击 24 + 4×（等级−1）、狂暴 12% + 2%×（等级−1）。原版客户端不含服务端结算，
@@ -334,6 +336,7 @@
     8: { serie: '诅咒', kind: 'seal', base: 9.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
     9: { serie: '破坏', kind: 'nextCrit', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
     10: { serie: '神圣', kind: 'cleanse', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, hpBelow: 0.5 },
+    12: { serie: '诅咒', kind: 'petPoison', base: 26, step: 1, percent: false, trigger: 30, maxTimes: 1, onAction: true },
     11: { serie: '诅咒', kind: 'dotPlus', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, duplicateOnce: true },
   };
   const PET_SKILLS = {
@@ -347,6 +350,7 @@
     8: { name: '整蛊专家', remark: '行动时有X%几率封锁对手一个武器或技能', levelupRemark: '触发几率提高至X%' },
     9: { name: '打兴奋剂', remark: '行动时有X%几率使下一次攻击必定暴击', levelupRemark: '触发几率提高至X%' },
     10: { name: '油光满面', remark: '血量低于50%时，每次行动有X%几率移除自身负面效果', levelupRemark: '触发几率提高至X%' },
+    12: { name: '绝命毒师', remark: '行动时有30%几率令对手每次行动扣除X点血量，持续4回合，无法解除', levelupRemark: '每次扣除血量提高至X点' },
     11: { name: '张牙舞爪', remark: '行动时有X%几率使对手的持续负面效果多持续1回合', levelupRemark: '触发几率提高至X%' },
   };
   for (const [id, rule] of Object.entries(PET_SKILL_RULES)) {
@@ -557,6 +561,7 @@
     ['82', '召唤证', '在体力不足时，可以使用召唤证参加幻兽竞技。', '10', 'true', '2'],
     ['84', '龙鳞', '原版道具，收藏纪念。', '', 'false', '2'],
     ['85', '凤羽', '原版道具，收藏纪念。', '', 'false', '2'],
+    ['123', '银蛋', '家族福利商店兑换的银蛋，可收藏。', '', 'false', '2'],
     ['86', '金蛋', '原版牧场4级时可兑换3星幻兽与4星合成配方。联机版可收藏。', '', 'false', '2'],
     ['88', '彩槌', '收集一定数量彩槌，可开启相应颜色彩蛋。战斗漂浮物中有机率获得，活动结束自动清零。', '', 'false', '2'],
     ['89', '黑装自选箱', '打开后可以任选1件黑色凤凰或黑色圣熊装备（头/拳/衣/鞋）。挑战塔第100层首通获得。', '', 'false', '1'],

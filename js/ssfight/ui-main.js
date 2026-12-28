@@ -1868,6 +1868,7 @@
     talkOverlay = null;
     if (focusMode) { try { focusMode.destroy(); } catch (e) {} focusMode = null; }
     if (current) {
+      if (current.familyClips && SfRender.queueExtraRelease) SfRender.queueExtraRelease('tags-family.json', 800);
       try { if (current.destroy) current.destroy(); } catch (e) {}
       current = null;
     }
@@ -2111,20 +2112,27 @@
     }
   }
 
+  // 家族功能封存中：仅当入口置位时才挂载家族大殿、按钮与标签；解除封存见 index-online.html 顶部说明。
+  const FAMILY_ENABLED = window.__SSDZ_FAMILY_ENABLED__ === true;
   // 真正的村庄页（根时间轴帧 30 / 根元件 `homeMc` 7140）
   // 注意别和主菜单页搞混：帧 20 的 `main`（7039）才是底栏五键那个主界面；
   const VILLAGE_BUTTONS = {
+    ...(FAMILY_ENABLED ? { button7: 'village-family' } : {}),
     button6: 'village-altar',
     button8: 'village-beast',
     button9: 'village-miracle',
     button10: 'village-war',
   };
   const VILLAGE_LABEL = {
+    ...(FAMILY_ENABLED ? { 'village-family': '家族' } : {}),
     'village-altar': '祭坛', 'village-beast': '幻兽牧场',
     'village-miracle': '神迹', 'village-war': '征战',
   };
 
-  const VILLAGE_MC_ACTIONS = { mc1: 'village-altar', mc4: 'village-beast', mc3: 'village-miracle', mc5: 'village-war' };
+  const VILLAGE_MC_ACTIONS = {
+    ...(FAMILY_ENABLED ? { mc2: 'village-family' } : {}),
+    mc1: 'village-altar', mc4: 'village-beast', mc3: 'village-miracle', mc5: 'village-war',
+  };
 
   const VILLAGE_PILL_OF = {};
   for (const [pill, act] of Object.entries(VILLAGE_BUTTONS)) VILLAGE_PILL_OF[act] = pill;
@@ -2133,7 +2141,7 @@
   for (const n of Object.keys(VILLAGE_BUTTONS)) VILLAGE_POP_TARGETS[n] = 1;
   for (const n of Object.keys(VILLAGE_MC_ACTIONS)) VILLAGE_POP_TARGETS[n] = 1;
   VILLAGE_POP_TARGETS.mainButton = 1;
-  // 正在放自带动画的村庄元件（= 立绘 mc1/mc3/mc4/mc5）。
+  // 正在放自带动画的村庄元件（= 立绘 mc1–mc5）。
   // ⚠ 用实例而不是名字做键：`popWrap` / 换帧都会重建 `<g>`，但 `MovieClip` 实例是稳定的。
   const villagePlaying = new Set();
 
@@ -2238,7 +2246,9 @@
   async function mountVillage(container) {
     destroy();
     const mine = viewSeq;
-    await SfRender.loadExtra('tags-home.json');
+    await (FAMILY_ENABLED
+      ? Promise.all(['tags-home.json','tags-family.json'].map(file => SfRender.loadExtra(file)))
+      : SfRender.loadExtra('tags-home.json'));
     if (mine !== viewSeq || container.isConnected === false) return null;
     const view = await SfRender.mount(container, { frame: 30 });
     if (mine !== viewSeq || container.isConnected === false) { view.destroy(); return null; }
@@ -2302,7 +2312,37 @@
     // 根时间轴帧 30 的子元件就叫 `homeMc`（= 7140），按钮都在它下面。
     // ⚠ 别用 `byNameDeep`：它内部按 `instanceof MovieClip` 递归，而 `names` 表里存的是节点，
     const home = (view.byName && view.byName('homeMc')) || view;
-    const rel = (name) => (home && home.byName ? home.byName(name) : null);
+    if (FAMILY_ENABLED && !already && home.attachChild) {
+      const lawn = home.attachChild('94027', 1, 'family-ground');
+      lawn.g.style.pointerEvents='none';
+      const hall = home.attachChild('94010', 1, 'mc2');
+      const pill = home.attachChild('94014', 1, 'button7');
+      if (hall && pill) {
+        view.familyClips = {mc2: hall, button7: pill};
+        // Leave a gutter between the altar-sized sign and the statue's plinth.
+        home.byName('mc3')?.setExtraTransform('translate(-20 0)');
+        pill.setExtraTransform('translate(155.63 172.25) scale(.8272 .88)');
+        const buttons = ['button6','button8','button9','button10'];
+        buttons.forEach((name, i) => {
+          const item = home.byName(name);
+          const dx = ([28,92,220,284][i]-[39.1,117.7,196.35,275.1][i])/.88;
+          if (item) item.setExtraTransform('translate('+dx+' 0) scale(.94 1)');
+        });
+        for (const item of [pill,hall]) {
+          item.g.setAttribute('aria-label','家族');
+          item.g.classList.add('sf-family-entry');
+        }
+        view.familyClips.sign=hall.attachChild('94016',1,'family-sign');
+
+        view.familyLevel=SfFamily.localLevel();
+        if (!SfFamily.previewing()) Online.get('/api/family?brief=1').then(data => {
+          if (current !== view || !hall.g.isConnected) return;
+          view.familyLevel = data.level || 0;
+          wireVillage(view);
+        }).catch(()=>{});
+      }
+    }
+    const rel = name => (view.familyClips && view.familyClips[name]) || (home && home.byName ? home.byName(name) : null);
     // ① 村庄页也走静态页策略（与状态页 / 挑战页 / 地点弹窗页同一套机制，见 render.js）：
     // ⚠ 建筑等级牌子（mc1/mc3/mc4 里的 `num` → `num1`/`num2`）不能进 `blankNames`：
     // ⚠ 为什么不再用"事后扫一遍再 pinFrame"：`measureFrameBoxes()`（量热区时会临时把元件
@@ -2357,6 +2397,7 @@
       const last = c && c.frameCount ? c.frameCount() : 1;
       // 未解锁：原版 `showUpgrading()` 对 level 0 是 `gotoAndStop(_totalframes)`，
       // 末帧就是那块“坟墓/空档”外观；不要再停在基础建筑帧上。
+      if (name === 'mc2') return Math.max(1,Math.min(5,Math.ceil((view.familyLevel || 1)/2)));
       if (name === 'mc5') return lockOf('village-war') ? last : 1;
       const key = name === 'mc1' ? 'altar' : name === 'mc3' ? 'miracle' : name === 'mc4' ? 'beast' : null;
       if (!key || lockOf('village-' + key)) return last;
@@ -2584,6 +2625,24 @@
       else ensureRepairBundle().then((ok) => { if (ok) attachRepair(); });
     };
     settleVillage();
+    if (view.familyClips) {
+      const sign=rel('sign'), num=sign.byName('num');
+      const words=sign.g.querySelector('[depth="2"]'), lv=sign.g.querySelector('[depth="3"]');
+      const level=view.familyLevel;
+      // Keep the stone footing anchored and the label aligned with the other signs.
+      const hallScale=.208;
+      rel('mc2').setExtraTransform('translate(159.7 160) scale('+hallScale+')');
+      sign.setExtraTransform('translate(0 '+((level<=4?-59:-65.33)/hallScale)+') scale('+(1/hallScale)+')');
+      showNumber(String(level||1),num,0,0,'left',2);
+      const parts=[words,lv,num.g];
+      lv.style.display=num.g.style.display=level?'':'none';
+      parts.forEach(resetLabelPart);
+      const boxes=parts.slice(0,level?3:1).map(n=>n.getBoundingClientRect());
+      const plate=sign.g.querySelector('[depth="1"]').getBoundingClientRect();
+      const scale=sign.g.getScreenCTM().a;
+      const dx=(plate.left+plate.right-Math.min(...boxes.map(r=>r.left))-Math.max(...boxes.map(r=>r.right)))/(2*scale);
+      if(Number.isFinite(dx)) parts.forEach(n=>moveLabelPart(n,dx,0));
+    }
     paintBuildingNumbers();
     paintBuildTimers();
 
@@ -2662,7 +2721,7 @@
     };
 
     const idleFrameOf = (key) => (GROUP_ACTIVE[key] ? 2 : 1);
-    // ③ 四处地点的胶囊（button6/8/9/10）：常态第 1 帧，鼠标移上去切 positive（第 2 帧，金色），
+    // ③ 五处地点的胶囊（button6–10）：常态第 1 帧，鼠标移上去切 positive（第 2 帧，金色），
     // ⚠ 胶囊 3 帧是三个状态不是动画（第 3 帧是"禁用/空"），所以悬停只能 `gotoAndStop(2)`；
     for (const name of Object.keys(VILLAGE_BUTTONS)) {
       try {

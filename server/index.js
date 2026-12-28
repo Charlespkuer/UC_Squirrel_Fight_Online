@@ -26,6 +26,7 @@ const api = {
   ladder: require('./api/ladder'),
   campaign: require('./api/campaign'),
   forum: require('./api/forum'),
+  // 家族系统封存中；解封时恢复：family: require('./api/family'),
   owner: require('./api/owner'),
   client: require('./api/client'),
 };
@@ -105,6 +106,9 @@ const ROUTES = [
   ['POST', '/api/apprentice/tribute', api.apprentice.tribute, { auth: true, body: true }],
   ['POST', '/api/apprentice/cheer', api.apprentice.cheer, { auth: true }],
 
+  // 家族系统封存中；解封时恢复两条 /api/family 路由。
+  // ['GET', '/api/family', api.family.view, { auth: true }],
+  // ['POST', '/api/family', api.family.action, { auth: true, body: true }],
   ['POST', '/api/forum/seen', api.social.forumSeen, { auth: true, body: true }],
   ['GET', '/api/forum/posts', api.forum.list, { auth: true }],
   ['POST', '/api/forum/posts', api.forum.create, { auth: true, body: true }],
@@ -474,6 +478,11 @@ async function serveDocument(req, res, resolved, st) {
   try { html = fs.readFileSync(resolved, 'utf8'); } catch (_) { return false; }
   const version = webVersion();
   const meta = assetManifest();
+  // 与 server/game/runtime.js 同一判据：未部署 HD 幻兽素材时，浏览器端随机池也要退回旧池。
+  const legacyPets = !fs.existsSync(path.join(config.gameRoot, 'images', 'ssfight', 'hd-pets', '39.svg'));
+  if (html.indexOf('__SSDZ_LEGACY_PET_POOL__') < 0) {
+    html = html.replace('</head>', '<script>window.__SSDZ_LEGACY_PET_POOL__=' + legacyPets + ';</script></head>');
+  }
   if (version) {
     const q = encodeURIComponent(version);
     html = html.replace(/(src|href)="((?:js|css)\/[^"?]+)"/g, (all, attr, file) =>
@@ -486,7 +495,7 @@ async function serveDocument(req, res, resolved, st) {
     html = html.replace('</head>', '<script>window.__SSDZ_ASSET_VERSIONS__=' + JSON.stringify(meta.ui) + ';</script></head>');
   }
   const buf = Buffer.from(html, 'utf8');
-  const etag = 'W/"' + st.size.toString(16) + '-' + Math.round(st.mtimeMs).toString(16) + '-' + version.replace(/[^A-Za-z0-9._-]/g, '') + '"';
+  const etag = 'W/"' + st.size.toString(16) + '-' + Math.round(st.mtimeMs).toString(16) + '-' + version.replace(/[^A-Za-z0-9._-]/g, '') + (legacyPets ? '-L' : '-H') + '"';
   const headers = { 'content-type': 'text/html; charset=utf-8', etag, 'cache-control': 'no-cache', vary: 'Accept-Encoding' };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); res.end(); return true; }
   const accept = String(req.headers['accept-encoding'] || '');

@@ -1595,6 +1595,11 @@ async function checkClassicFight() {
   assert.equal(SfFight._attackActs({ action: 'pet', petId: 1 }).hit, 22, '幻兽 1 的 beAttack 在第 22 帧');
   assert.equal(SfFight._defenseKind({ action: 'pet', petId: 1 }), 'hit', '幻兽 1 有专属受击动画');
   assert.equal(SfFight._defenseKind({ action: 'pet', petId: 5 }), 'none', '回光术那条不播受击动作');
+  for (let id = 33; id <= 39; id++) {
+    const r = {action:'pet',petId:id};
+    assert.equal(SfFight._attackFrame(r), 29+id);
+    assert.equal(SfFight._defenseKind(r), [34,35,38,39].includes(id) ? 'hit' : 'none');
+  }
   const splitFiles = SfFight._fightFiles({
     me: { weapons: [{ id: 3 }, { id: 6 }], skills: [{ id: 12, level: 12 }], pets: [{ id: 1 }] },
     result: { rounds: [{ action: 'pet', petId: 1 }] },
@@ -1687,6 +1692,30 @@ async function checkClassicFight() {
   assert.equal(actsOf({ action: 'skill', id: 13 }), JSON.stringify({ sym: 5922, heal: 37 }),
     '13 师父驾到只加血（第 37 帧 addBlood），帧脚本里没有 beAttack —— 不打人');
   for (const [frame, acts] of Object.entries(SfFight.ACTS.attack)) {
+    const pet = Number(frame) - 29;
+    if ([33,34,35,37,38,39].includes(pet)) {
+      const file = path.join(dir, '..', 'hd-pets', String(pet));
+      const svg = fs.readFileSync(file + '-battle.svg', 'utf8');
+      const {frames:timeline, idle} = JSON.parse(fs.readFileSync(file + '.json', 'utf8'));
+      if (pet === 34) {
+        const ranch = fs.readFileSync(file + '.svg', 'utf8');
+        const pose = Array.from(ranch.matchAll(/<use href="#p(\d+)" transform="matrix\(([^)]+)\)"/g),
+          m => [Number(m[1]), ...m[2].split(' ').map(Number)]);
+        assert.deepEqual(pose, idle, '独角蜥龙站姿的深度顺序及分片矩阵');
+        const order = pose.map(row => row[0]);
+        assert.deepEqual(order.filter(n => [17,18,21,22].includes(n)), [22,21,18,17], '尾巴、左后脚踝、脚掌、腿的遮挡顺序');
+        assert.ok(Buffer.byteLength(ranch) <= 26000);
+        for (const label of order) assert.ok(ranch.includes('id="p' + label + '"'));
+      }
+      assert.doesNotMatch(svg, /<image|data:|<filter/);
+      assert.ok((acts.hit || acts.heal || 0) < (acts.end || timeline.length));
+      const ids = new Set(Array.from(svg.matchAll(/ id="([^"]+)"/g), m => m[1]));
+      for (const row of timeline) {
+        assert.equal(row.length % 8, 0);
+        for (let i = 0; i < row.length; i += 8) assert.ok(ids.has('pet' + pet + '-p' + row[i]));
+      }
+      continue;
+    }
     assert.ok(byId.has(String(acts.sym)), 'attacks 第 ' + frame + ' 帧的动画元件 ' + acts.sym + ' 要在 tags-fight.json 里');
     const total = frames(acts.sym);
     for (const k of ['guard', 'hit', 'heal'])
@@ -3608,6 +3637,9 @@ function checkClassicComposeFlow() {
     /wireClickable\(clipOf\(view, 'b_help'\), \{ hover: 2/.test(st) &&
     /const onClip = clipOf\(view, 'b_on'\)/.test(st) && /__greenHoverWired/.test(st) &&
     /nodes\.get\(1\)/.test(st) && /gotoAndStop\(on \? 2 : 1\)/.test(st) && !/hue-rotate\(55deg\)/.test(st) &&
+    /function wireInnerGreenHover\(clip, enabled\)/.test(st) && /__innerGreenHover/.test(st) &&
+    /wireInnerGreenHover\(clipOf\(view, 'b_change'\), \(\) => lv\(\) >= 5\)/.test(st) &&
+    /wireInnerGreenHover\(clipOf\(view, 'b_fusion'\), \(\) => lv\(\) > 19\)/.test(st) &&
     /wireClickable\(b1Inner, \{\s*hover: 2, press: 2/.test(st) &&
     /inner = mark\.byName \? mark\.byName\('mc_1'\)/.test(st) &&
     /\.classic-modal-overlay\{[^}]*#1b1b1b5b/.test(classicCss) &&

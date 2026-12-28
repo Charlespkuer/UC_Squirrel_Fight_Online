@@ -3329,6 +3329,48 @@ test('现代随机对手详情：武技等级与装备加成可读', () => {
     '至少能看到一条附加词条或宝石');
 });
 
+test('HD 幻兽 33–39 入包、重载、出战和成长', () => {
+  const {State:S,GData:G}=game();
+  S.state().petsCapacity=7;
+  for (let id=33;id<=39;id++) {
+    const r=S.grantPet({id,level:1});
+    assert.ok(r.ok);
+    assert.equal(r.pet.skillId,[9,11,12,5,4,12,1][id-33]);
+    assert.equal(r.pet.leadership,id<36?15:24);
+    assert.equal(r.pet.maxLevel,id<36?30:40);
+    assert.equal(r.pet.grade,id<36?3:4);
+  }
+  S.save(); S.load();
+  same(S.pets().map(p=>p.id),[33,34,35,36,37,38,39]);
+  S.state().buildings.beast.level=20;
+  const keys=S.pets().slice(0,3).map(p=>p.key);
+  assert.ok(S.setPetTeam(keys).ok);
+  same(S.petTeam().map(p=>p.id),[33,34,35]);
+  assert.equal(G.petSkillValue(12,1),26);
+  assert.equal(G.petSkillValue(12,40),65);
+  assert.equal(G.petSkillTrigger(12,40),30);
+});
+
+test('绝命毒师独立持续四次，自损归属对手；张牙舞爪只延长一次', () => {
+  const {Sim}=game();
+  const base={level:50,hp:30000,maxHp:30000,power:30,agility:30,speed:40,weapons:[],skills:[]};
+  for (const id of [35,38]) for (const plus of [false,true]) {
+    let matched=false;
+    for (let n=0;n<50 && !matched;n++) {
+      const pets=[{id,level:10}];
+      if (plus) pets.unshift({id:34,level:30});
+      const rows=Sim.simulate({...base,name:'A',pets},{...base,name:'B'}).rounds;
+      const start=rows.findIndex(r=>r.petId===id);
+      if (start<0 || (plus && !rows.slice(0,start).some(r=>r.petDotPlus))) continue;
+      const ticks=rows.filter(r=>r.action==='dot' && r.petPoison);
+      assert.equal(ticks.length,plus?5:4);
+      assert.ok(ticks.every(r=>r.selfDot && r.attacker===1 && r.dmg===35));
+      matched=true;
+    }
+    assert.ok(matched);
+  }
+});
+
 test('幻兽技能进战斗：奋力一击会产出可回放的 pet 回合', () => {
   const g = game(), Sim = g.Sim;
   assert.equal(Sim.petSkillValueOf(1, 10), 60, '奋力一击 10 级 = 24 + 4×9');

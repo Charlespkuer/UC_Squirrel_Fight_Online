@@ -1112,6 +1112,7 @@
       if (rule.kind === 'healCut' && (target.petHealCut || target.healMul <= 0)) continue;
       if (rule.kind === 'weak' && target.petWeakPct >= value) continue;
       if (rule.kind === 'seal' && !petSealCandidates(target).length) continue;
+      if (rule.kind === 'petPoison' && target.petPoison) continue;
       if (rule.kind === 'nextCrit' && actor.petNextCrit) continue;
       if (rule.kind === 'dotPlus' && target.petDotPlus) continue;
       if (rule.kind === 'cleanse' && !(actor.debuffs.power || actor.debuffs.agility || actor.debuffs.speed ||
@@ -1149,7 +1150,12 @@
       r.petNextCrit = true;
     } else if (rule.kind === 'cleanse') {
       petCleanse(actor, r);
+    } else if (rule.kind === 'petPoison') {
+      // 与武器流血分开计时，净化只移除普通持续伤害。
+      target.petPoison = { dmg: value, rounds: petDotRounds(target, 4) };
+      r.petPoison = value;
     } else if (rule.kind === 'dotPlus') {
+      if (target.petPoison) target.petPoison.rounds++;
       target.petDotPlus = true;
       r.petDotPlus = true;
       if (target.dot) target.dot.rounds = Math.max(target.dot.rounds, petDotRounds(target, target.dot.rounds));
@@ -1907,18 +1913,23 @@
     let lastApActor = null, apRun = 0;
 
     // 持续伤害在单位自己行动前跳一次；`extra` 用于木桩这种永远不会轮到自己的目标。
-    const tickDot = (unit, extra) => {
-      if (!unit || !unit.dot) return false;
-      const dotDmg = unit.dot.pct ? Math.max(1, Math.round(unit.hp * unit.dot.pct)) : unit.dot.dmg;
+    const tickDot = (unit, extra, field = 'dot') => {
+      const effect = unit && unit[field];
+      if (!effect) return false;
+      const dotDmg = effect.pct ? Math.max(1, Math.round(unit.hp * effect.pct)) : effect.dmg;
       // 木桩生命最低为 1，不能被 DOT 打死（与 `practiceHurt` 同口径）。
       if (unit.practice) unit.hp = Math.max(1, unit.hp - dotDmg);
       else unit.hp -= dotDmg;
       const dotRound = { attacker: unit.side, action: 'dot', dmg: dotDmg, selfDot: true };
+      if (field === 'petPoison') {
+        dotRound.petPoison = true;
+        dotRound.noteText = '绝命毒师';
+        dotRound.noteSide = unit.side;
+      }
       if (extra) dotRound.isRound = 0;
       tryDeathSave(unit, dotRound);
       pushRound(dotRound);
-      unit.dot.rounds--;
-      if (unit.dot.rounds <= 0) unit.dot = null;
+      if (--effect.rounds <= 0) unit[field] = null;
       return unit.hp <= 0;
     };
 
@@ -2023,7 +2034,10 @@
       for (const cdId of Object.keys(actor.skillCd || {})) if (actor.skillCd[cdId] > 0) actor.skillCd[cdId]--;
 
       // 练功木桩永远不会轮到自己的回合，DOT 改在玩家每次正常行动前补跳一次。
-      if (practice && practice === def && !followup) tickDot(def, { extra: true });
+      if (practice && practice === def && !followup) {
+        tickDot(def, true);
+        tickDot(def, true, 'petPoison');
+      }
 
       if (def.practice && def.hp < def.maxHp) {
         const heal = Math.max(0, def.maxHp - def.hp);
@@ -2073,6 +2087,7 @@
         if (B.hp <= 0 || A.hp <= 0) break;
       }
       if (!(followup && followup.deferredDot === actor.dot) && tickDot(actor)) break;
+      if (tickDot(actor, true, 'petPoison')) break;
       if (actor.restNext) { actor.restNext = false; pushRound({ attacker: actor.side, action: 'rest' }); tickRestrictions(actor); continue; }
       if (actor.stun > 0) { actor.stun--; pushRound({ attacker: actor.side, action: 'stunned' }); tickRestrictions(actor); continue; }
 

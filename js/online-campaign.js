@@ -173,6 +173,7 @@
     if (p.kind === 'gear') return { gear: Number(award && award.id) || Number(p.gearId) || 201 };
     if (p.kind === 'pet') {
       const pet = (award && award.kind === 'pet' && award.pet) || p.pet || null;
+      if (pet && pet.id >= 33 && pet.id <= 39) return { hdPet: Number(pet.id) };
       return (pet && campaignPetSymbol(pet.id)) ? { pet: Number(pet.id) } : { prop: 45 };
     }
 
@@ -201,7 +202,14 @@
 
       art = { prop: 45 };
     }
-    let href = '';
+    if (art.hdPet && window.SfFight && SfFight.mountHdPortrait) {
+      const portrait = SfFight.mountHdPortrait(slot, art.hdPet);
+      if (portrait) {
+        portrait.setAttribute('transform', 'translate(4.25 4) scale(.745)');
+        return;
+      }
+    }
+    let href = art.hdPet ? 'images/ssfight/hd-pets/' + art.hdPet + '-head.svg' : '';
     if (art.gear) {
       const c = C();
       href = (c && typeof c.gearIconSrc === 'function')

@@ -1,4 +1,4 @@
-// js/ssfight/ui-village.js —— 原版村庄四个地点的场景页实现
+// js/ssfight/ui-village.js —— 村庄各地点的场景页实现
 (function () {
   'use strict';
 
@@ -25,6 +25,10 @@
   // 点那些"还没接功能"的按钮会再把它叫出来。没接完的页面必须写清楚，免得看着像坏了。
   // ⚠ 文案尽量压到一行：这条说明是盖在弹窗自己的按钮上的（`pointer-events:none`，
   const PAGES = {
+    ...(window.__SSDZ_FAMILY_ENABLED__ === true ? { family: {
+      scene: 'village-family', bundle: 'tags-family.json', symbol: '94025', frame: 1, title: '家族大殿',
+      wire(view) { current.dispose = SfFamily.mount(view, wireClickable, backToVillage, toast); },
+    } } : {}),
     altar: {
       scene: 'village-altar', bundle: 'tags-homeland.json', symbol: '3957', frame: 1, title: '祭坛',
       wire: wireAltar,
@@ -96,6 +100,7 @@
   };
 
   const LOCATION_PAGE = {
+    ...(window.__SSDZ_FAMILY_ENABLED__ === true ? { 'village-family': 'family' } : {}),
     'village-altar': 'altar',
     'village-miracle': 'miracle',
     'village-beast': 'beast',
@@ -119,6 +124,18 @@
     host.__petArtView = null;
     host.innerHTML = '<span class="loading">…</span>';
     try {
+      const id = Number(pet.id);
+      if (Number.isInteger(id) && id >= 33 && id <= 39) {
+        const img = new Image();
+        img.alt = pet.name;
+        img.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain';
+        img.src = 'images/ssfight/hd-pets/' + id + '.svg';
+        await img.decode();
+        if (seq !== host.__petArtSeq || !host.isConnected) return false;
+        host.replaceChildren(img);
+        host.classList.add('ready');
+        return true;
+      }
       const v = await SfRender.mountSymbol(host, '4280', { frame: Math.max(1, Number(pet.id) || 1), label: '幻兽' });
       if (seq !== host.__petArtSeq || !host.isConnected) { try { v.destroy(); } catch (e) {} return false; }
       host.__petArtView = v;
@@ -138,6 +155,7 @@
       host.classList.add('ready');
       return true;
     } catch (e) {
+      if (seq !== host.__petArtSeq) return false;
       host.innerHTML = '';
       if (window.__errs) window.__errs.push('pet art: ' + (e && e.message));
       return false;
@@ -1026,6 +1044,7 @@
   }
   function destroyView(keepBundles) {
     const keep = new Set(keepBundles || []);
+    if (current && current.dispose) current.dispose();
     if (current && current.container) {
       clearPetArt(current.container);
       const note = current.container.querySelector('.ssfight-note');

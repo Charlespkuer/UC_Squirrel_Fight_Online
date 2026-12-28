@@ -1656,6 +1656,21 @@
     for (const img of this.__images || []) if (img.parentNode) img.parentNode.removeChild(img);
     this.__images = [];
   };
+  // 自绘头像也使用原版图形元件，跟随 detachAll 清理。
+  MovieClip.prototype.attachFramedImage = function (symbolId, href, box) {
+    const tag = this.tagFor(symbolId);
+    if (!tag || tag.tp !== 2 || !href) return null;
+    const frame = shapeNode(this.rootDefs, tag);
+    const img = el('image', box);
+    img.setAttribute('href', href);
+    img.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href);
+    frame.appendChild(img);
+    this.getContentHost().appendChild(frame);
+    if (!this.__images) this.__images = [];
+    this.__images.push(frame);
+    return frame;
+  };
+
   // 没有 SWF 库导出的联机自建道具：用背包同一张 SVG 补进战利品格（走这条路的
   // `loot-icons.json` 条目只有 `svg`）。尺寸取格子的实际 bbox，避免不同战果页的格子缩放不一。
   MovieClip.prototype.attachImage = function (href, opts) {

@@ -187,6 +187,15 @@ function reportRange(week) {
   const end = reportEnd(week);
   return String(week).slice(5).replace('-', '.') + '-' + String(end).slice(5).replace('-', '.');
 }
+// 周报隐藏名单（与 settlement.js 保持一致）：只作用于战斗/抽奖/无尽塔等板块，
+// 天梯榜和等级排行榜允许显示（allowHidden=true）。
+const REPORT_HIDDEN_ACCOUNTS = new Set([431]);
+const REPORT_HIDDEN_NAMES = new Set(['超级仙鹤大侠']);
+function reportRows(rows, allowHidden = false) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => row && (allowHidden || (!REPORT_HIDDEN_ACCOUNTS.has(Number(row.accountId)) && !REPORT_HIDDEN_NAMES.has(String(row.name)))))
+    .map((row, i) => ({ ...row, rank: i + 1 }));
+}
 function weeklyReportBody(week, report) {
   const divisions = (report && report.divisions) || [];
   const players = report && report.players;
@@ -200,8 +209,10 @@ function weeklyReportBody(week, report) {
   ];
   if (!divisions.length) lines.push('', '本周没有上榜玩家。');
   for (const section of divisions) {
+    const rows = reportRows(section.rows, true);
+    if (!rows.length) continue;
     lines.push('', '【' + section.label + '】');
-    for (const row of section.rows) lines.push(row.rank + '. ' + row.name + ' ' + row.score + ' 分');
+    for (const row of rows) lines.push(row.rank + '. ' + row.name + ' ' + row.score + ' 分');
   }
   lines.push('', '【玩家】');
   lines.push(range + '全服玩家数据概况：');
@@ -214,38 +225,40 @@ function weeklyReportBody(week, report) {
     const deltaText = delta > 0 ? '净增 +' + delta : (delta < 0 ? '净减 ' + Math.abs(delta) : '持平');
     lines.push('总注册账号数：' + total + '（上周 ' + prev + '，' + deltaText + '）');
     lines.push('当前等级前十：');
-    const top = players.top || [];
+    const top = reportRows(players.top, true);
     if (!top.length) lines.push('暂无。');
     for (const row of top) lines.push(row.rank + '. ' + row.name + ' ' + row.level + ' 级');
     const battle = players.battle;
+    const most = reportRows(battle && battle.most);
     lines.push('', '本周战斗次数最多：');
-    if (!battle || !battle.most || !battle.most.length) lines.push('暂无数据。');
-    else for (const row of battle.most) lines.push(row.rank + '. ' + row.name + ' ' + row.battles + ' 场');
+    if (!most.length) lines.push('暂无数据。');
+    else for (const row of most) lines.push(row.rank + '. ' + row.name + ' ' + row.battles + ' 场');
     lines.push('', '本周胜率最高（大于 20 级，至少 ' + ((battle && battle.minBattles) || 20) + ' 场）：');
-    if (!battle || !battle.rate || !battle.rate.length) lines.push('暂无数据。');
-    else for (const row of battle.rate) {
+    const rate = reportRows(battle && battle.rate);
+    if (!rate.length) lines.push('暂无数据。');
+    else for (const row of rate) {
       const pct = (Math.max(0, Math.min(1, Number(row.rate) || 0)) * 100).toFixed(1);
       lines.push(row.rank + '. ' + row.name + ' ' + pct + '%（' + row.wins + ' 胜 / ' + row.battles + ' 场）');
     }
     lines.push('', '本周每日抽奖次数最多：');
-    const lottery = players.lottery || [];
+    const lottery = reportRows(players.lottery);
     if (!lottery.length) lines.push('暂无数据。');
     else for (const row of lottery) lines.push(row.rank + '. ' + row.name + ' ' + row.draws + ' 次');
       lines.push('', '【无尽塔】');
       const tower = players.tower || {};
-      const best = tower.best || [];
+      const best = reportRows(tower.best);
       lines.push('历史最佳层数前十：');
       if (!best.length) lines.push('暂无数据。');
       else for (const row of best) lines.push(row.rank + '. ' + row.name + ' ' + row.bestLayer + ' 层');
-      const score = tower.score || [];
+      const score = reportRows(tower.score);
       lines.push('', '本周单局积分最高前三：');
       if (!score.length) lines.push('暂无数据。');
       else for (const row of score) lines.push(row.rank + '. ' + row.name + ' ' + row.score + ' 分（' + row.bestLayer + ' 层，' + (row.ruleset === 'hero' ? '勇者剧本' : row.ruleset === 'default' ? '普通剧本' : '剧本未知') + '）');
-      const spend = tower.coinSpend || [];
+      const spend = reportRows(tower.coinSpend);
       lines.push('', '本周单局消耗试炼币前三：');
       if (!spend.length) lines.push('暂无数据。');
       else for (const row of spend) lines.push(row.rank + '. ' + row.name + ' ' + row.coinsSpent + ' 币');
-      const count = tower.count || [];
+      const count = reportRows(tower.count);
       lines.push('', '本周已结算局数前三（' + (Math.max(0, Number(config.towerReportMinLayer) || 0) + 1) + ' 层及以上）：');
       if (!count.length) lines.push('暂无数据。');
       else for (const row of count) lines.push(row.rank + '. ' + row.name + ' ' + row.count + ' 次');

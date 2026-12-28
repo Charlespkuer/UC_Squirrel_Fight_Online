@@ -163,6 +163,7 @@ g.sf-activity-btn.attention{animation:activity-attention 2.2s ease-in-out 2;
 /* 指针点按会把 <g> 聚焦成浏览器默认黑框；去掉它，键盘焦点仍由 :focus-visible 暖金环兜底。 */
 .uc-pop:focus{outline:none}
 .uc-pop:focus-visible{outline:3px solid #ffe27a;outline-offset:3px}
+[data-family]:focus-visible>.uc-pop{outline:3px solid #ffe27a;outline-offset:3px}
 /* ⚠ `.sf-hover` 是**点击路由**（ui-main.js 的 routerOf）自己加上去的类：为了让"指针到底停在 */
 .uc-pop:hover,.uc-pop.sf-hover{transform:scale(1.035);filter:drop-shadow(0 0 4px rgba(255,226,122,.9)) brightness(1.04)}
 .uc-pop.sf-village-idle:not(.sf-hover):not(:hover):not(.pressed):not(.picked){animation:village-idle-breathe 2.8s ease-in-out infinite}

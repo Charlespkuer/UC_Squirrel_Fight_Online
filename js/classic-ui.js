@@ -152,7 +152,7 @@
     24, 25, 26, 28, 29, 30, 31, 32, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
     47, 48, 49, 50, 51, 67, 68, 69, 70, 71, 72, 73, 74, 76, 77, 78, 79, 80, 81, 82, 84, 85, 86, 87, 88, 89, 90,
     101, 102, 103, 104, 105, 106, 107,
-    115, 116, 117, 118, 119, 120, 121, 122,
+    115, 116, 117, 118, 119, 120, 121, 122, 123,
   ]);
   // 修改静态 SVG 后把 id 加到这里，换 URL 让 1 年 immutable 的旧图失效。
   const PROP_SVG_REV = new Set([
@@ -3682,7 +3682,7 @@
 
   function fallback(key){if(window.ClassicExtras && window.ClassicExtras[key])window.ClassicExtras[key]();else if(legacy && typeof legacy.runAction === 'function')legacy.runAction(key);}
   // ⚠ `merge` 必须在这个总表里：经典（ssfight）状态页的「装备融合」按钮走的是
-  const actions={home,exchange:()=>openBag('exchange'),status:openStatus,weapons:()=>openCatalog('weapon'),skills:()=>openCatalog('skill'),challenge:()=>openChallenge(),battle:()=>openChallenge(),stages:openStages,bag:()=>openBag(),shop:()=>openBag(true),gears:()=>openGears(),merge:openMerge,messages:()=>openMessages(),ranklog:()=>openMessages('ranklog'),revenge:()=>openMessages('revenge'),friends:openFriends,'gear-sell':()=>openGearSell(0),daily:()=>{const S=State.state();if(S&&Number(S.level)<3){toast('3级后开放活动礼包');return;}if(window.SfUiMain&&SfUiMain.openActivity)SfUiMain.openActivity();},system:openSystem,village:openVillage,'village-altar':villageAltar,'village-beast':villageBeast,'village-miracle':villageMiracle,'village-war':villageWar,help:openHelp,arena:()=>fallback('arena'),rank:()=>fallback('rank'),lottery:()=>fallback('lottery'),toplist:()=>fallback('toplist'),vip:()=>fallback('vip')};
+  const actions={home,exchange:()=>openBag('exchange'),status:openStatus,weapons:()=>openCatalog('weapon'),skills:()=>openCatalog('skill'),challenge:()=>openChallenge(),battle:()=>openChallenge(),stages:openStages,bag:()=>openBag(),shop:()=>openBag(true),gears:()=>openGears(),merge:openMerge,messages:()=>openMessages(),ranklog:()=>openMessages('ranklog'),revenge:()=>openMessages('revenge'),friends:openFriends,'gear-sell':()=>openGearSell(0),daily:()=>{const S=State.state();if(S&&Number(S.level)<3){toast('3级后开放活动礼包');return;}if(window.SfUiMain&&SfUiMain.openActivity)SfUiMain.openActivity();},system:openSystem,village:openVillage,...(window.__SSDZ_FAMILY_ENABLED__===true?{'village-family':()=>openVillageScene('village-family',openVillage)}:{}),'village-altar':villageAltar,'village-beast':villageBeast,'village-miracle':villageMiracle,'village-war':villageWar,help:openHelp,arena:()=>fallback('arena'),rank:()=>fallback('rank'),lottery:()=>fallback('lottery'),toplist:()=>fallback('toplist'),vip:()=>fallback('vip')};
 
   function runAction(key, arg){if(actions[key]){stopPageWarm();closeOriginalResult();actions[key](arg);}}
   document.addEventListener('keydown',e=>{

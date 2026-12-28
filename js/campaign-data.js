@@ -246,7 +246,7 @@
     const gd = petTable();
     if (!gd) return null;
     const rand = mulberry32((Number(seed) ^ Math.imul(Number(index) + 1, 0x9E3779B9) ^ 0x5F356495) >>> 0);
-    const pool = gd.PETS.filter((p) => Number(p.grade) === Number(grade));
+    const pool = gd.PETS.filter((p) => Number(p.grade) === Number(grade) && !(globalThis.__SSDZ_LEGACY_PET_POOL__ && p.id > 32));
     const list = pool.length ? pool : gd.PETS;
     const def = list[Math.floor(rand() * list.length)];
     return def ? petPrizeOf(def.id, 1) : null;

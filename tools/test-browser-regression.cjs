@@ -101,9 +101,16 @@ async function main() {
   const exceptions = [];
   const badResponses = [];
   try {
-    const running = await require('../server/index').start(0);
-    server = running.server;
-    const origin = 'http://127.0.0.1:' + running.port;
+    const preview = process.argv.includes('--family-preview');
+    let origin;
+    if (preview) {
+      require('./build-family-preview.cjs');
+      origin = require('node:url').pathToFileURL(path.join(ROOT,'out','family-preview.html')).href;
+    } else {
+      const running = await require('../server/index').start(0);
+      server = running.server;
+      origin = 'http://127.0.0.1:' + running.port;
+    }
     browser = spawn(browserPath, [
       '--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
       '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
@@ -158,11 +165,28 @@ async function main() {
       userAgent: 'Mozilla/5.0 (Linux; Android 11; SM-A105F) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.6367.82 Mobile Safari/537.36',
     });
     await send('Emulation.setCPUThrottlingRate', { rate: 4 });
-    await send('Page.addScriptToEvaluateOnNewDocument', {
+    if (!preview) await send('Page.addScriptToEvaluateOnNewDocument', {
       source: "localStorage.setItem('ssdz-online-base',location.origin);localStorage.setItem('ssdz-online-first-run-done','1');localStorage.setItem('ssdz-online-notice-seen','1');localStorage.setItem('ssdz-online-release-seen','99.0.0')",
     });
 
     const navStarted = Date.now();
+    if (preview) {
+      await send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await send('Page.navigate', { url: origin });
+      const shot=async name=>fs.writeFileSync(path.join(OUT,'preview-'+name+'.png'),
+        Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+      try {
+        await require('./test-family-preview.cjs')({send,evaluate,waitFor,shot,sleep});
+      } catch(e) {
+        await shot('error');
+        console.error(exceptions,await evaluate('window.__errs'));
+        throw e;
+      }
+      assert.deepEqual(exceptions,[]);
+      assert.deepEqual(badResponses,[]);
+      console.log('PASS offline family preview');
+      return;
+    }
     await send('Page.navigate', { url: origin + '/' });
     const loginReadyMs = await waitFor("!!document.querySelector('.online-login-card')", 20000, '登录页');
 
@@ -200,8 +224,18 @@ async function main() {
     await shot('login');
 
     const accountId = await evaluate("Online.register('浏览器回归','BrowserTest88').then(r=>r.profile.account.accountId)");
-    require('../server/game/store').runOnSave(accountId, ({ save }) => {
-      save.level = 30;
+    require('../server/game/store').runOnSave(accountId, ({ save, api }) => {
+      if (process.argv.includes('--hd-pets')) {
+        save.pets = []; save.petsCapacity = 38;
+        for (let id = 1; id <= 31; id++) assert.ok(api.grantPet({id, level: 1}).ok);
+        for (let id = 33; id <= 39; id++) assert.ok(api.grantPet({id, level: 1}).ok);
+      }
+      save.level = process.argv.includes('--family') ? 55 : 30;
+      if (process.argv.includes('--family')) {
+        save.goldPoint = 5000;
+        save.dailyStatsDate = require('../server/config').localDate();
+        save.dailyWins = 3;
+      }
       save.tutorial = { step: 99 };
       if (save.props) save.props[87] = 3;
     }, { snapshotSource: 'browser-regression' });
@@ -211,6 +245,33 @@ async function main() {
     const homeReadyMs = Date.now() - navStarted;
     await sleep(900);
     await shot('home');
+
+    if (process.argv.includes('--family')) {
+      await send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await require('./test-family-browser.cjs')({ evaluate, waitFor, shot, sleep, accountId, send });
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(badResponses, []);
+      console.log('PASS family');
+      return;
+    }
+
+    if (process.argv.includes('--hd-pets')) {
+      await send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await require('./test-hd-pets.cjs')({ evaluate, waitFor, shot, sleep });
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(badResponses, []);
+      console.log('PASS HD pets');
+      return;
+    }
+
+    if (process.argv.includes('--audio')) {
+      await send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      await require('./test-fight-audio.cjs')({ send, evaluate, waitFor });
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(badResponses, []);
+      console.log('PASS 战斗音效回归');
+      return;
+    }
 
     const frameDurations = await evaluate(`new Promise(resolve=>{
       const out=[];let last=performance.now(),start=last;
@@ -298,7 +359,7 @@ async function main() {
       if (browser.exitCode === null) browser.kill();
     }
     if (server) { server.close(); server.closeAllConnections(); }
-    try { require('../server/db').close(); } catch (_) {}
+    if (server) try { require('../server/db').close(); } catch (_) {}
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
   }
 }

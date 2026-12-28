@@ -184,9 +184,14 @@ function installGlobals() {
 function boot(opts) {
   if (booted) return bootInfo;
   installGlobals();
+  // 服务端先支持新存档。客户端素材尚未部署时保持旧孵化、征战和 AI 池。
+  globalThis.__SSDZ_LEGACY_PET_POOL__ = !fs.existsSync(path.join(GAME_ROOT, 'images/ssfight/hd-pets/39.svg'));
   const files = [];
   for (const rel of SCRIPTS) {
-    const abs = path.join(GAME_ROOT, rel);
+    const preview = path.join(__dirname, 'hd-preview', path.basename(rel));
+    // 未发布客户端时仅服务端读取本次预览规则，正式素材到位后直接回到共享脚本。
+    const abs = globalThis.__SSDZ_LEGACY_PET_POOL__ && fs.existsSync(preview)
+      ? preview : path.join(GAME_ROOT, rel);
     if (!fs.existsSync(abs)) throw new Error('runtime: 缺少 ' + rel + '（GAME_ROOT=' + GAME_ROOT + '）');
     require(abs);
     files.push(rel);

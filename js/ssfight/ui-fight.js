@@ -692,7 +692,11 @@
     return r.trueForm === true || r.isTrue === true || Number(r.level) > 10;
   }
 
+  // HD 帧表从 0 开始，帧号就是战斗特效表的下标；悠拉只在闪避时被动回血。
+  const HD_TIMING = { 33: { end: 46 }, 34: { hit: 17 }, 35: { hit: 18 },
+    37: { heal: 45, end: 46 }, 38: { hit: 19 }, 39: { hit: 19 } };
   const PET_ATTACK_ACTS = {
+    ...HD_TIMING,
     1: { sym: 6203, hit: 22 }, 2: { sym: 6207, hit: 19 }, 3: { sym: 6210, hit: 18 }, 4: { sym: 6216, hit: 16 },
     5: { sym: 6223, hit: 18 }, 6: { sym: 6224, hit: 27 }, 7: { sym: 6225, hit: 23 }, 8: { sym: 6233, hit: 25 },
     9: { sym: 6236, hit: 22 }, 10: { sym: 6241, hit: 19 }, 11: { sym: 6256, hit: 23 }, 12: { sym: 6261, hit: 21 },
@@ -707,6 +711,7 @@
     1: 11, 2: 12, 3: 13, 4: -1, 5: -1, 6: 16, 7: 17, 8: -1, 9: 18, 10: -1, 11: -1,
     12: 19, 13: 23, 14: 24, 15: 25, 16: -1, 17: -1, 18: 26, 19: 29, 20: 30,
     21: -1, 22: 32, 23: -1, 24: -1, 25: 35, 26: -1, 27: -1, 28: -1, 29: 39, 30: 40, 31: -1, 32: -1,
+    33: -1, 34: 1, 35: 1, 36: -1, 37: -1, 38: 1, 39: 1,
   };
   // 武器容器帧号必须与当前武器一致，不能停在默认第 1 帧。
   const MELEE_WEAPON_ART = { sym: 5734, frames: { 1: 1, 2: 2, 3: 3, 4: 4, 11: 5, 12: 6, 15: 7, 16: 8, 17: 9 } };
@@ -763,7 +768,7 @@
   function attackPlan(r) {
 
     if (r.action === 'pet') {
-      const id = Math.max(1, Math.min(32, Number(r.petId) || 0));
+      const id = Math.max(1, Math.min(39, Number(r.petId) || 0));
       return { frame: 29 + id, petId: id };
     }
     if (r.action === 'weapon') return { frame: RANGED.has(Number(r.id)) ? 3 : 2 };
@@ -802,7 +807,7 @@
   // ⚠ `r.fakeDie` 说的是"有人装了死"，装死的是 `r.fakeDieSide`（普通受击 = 挨打那位；
   function defensePlan(r, hasEquip, lvl, side) {
 
-    const fakeSide = r.fakeDieSide == null ? r.attacker : Number(r.fakeDieSide);
+    const fakeSide = r.fakeDieSide == null ? 1 - Number(r.attacker || 0) : Number(r.fakeDieSide);
     if (r.fakeDie && (side == null || Number(side) === Number(fakeSide))) {
       return { kind: 'skill', frame: defenseSkillFrame(6, lvl) };
     }
@@ -897,36 +902,38 @@
   //       武技 12 野球拳 yeqiuPunch / 13 师父驾到 / 14 小宇宙爆发 / 15 通灵召唤 /
   //       17 来点松果 / 18 吸铁大法 / 23 幸运一击；蓄力（Think 帧 11）→ fthj。
   // 防御：装死 fakeDie、龟甲术 guijia、绝对防御 absDefense、闪避 runAround、受击 hit。
-  // 收尾：倒地 Die、结算 win / lose。音频池与音量在 js/sfx.js（window.SfSfx）。
+  // 收尾：倒地 Die、结算 win / lose。预解码与音量在 js/sfx.js（window.SfSfx）。
   const SKILL_SFX = {
     12: 'yeqiuPunch', 13: 'masterCome', 14: 'spiritOut', 15: 'tongling',
     17: 'eatNut', 18: 'magnetic', 23: 'luckyStrike',
   };
-  function sfx(key) {
+  function stopSounds() {
+    if (window.SfSfx && window.SfSfx.stopAll) window.SfSfx.stopAll();
+  }
+  function sfx(key, options) {
     if (!key) return;
-    try { if (window.SfSfx && typeof window.SfSfx.play === 'function') window.SfSfx.play(key); } catch (e) {}
+    try { if (window.SfSfx && typeof window.SfSfx.play === 'function') window.SfSfx.play(key, options); } catch (e) {}
   }
   function attackSfxKey(r) {
     if (!r) return '';
     if (r.action === 'rest') return r.preparingWeapon ? 'fthj' : '';
-    if (r.action === 'skill') return SKILL_SFX[Number(r.id)] || '';
+    // 色诱、征战 NPC 与幻兽没有独立起手录音。只给进攻动作配短促的破风声。
+    if (r.action === 'skill') return SKILL_SFX[Number(r.id)] || 'runAround';
+    if (r.action === 'pet') return Number(r.dmg) > 0 || r.dodge || r.shellAbsorb ? 'runAround' : '';
     if (r.action === 'weapon') return RANGED.has(Number(r.id)) ? 'throwWeapon' : 'weaponAttack';
     if (r.action === 'common' || r.action === 'attack') return 'normalAttack';
     return '';
   }
+  function startAttackSound(r) {
+    const key = attackSfxKey(r);
+    sfx(key, { attack: true, soft: key === 'runAround' });
+  }
   // 与 defensePlan 同一套判断：这一拍受击方（`side`）演的是哪一段。
   function defenseSfxKey(r, side) {
-    if (!r) return 'hit';
-    const fakeSide = r.fakeDieSide == null ? r.attacker : Number(r.fakeDieSide);
-    if (r.fakeDie && (side == null || Number(side) === Number(fakeSide))) return 'fakeDie';
-    if (r.action === 'pet') {
-      const pf = PET_DEFENSE_FRAME[Number(r.petId)];
-      return pf > 0 ? 'hit' : '';
-    }
-    if (r.dodge) return 'runAround';
-    if (r.guiJia) return 'guijia';
-    if (r.jueDui) return 'absDefense';
-    return 'hit';
+    const d = defensePlan(r, true, 1, side);
+    if (d.kind === 'dodge') return 'runAround';
+    if (d.kind === 'skill') return ['','fakeDie','guijia','absDefense'][d.frame];
+    return d.kind === 'hit' || r.dmg > 0 || r.shellAbsorb > 0 ? 'hit' : '';
   }
 
   const backHook = (acts, hooks, key) => {
@@ -1758,10 +1765,16 @@
           const inner = sel.byName('defense') || onlyChildClip(sel);
           if (inner) {
             const acts = DEFENSE_ACTS[hitFrame];
+            // 色诱成功的连续掌击跟随受击动画帧，倍速和跳帧都不依赖墙钟。
+            let nextSlap = hitFrame === 9 ? 4 : Infinity;
             let backed = false;
             await playClip(inner, {
               deep: true,
               onFrame: (n) => {
+                if (n >= nextSlap) {
+                  sfx('hit', { soft: true });
+                  nextSlap = nextSlap === 4 ? 6 : Infinity;
+                }
                 if (acts && acts.back && n >= acts.back) { backed = true; if (h.back) h.back(); }
               },
             });
@@ -2044,11 +2057,22 @@
     '2898','2687','2809','2947','2828','2854','2442','2972','2744','2634','2721','2710',
     '2518','2926','2841','2456','2578','2621','2781','2432','2907','2796','2689','2542'];
 
+  const HD_PET_PATH = 'images/ssfight/hd-pets/';
   const DEFENDER_PET_DX = -12;
+  function mountHdPortrait(slot, id) {
+    if (!slot || !slot.attachFramedImage || !(id >= 33 && id <= 39)) return null;
+    return slot.attachFramedImage('2015', HD_PET_PATH + id + '-head.svg',
+      { x: 1, y: 1, width: 43, height: 43, class: 'hd-pet-head' });
+  }
   function mountPetSlot(slot, pet, dx) {
     if (!slot || !slot.attachChild) return;
     if (slot.setExtraTransform) slot.setExtraTransform(dx ? 'translate(' + dx + ',0)' : '');
     try { if (slot.detachAll) slot.detachAll(); } catch (e) {}
+    const portrait = mountHdPortrait(slot, pet.id);
+    if (portrait) {
+      portrait.setAttribute('transform', 'scale(1.4) translate(-0.1 -2.2)');
+      return;
+    }
     const id = HUD_PET_SYMBOLS[Number(pet.id) - 1];
     let clip = null;
     try { if (id) clip = slot.attachChild(id, 1, 'summonsImgMc'); } catch (e) { clip = null; }
@@ -2280,7 +2304,10 @@
           balls.push(clip);
           play(clip, 2);
         }
-        if (share > 0) floatNumber(side, share, r.crit ? 'berserk' : 'hit');
+        if (share > 0) {
+          floatNumber(side, share, r.crit ? 'berserk' : 'hit');
+          sfx('hit', { soft: true });
+        }
       }, i * 100);
       if (rec.timers) rec.timers.push(timer);
     }
@@ -2296,6 +2323,7 @@
   function clean() {
     const rec = live;
     if (!rec) return;
+    if (!rec.finished) stopSounds();
     const onCancel = !rec.finished && rec.o && typeof rec.o.onCancel === 'function' ? rec.o.onCancel : null;
     rec.finished = true;
     if (rec.o && rec.o.claimChest) {
@@ -2343,6 +2371,8 @@
     if (!s || !window.SfRender) throw new Error('SfFight 需要 State 与 SfRender');
     if (live && live.controller) live.controller.cancel();
     clean();
+    stopSounds();
+    if (window.SfSfx && window.SfSfx.prepare) window.SfSfx.prepare();
     const mine = ++seq;
     const ui = document.getElementById('ui');
     if (!ui) throw new Error('SfFight 找不到 #ui');
@@ -2499,6 +2529,13 @@
     }
     if (Array.isArray(result.startShell) && result.startShell.length === 2) rec.shields = result.startShell.map((v) => Math.max(0, Math.round(Number(v) || 0)));
     rec.rounds = Array.isArray(result.rounds) ? result.rounds : [];
+    rec.hdPets = new Map();
+    for (const r of rec.rounds) {
+      const id = Number(r && r.petId);
+      if (r && r.action === 'pet' && HD_TIMING[id] && !rec.hdPets.has(id)) {
+        rec.hdPets.set(id, loadHdPet(id));
+      }
+    }
     // 预取失败不能挡住战斗；真到整蛊那一拍会再试一次。
     if (rec.rounds.some((r) => r && r.petSeal)) { try { await waitSealIcons(1000, rec.skipSignal); } catch (e) {} }
 
@@ -2609,6 +2646,7 @@
       skip(byButton) {
         if (rec.settling || rec.skipped || rec.stopped) return;
         rec.skipped = true;
+        stopSounds();
         rec.skippedByButton = !!byButton;
 
         if (rec.countdown) {
@@ -2823,6 +2861,107 @@
     if (rec.hud) refreshBlood(rec.hud);
   }
 
+  async function loadHdPet(id) {
+    const prefix = HD_PET_PATH + id;
+    try {
+      const [data, source] = await Promise.all([
+        fetch(prefix + '.json').then(r => r.json()),
+        fetch(prefix + '-battle.svg').then(r => r.text()),
+      ]);
+      const svg = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+      if (svg.localName !== 'svg' || !svg.querySelector('defs')) throw new Error('invalid SVG');
+      return { svg: document.importNode(svg, true), frames: data.frames };
+    } catch (e) {
+      if (window.__errs) window.__errs.push('HD pet ' + id + ': ' + e.message);
+      return null;
+    }
+  }
+  async function playHdPet(rec, r, hooks, aborted) {
+    const id = Number(r.petId), timing = HD_TIMING[id];
+    const asset = await Promise.race([rec.hdPets.get(id), wait(900), rec.skipSignal]);
+    if (aborted()) return;
+    if (!asset || !asset.frames) {
+      if (timing.hit) hooks.hit();
+      if (timing.heal) hooks.heal();
+      return;
+    }
+    const svg = asset.svg;
+    svg.setAttribute('class', 'sf-hd-pet');
+    svg.dataset.pet = id;
+    // 舞台内使用相同坐标系，跟随缩放，保留血条、跳过和飘字的层级。
+    svg.style.pointerEvents = 'none';
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', '100%');
+    const layer = document.createElementNS(svg.namespaceURI, 'g');
+    if (Number(r.attacker) === 1) layer.setAttribute('transform', 'translate(1170 0) scale(-1 1)');
+    svg.appendChild(layer);
+    const hud = rec.hud && rec.hud.g;
+    // 原舞台的 blood 排在动态挂载的两名角色之前。出击时把 HUD 临时提到
+    // 最上面，否则直接插在 blood 前面会让角色挡住幻兽的脸和出手动作。
+    const stage = (hud && hud.parentNode) || rec.view.g;
+    const next = hud && hud.nextSibling;
+    stage.appendChild(svg);
+    if (hud && hud.parentNode === stage) stage.appendChild(hud);
+    // 复用每个深度的实例，只有元件切换时才更新引用。
+    const slots = [];
+    let active = 0;
+    function pose(row) {
+      let depth = 0;
+      for (let i = 0; i < row.length; i += 8, depth++) {
+        let node = slots[depth];
+        if (!node) {
+          node = document.createElementNS(svg.namespaceURI, 'use');
+          slots.push(node);
+          layer.appendChild(node);
+        }
+        if (depth >= active) node.removeAttribute('display');
+        const label = row[i];
+        if (node.__part !== label) {
+          node.__part = label;
+          node.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#pet' + id + '-p' + label);
+        }
+        node.setAttribute('opacity', row[i+1]/1000);
+        node.setAttribute('transform', 'matrix(' + [row[i+2]/1000, row[i+3]/1000, row[i+4]/1000,
+          row[i+5]/1000, row[i+6]/10, row[i+7]/10].join(' ') + ')');
+      }
+      for (let i = depth; i < active; i++) slots[i].setAttribute('display', 'none');
+      active = depth;
+    }
+    const lastFrame = Math.max(0, asset.frames.length - 1);
+    const end = Math.min(timing.end || asset.frames.length, asset.frames.length);
+    const hitAt = timing.hit == null ? Infinity : Math.min(timing.hit, lastFrame);
+    const healAt = timing.heal == null ? Infinity : Math.min(timing.heal, lastFrame);
+    let elapsed = 0, prev = timeNow(), frame = -1;
+    try {
+      await new Promise((resolve, reject) => {
+        let task;
+        const finish = () => { caf(task); rec.sleepers.delete(finish); resolve(); };
+        rec.sleepers.add(finish);
+        const draw = now => {
+          if (aborted() || rec !== live) return finish();
+          try {
+            elapsed += Math.min(120, Math.max(0, now - prev)) * rec.speed;
+            prev = now;
+            const n = Math.floor(elapsed / 50);
+            if (n !== frame) {
+              if (frame < hitAt && n >= hitAt) hooks.hit();
+              if (frame < healAt && n >= healAt) hooks.heal();
+              if (n >= end) return finish();
+              frame = n;
+              pose(asset.frames[n] || []);
+            }
+            task = raf(draw);
+          } catch (e) { rec.sleepers.delete(finish); reject(e); }
+        };
+        draw(prev);
+      });
+    } finally {
+      layer.remove();
+      svg.remove();
+      if (hud && hud.parentNode === stage && next && next.parentNode === stage) stage.insertBefore(hud, next);
+    }
+  }
+
   async function playRound(rec, r, aborted) {
     if (!r) return;
     rec.curRound = r;
@@ -2850,7 +2989,7 @@
 
         const who = rec.fighters[att];
         if (who) {
-          sfx(attackSfxKey(r));
+          startAttackSound(r);
           await who.attack(r, {});
           if (aborted()) return;
         }
@@ -2901,6 +3040,7 @@
     const reactToHit = () => {
       if (rec.hps[def] <= 0 && !r.fakeDie && !defender.isDead()) {
         if (canBack) back = wait(500).then(() => (aborted() || attacker.isDead() ? null : attacker.comeBack(0)));
+        if (!clubTick) sfx('hit');
         sfx('Die');
         return defender.dead(0);
       }
@@ -2945,7 +3085,9 @@
         });
       }
       // 致死或装死的动作由首跳触发，必须在第二次飘字之后起手。
-      defend = clubTickReady && (fakeSide === def || hpAfterClubTick <= 0)
+      const delayed = clubTickReady && (fakeSide === def || hpAfterClubTick <= 0);
+      if (delayed) sfx('hit');
+      defend = delayed
         ? clubTickReady.then(() => { if (!aborted()) return reactToHit(); })
         : reactToHit();
       defender.specialEffect();
@@ -2959,8 +3101,12 @@
       if (rec.hud) refreshBlood(rec.hud);
     };
 
-    sfx(attackSfxKey(r));
-    await attacker.attack(r, { heal: onHeal, hit: () => impact('hook') });
+    startAttackSound(r);
+    const hooks = { heal: onHeal, hit: () => impact('hook') };
+    if (r.action === 'pet' && HD_TIMING[r.petId]) {
+      attacker.lastAttack = { ...attackPlan(r), action: 'pet', id: 0, petSkillId: Number(r.petSkillId) || 0 };
+      await playHdPet(rec, r, hooks, aborted);
+    } else await attacker.attack(r, hooks);
 
     if (!hit && !aborted()) {
       if (acts.hit) impact('fallback');
@@ -3018,11 +3164,16 @@
       applyHp(rec, r);
 
       const shown = (Number(r.counterDmg) || 0) + (Number(r.counterAbsorb) || 0);
+      if (r.counterBlocked === '绝对防御') sfx('absDefense');
+      else if (r.counterBlocked === '龟甲术') sfx('guijia');
+      else if (shown || r.counterBlocked || r.counterRebound) sfx('hit');
       if (shown) floatNumber(att, shown, 'back');
       if (r.counterRebound) floatNumber(def, r.counterRebound, 'back');
       if (rec.hud) refreshBlood(rec.hud);
       startReaction();
     };
+    if (aborted()) return;
+    sfx('runAround', { attack: true, soft: true });
     await defender.attackBack({ hit: settle });
     settle();
     if (reaction) await reaction;
@@ -3708,7 +3859,7 @@
     preloadCore,
     prefetchMatch,
 
-    _petAttackFrame: (petId) => 29 + Math.max(1, Math.min(32, Number(petId) || 1)),
+    _petAttackFrame: (petId) => attackPlan({ action: 'pet', petId }).frame,
     _petDefenseFrame: (petId) => PET_DEFENSE_FRAME[Number(petId)] || -1,
     _defenseKind: (r, hasEquip, lvl, side) => defensePlan(r, hasEquip, lvl, side).kind,
 
@@ -3735,6 +3886,7 @@
     _effectStatu: (r) => effectStatu(r),
     WEAPON_ART: Object.freeze({ melee: MELEE_WEAPON_ART, ranged: THROW_WEAPON_ART, size: WEAPON_SIZE_FRAMES }),
 
+    mountHdPortrait,
     PET_FRAMES: Object.freeze({
       attack: PET_ATTACK_ACTS, defense: PET_DEFENSE_FRAME, art: Object.freeze(HUD_PET_SYMBOLS.slice()), slot: '3414',
     }),

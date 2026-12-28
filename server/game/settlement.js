@@ -187,6 +187,21 @@ function weekResetScore(score, weeks) {
 }
 
 const TOP_PER_DIVISION = 10;
+// 周报隐藏名单：只隐藏战斗、抽奖、无尽塔等板块；天梯榜与等级排行榜正常显示。
+const REPORT_HIDDEN_ACCOUNTS = Object.freeze([431]);
+const REPORT_HIDDEN_NAMES = Object.freeze(['超级仙鹤大侠']);
+function reportExclude(accountColumn) {
+  const clauses = [], params = [];
+  if (REPORT_HIDDEN_ACCOUNTS.length) {
+    clauses.push(accountColumn + ' NOT IN (' + REPORT_HIDDEN_ACCOUNTS.map(() => '?').join(',') + ')');
+    params.push(...REPORT_HIDDEN_ACCOUNTS);
+  }
+  if (REPORT_HIDDEN_NAMES.length) {
+    clauses.push('a.name NOT IN (' + REPORT_HIDDEN_NAMES.map(() => '?').join(',') + ')');
+    params.push(...REPORT_HIDDEN_NAMES);
+  }
+  return { sql: clauses.join(' AND '), params };
+}
 // 周报胜率榜的最少场次：避免 1 胜 0 负或几十场的小样本占据前三。
 const WEEK_RATE_MIN_BATTLES = 100;
 
@@ -325,6 +340,7 @@ function weekPlayerBoard(week) {
 function weekBattleBoard(week) {
   const end = weekEndKey(week);
   const hidden = visibility.hiddenFilter('x.account_id', {});
+  const excluded = reportExclude('x.account_id');
   const rows = db.all(
     `SELECT x.account_id, x.battles, x.wins, a.name, sv.level
        FROM (
@@ -340,8 +356,9 @@ function weekBattleBoard(week) {
       WHERE a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = x.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = x.account_id)
-        AND ${hidden.sql}`,
-    String(week), end, ...hidden.params
+        AND ${hidden.sql}
+        AND ${excluded.sql}`,
+    String(week), end, ...hidden.params, ...excluded.params
   );
   const players = rows.map((row) => {
     const battles = Math.max(0, Number(row.battles) || 0);
@@ -363,6 +380,7 @@ function weekBattleBoard(week) {
 function weekLotteryBoard(week) {
   const end = weekEndKey(week);
   const hidden = visibility.hiddenFilter('d.account_id', {});
+  const excluded = reportExclude('d.account_id');
   return db.all(
     `SELECT d.account_id, SUM(d.count) AS draws, a.name, sv.level
        FROM daily_counts d
@@ -373,11 +391,12 @@ function weekLotteryBoard(week) {
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = d.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts v WHERE v.account_id = d.account_id)
         AND ${hidden.sql}
+        AND ${excluded.sql}
       GROUP BY d.account_id
       HAVING SUM(d.count) > 0
       ORDER BY draws DESC, d.account_id ASC
       LIMIT 3`,
-    String(week), end, ...hidden.params
+    String(week), end, ...hidden.params, ...excluded.params
   ).map((row, i) => ({
     rank: i + 1, accountId: Number(row.account_id), name: String(row.name),
     level: Math.max(1, Number(row.level) || 1), draws: Math.max(0, Number(row.draws) || 0),
@@ -388,6 +407,7 @@ function weekLotteryBoard(week) {
 // 对局过程只在本机，服务端能看到的只有结算提交的层数；`towerWeek.runs` 只留最近 32 局。
 function weekTowerBoard() {
   const hidden = visibility.hiddenFilter('s.account_id', {});
+  const excluded = reportExclude('s.account_id');
   const rows = db.all(
     `SELECT s.account_id, s.level, s.updated_at, s.payload, a.name, tb.best_layer AS stored_best
        FROM saves s
@@ -397,8 +417,9 @@ function weekTowerBoard() {
         AND a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = s.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = s.account_id)
-        AND ${hidden.sql}`,
-    ...hidden.params
+        AND ${hidden.sql}
+        AND ${excluded.sql}`,
+    ...hidden.params, ...excluded.params
   );
   const players = [];
   for (const row of rows) {
@@ -435,6 +456,7 @@ function towerBestTop10() {
 // 对局由客户端结算，服务端只保证去重和按收到的周统计，数值不可独立复算。
 function towerWeekBoards(week) {
   const hidden = visibility.hiddenFilter('r.account_id', {});
+  const excluded = reportExclude('r.account_id');
   const rows = db.all(
     `SELECT r.*, s.level, s.payload, a.name FROM tower_run_results r
        JOIN saves s ON s.account_id = r.account_id AND s.mode = 'classic'
@@ -442,8 +464,9 @@ function towerWeekBoards(week) {
       WHERE r.week = ? AND a.banned = 0
         AND NOT EXISTS (SELECT 1 FROM simulated_accounts sa WHERE sa.account_id = r.account_id)
         AND NOT EXISTS (SELECT 1 FROM dev_accounts d WHERE d.account_id = r.account_id)
-        AND ${hidden.sql}`,
-    String(week), ...hidden.params
+        AND ${hidden.sql}
+        AND ${excluded.sql}`,
+    String(week), ...hidden.params, ...excluded.params
   );
   const players = new Map();
   const minLayer = Math.max(0, Number(config.towerReportMinLayer) || 0);
