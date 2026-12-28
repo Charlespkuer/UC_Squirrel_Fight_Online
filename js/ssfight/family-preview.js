@@ -85,8 +85,8 @@
     const s=state, f=s.family;
     s.pending=s.pending.filter(v=>Date.now()-v.created<21600000);
     const events=event();
-    const list=families.filter(v=>v.id!==f?.id);
-    if(f) list.push({...f,leader:s.members.find(m=>m.role===0)?.name,count:s.members.length});
+    const list=families.filter(v=>v.id!==(f&&f.id));
+    if(f) list.push({...f,leader:(s.members.find(m=>m.role===0)||{}).name,count:s.members.length});
     const found=list.filter(v=>!search||v.name.includes(search)||String(v.id)===search).sort((a,b)=>b.fame-a.fame);
     return {...s,event:events,members:[...s.members].sort((a,b)=>a.role-b.role),list:found.slice(page*4,page*4+4),more:found.length>page*4+4,page};
   }

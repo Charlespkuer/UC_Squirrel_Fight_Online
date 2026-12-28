@@ -102,7 +102,7 @@
     const index=(Math.floor(cal.midnight/day)*4+slot)%6;
     const max=300+90*level;
     const old=w.bosses[id];
-    const boss=old?.slot===slot?old:{slot,id:184+index,name:bosses[index%3],hp:max,max,
+    const boss=(old&&old.slot===slot)?old:{slot,id:184+index,name:bosses[index%3],hp:max,max,
       end:cal.midnight+(slot+1)*360*minute,hits:{}};
     const season=w.seasons[cal.month] ||= {entries:[],pool:[],votes:{},history:[],round:0,champion:0};
     const joined=season.entries.some(t=>t.id===id);
@@ -166,7 +166,7 @@
         season.votes[me]={target,time:now,claimed:false};
         break;
       case 'prize':{
-        const s=Object.hasOwn(w.seasons,target)&&w.seasons[target], v=s?.votes?.[me];
+        const s=Object.hasOwn(w.seasons,target)&&w.seasons[target], v=(s&&s.votes)?s.votes[me]:undefined;
         check(v&&s.champion===v.target&&!v.claimed,'没有可领取的竞猜奖励');
         c.gold(200);v.claimed=true;message='已领取 200 金松果';
         break;
@@ -187,7 +187,7 @@
       .map(d=>({id:d.id,name:d.name,level:d.level,count:d.team.length,end:d.end}));
     return {now,cal,message,boss:{id:boss.id,name:boss.name,hp:boss.hp,max:boss.max,end:boss.end,damage:boss.hits[me]||0},
       convoy:info(w.convoys[id]),raid:info(w.raids[id]),targets,reward:reward(level),logs:w.logs[id]||[],
-      arena:{month:cal.month,joined:season.entries.some(t=>t.id===id),round:season.round,champion:season.pool.find(t=>t.id===season.champion)?.name,
+      arena:{month:cal.month,joined:season.entries.some(t=>t.id===id),round:season.round,champion:(season.pool.find(t=>t.id===season.champion)||{}).name,
         candidates:season.pool.map(t=>({id:t.id,name:t.name})),voted:!!season.votes[me],votes,history},
       spar:team.map(t=>({id:t.id,left:2-(w.spar[me+'-'+t.id]||0)}))};
   }

@@ -2320,7 +2320,8 @@
       if (hall && pill) {
         view.familyClips = {mc2: hall, button7: pill};
         // Leave a gutter between the altar-sized sign and the statue's plinth.
-        home.byName('mc3')?.setExtraTransform('translate(-20 0)');
+        const mc3 = home.byName('mc3');
+        if (mc3) mc3.setExtraTransform('translate(-20 0)');
         pill.setExtraTransform('translate(155.63 172.25) scale(.8272 .88)');
         const buttons = ['button6','button8','button9','button10'];
         buttons.forEach((name, i) => {

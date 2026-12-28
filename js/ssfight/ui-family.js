@@ -7,9 +7,9 @@
   const previewing=()=>{
     const localHost=/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
     const localOptIn=localHost && /[?&]family_api=1(?:&|$)/.test(location.search);
-    return !(window.__SSDZ_FAMILY_API__===true || localOptIn) || !window.Online?.ready;
+    return !(window.__SSDZ_FAMILY_API__===true || localOptIn) || !(window.Online&&window.Online.ready);
   };
-  const localLevel=()=>previewing() ? SfFamilyPreview.view().family?.level||0 : 0;
+  const localLevel=()=>previewing() ? ((SfFamilyPreview.view().family||{}).level||0) : 0;
   function mount(view, wire, back, toast) {
     let local=previewing();
     let data, layer, busy=false, closed=false, page=0, search='', listPage=0, draft='';
@@ -84,7 +84,7 @@
         e.stopPropagation();
         if(e.key==='Enter'&&!e.isComposing) {
           const action=id==='chat'?'send':id==='search'?'search':'submit';
-          view.g.querySelector('[data-family="'+action+'"]')?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+          const btn=view.g.querySelector('[data-family="'+action+'"]'); if(btn) btn.dispatchEvent(new MouseEvent('click',{bubbles:true}));
         }
       });
       fo.appendChild(input);
@@ -93,7 +93,7 @@
     function frame(key,title=titles[key]) {
       clearInterval(clock);
       view.detachAll();
-      view.g.querySelector('[data-count]')?.remove();
+      const cnt=view.g.querySelector('[data-count]'); if(cnt) cnt.remove();
       if(layer) layer.remove();
       layer=svg('g',{'data-family-page':key},view.getContentHost());
       if(!SfFamilyType.draw(layer,title,160,16,15,108)) label(160,22,title,16,108,'white',true);
@@ -110,7 +110,7 @@
         tab.addEventListener('pointerenter',()=>pill.setAttribute('fill','#b25f18'));
         tab.addEventListener('pointerleave',()=>pill.setAttribute('fill','#8d4814'));
       }
-      if(data?.family) label(local?57:12,19,'贡献 '+data.points,9,local?53:81);
+      if(data&&data.family) label(local?57:12,19,'贡献 '+data.points,9,local?53:81);
     }
     function home() { show('home'); }
     const exit=['back','返回',home], village=['village','回村庄',back];
@@ -128,7 +128,7 @@
       };
       label(160,52,'选择身份或大殿等级，重新载入示例',11,282,brown,true);
       ['未入族','族长','副族长','护法','族员'].forEach((name,i)=>
-        button('demoRole'+i,name,13+59*i,61,56,22,()=>apply(i-1,data.family?.level||8)));
+        button('demoRole'+i,name,13+59*i,61,56,22,()=>apply(i-1,(data.family||{}).level||8)));
       [1,3,5,7,10].forEach((level,i)=>
         button('demoLevel'+level,'Lv'+level,13+59*i,96,56,22,()=>apply(data.family?data.role:0,level)));
       label(160,139,'仅在本次打开游戏时保留，不影响账号和背包',10,282,green,true);
@@ -148,7 +148,7 @@
               if(result.accepted||result.already) await Online.syncState();
               message=result.accepted?'已成功添加好友':result.already?'已经是好友':'已发送好友申请';
             } else {
-              const result=await Online.post('/api/family',{op,rev:0,familyId:data.family?.id,...args},{idem:true,preserveMirror:true});
+              const result=await Online.post('/api/family',{op,rev:0,familyId:(data.family&&data.family.id),...args},{idem:true,preserveMirror:true});
               message=result.message;
             }
           } catch(e) {
@@ -164,7 +164,7 @@
         data=next; received=Date.now();
         if(!data.family && !['browse','pending'].includes(key)) key='browse';
         const keepPage=['buy','quest','accept','reject','cancel'].includes(op);
-        show(key,keepPage ? Math.min(page,Math.max(0,Math.ceil((data[key]?.length||0)/4)-1)) : 0);
+        show(key,keepPage ? Math.min(page,Math.max(0,Math.ceil(((data[key]||[]).length)/4)-1)) : 0);
         if(message&&op!=='defend'&&op!=='spar') toast(message);
         if(op==='buy') toast((local?'预览兑换成功 · ':'兑换成功 · ')+data.goods[args.target].name);
       } catch(e) {
@@ -227,7 +227,7 @@
         button('role'+i,i?'任命'+r:'转让族长',25+column++*95,112,80,27,()=>
           confirm('确定将 '+row.name+' 任命为'+r+'？',()=>refresh('members','role',{target:row.id,role:i}),()=>manage(row)));
       });
-      const left=data.event?.spar.find(m=>m.id===row.id)?.left;
+      const left=((data.event&&data.event.spar.find(m=>m.id===row.id))||{}).left;
       if(left!=null) label(160,data.role?119:154,'今日还可与该成员切磋 '+left+' 次',10,256,green,true);
       const actions=[];
       if(!data.role) actions.push(['kick','移出家族',()=>confirm('确定移出 '+row.name+'？',()=>refresh('members','kick',{target:row.id}),()=>manage(row))]);
@@ -406,7 +406,7 @@
       }
       const tab=key==='news'||key==='defReports'||key==='attReports';
       const roster=key==='guardTeam'||key==='raidTeam';
-      const lists={guardTeam:e.convoy?.team,raidTeam:e.raid?.team,targets:e.targets,vote:a.candidates,votes:a.votes,history:a.history,
+      const lists={guardTeam:(e.convoy||{}).team,raidTeam:(e.raid||{}).team,targets:e.targets,vote:a.candidates,votes:a.votes,history:a.history,
         news:e.logs.filter(l=>['convoy','guard','rob'].includes(l.type)),
         defReports:e.logs.filter(l=>['convoy','guard'].includes(l.type)),attReports:e.logs.filter(l=>l.type==='rob')};
       const rows=lists[key]||e.logs;
@@ -445,7 +445,7 @@
           label(20,y+18,row.name,11,140);
           const paused=cal.dom>=3&&cal.minutes>=720&&cal.minutes<780;
           if(a.champion||a.voted||paused)
-            label(232,y+18,a.champion?'已结束':a.voted?(a.votes[0]?.target===row.id?'已投票':'本期已投'):'比赛中',10,64,green,true);
+            label(232,y+18,a.champion?'已结束':a.voted?((a.votes[0]||{}).target===row.id?'已投票':'本期已投'):'比赛中',10,64,green,true);
           else act('vote','投票',()=>confirm('本期仅限一票，支持 '+row.name+'？',()=>refresh('votes','vote',{target:row.id}),()=>show(key,p)));
         }else if(key==='votes'){
           label(20,y+18,stamp(row.time)+'　'+row.name+'　'+row.result,10,220);
@@ -484,9 +484,9 @@
         }
         const y=create?106:83;
         SfFamilyType.draw(layer,'公告',30,y+10,11,25,null,brown);
-        const notice=field('notice',53,y,245,30,f?.notice,'最多 30 个字');
+        const notice=field('notice',53,y,245,30,f&&f.notice,'最多 30 个字');
         label(160,y+38,create?(local?'预览创建不会扣除金松果':'名称最多 6 个字，公告最多 30 个字'):'全体族员和查找家族的玩家均可看到公告',9,280,green,true);
-        return nav(['submit',create?'确认创建':'保存',()=>refresh('home',key,{name:name?.(),notice:notice()})],exit);
+        return nav(['submit',create?'确认创建':'保存',()=>refresh('home',key,{name:typeof name==='function'?name():undefined,notice:notice()})],exit);
       }
       if(key==='find') {
         label(160,70,'按家族名称或编号查找',12,280,red,true);
@@ -591,7 +591,7 @@
     return ()=>{
       closed=true;
       clearInterval(clock);
-      SfRender.queueExtraRelease?.('tags-family-boss.json',800);
+      if(SfRender.queueExtraRelease) SfRender.queueExtraRelease('tags-family-boss.json',800);
     };
   }
   window.SfFamily={mount,previewing,localLevel};
