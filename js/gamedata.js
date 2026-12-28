@@ -336,7 +336,7 @@
     8: { serie: '诅咒', kind: 'seal', base: 9.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
     9: { serie: '破坏', kind: 'nextCrit', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true },
     10: { serie: '神圣', kind: 'cleanse', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, hpBelow: 0.5 },
-    12: { serie: '诅咒', kind: 'petPoison', base: 26, step: 1, percent: false, trigger: 30, maxTimes: 1, onAction: true },
+    12: { serie: '诅咒', kind: 'petPoison', base: 26, step: 1, percent: false, trigger: 30, maxTimes: 1, onAction: true, duplicateOnce: true },
     11: { serie: '诅咒', kind: 'dotPlus', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, duplicateOnce: true },
   };
   const PET_SKILLS = {

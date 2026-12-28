@@ -368,6 +368,7 @@
       button('全面屏', 'fullscreen', st.fullscreen ? '开' : '关', st.fullscreen) +
       button('状态栏', 'statusbar', st.hideStatusBar !== false ? '隐藏' : '显示', st.hideStatusBar !== false) +
       button('后台运行', 'background-run', st.backgroundRun === true ? '开' : '关', st.backgroundRun === true) +
+      button('音效', 'sfx', Main.isSfxEnabled() ? '全音效' : '仅背景音乐', Main.isSfxEnabled()) +
       (renderBridge ? button('画面兼容', 'render-compat', Main.isRenderCompat() ? '开' : '关', Main.isRenderCompat()) : '') +
       (clientDownload ? button('下载客户端', 'client-download', clientDownload.shortLabel()) : '') + '</div>' +
       '<section class="online-account-panel"><div class="online-account-heading"><h3 class="classic-section-title">联机账号</h3><b>' + esc(account.name || State.state().name) +
@@ -416,6 +417,7 @@
     bind('fullscreen', () => { Main.setFullscreen(!st.fullscreen); settingsPage(); });
     bind('statusbar', () => { Main.setHideStatusBar(st.hideStatusBar === false); settingsPage(); });
     bind('background-run', () => { Main.setBackgroundRun(st.backgroundRun !== true); settingsPage(); });
+    bind('sfx', () => { Main.setSfxEnabled(!Main.isSfxEnabled()); settingsPage(); });
     if (renderBridge) bind('render-compat', () => {
       const on = !Main.isRenderCompat();
       Main.setRenderCompat(on);

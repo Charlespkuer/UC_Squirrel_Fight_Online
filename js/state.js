@@ -665,6 +665,7 @@
 
       showSkip: st.showSkip !== false,
       backgroundRun: st.backgroundRun === true,
+      sfxEnabled: st.sfxEnabled !== false,
       uiMode: UIMODE_KEYS.includes(String(st.uiMode)) ? String(st.uiMode) : 'classic',
     };
   }
@@ -1166,6 +1167,23 @@
   // （MainMovie.as:1362）。随机敌人在此之前不能带幻兽。
   const PET_UNLOCK_LEVEL = 25;
   const petNextExp = (level) => Math.max(100, Math.round(100 * Math.max(1, Number(level) || 1)));
+  // 幻兽喂养（用户口径，沿用旧公式的固定 +50 与最多 3 只食材）：
+  // 等级经验 = 25 × 等级 × (等级 + 1)，星级经验 1–4 星 = 100 / 200 / 500 / 1000（5 星备用 2000）。
+  const PET_FEED_BASE_EXP = 50;
+  const PET_FEED_STAR_EXP = { 1: 100, 2: 200, 3: 500, 4: 1000, 5: 2000 };
+  function petFeedOffer(pet) {
+    ensurePetTables();
+    if (!pet) return 0;
+    const level = Math.max(1, integer(pet.level, 1, 1));
+    const grade = Math.max(1, Math.min(5, integer(pet.grade, 1, 1)));
+    return 25 * level * (level + 1) + (PET_FEED_STAR_EXP[grade] || 0);
+  }
+  const petFeedTotal = (mats) => (Array.isArray(mats) && mats.length
+    ? mats.reduce((n, p) => n + petFeedOffer(p), 0) + PET_FEED_BASE_EXP : 0);
+  // 金松果 = floor(总经验 / 80) + 每只食材材料 10 金松果基础费用。
+  const PET_FEED_MATERIAL_GOLD = 10;
+  const petFeedCost = (exp, materialCount) => Math.floor(Math.max(0, Number(exp) || 0) / 80)
+    + Math.max(0, integer(materialCount, 0)) * PET_FEED_MATERIAL_GOLD;
   function buildingUnlockLevel(key) {
     return Number(BUILDING_UNLOCK_LEVEL[key]) || 0;
   }
@@ -1421,9 +1439,9 @@
     mats = [...new Map(mats.map((p) => [p.key, p])).values()].slice(0, 3);
     if (!mats.length) return { ok: false, msg: '没有可消耗的幻兽（出战队伍里的不能喂）' };
     if (target.level >= target.maxLevel) return { ok: false, msg: '这只幻兽已经满级了' };
-    const gold = mats.length * 20;
+    const gain = petFeedTotal(mats);
+    const gold = petFeedCost(gain, mats.length);
     if (integer(S.goldPoint, 0) < gold) return { ok: false, msg: '金松果不足（需要 ' + gold + ' 个）' };
-    const gain = mats.reduce((n, p) => n + p.grade * 100 + p.level * 30, 0) + 50;
     S.goldPoint = integer(S.goldPoint, 0) - gold;
     const removed = new Set(mats.map((p) => p.key));
     S.pets = (S.pets || []).filter((p) => !removed.has(p.key));
@@ -6621,7 +6639,7 @@
     building, buildingUnlocked, buildingTier, buildingUpInfo, upgradeBuilding,
     settleBuildings, buildingBuffClaimed, claimBuildingBuff, activeBuildingBuff,
     buildingDoubleRate, miracleRecord, normalizeFoeGears,
-    petLeadership, petCapacity, petCapacityError, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, grantPet, setPetTeam, feedPet, evolvePet, randomPetLoadout, PETS, PET_SKILLS,
+    petLeadership, petCapacity, petCapacityError, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, grantPet, setPetTeam, feedPet, petFeedOffer, petFeedTotal, petFeedCost, evolvePet, randomPetLoadout, PETS, PET_SKILLS,
     gearPart, gearPartQuality, gearIdsOf, gearSetOf, autoEnergyPotion,
     gearSetFamily, fusionFamilyInfo,
     apprenticeDailyExp, apprenticeDailyGold, apprenticeDailyTotal, apprenticeDailyStatus,

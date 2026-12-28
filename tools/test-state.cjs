@@ -2752,33 +2752,33 @@ test('每日任务「升级武器或技能」：升级失败也算尝试一次',
 test('音量/静音/分辨率/全面屏/状态栏/跳过显示/后台运行/界面模式写进存档并读得回来', () => {
   const g = game(), S = g.State, s = S.state();
   same(s.settings, { volume: 1, muted: false, resolution: 'auto', fullscreen: false, hideStatusBar: true,
-    showSkip: true, backgroundRun: false, uiMode: 'classic' });
+    showSkip: true, backgroundRun: false, sfxEnabled: true, uiMode: 'classic' });
   assert.equal(S.RESOLUTIONS.length, 6, '六档分辨率');
   assert.equal(S.UIMODES.length, 2, '两档界面模式');
   assert.equal(S.resolutionHeight('auto'), 0);
   assert.equal(S.resolutionHeight('1080'), 1080);
   assert.equal(S.resolutionHeight('4k'), 0, '认不出的档位当自动');
   S.setSettings({ volume: 0.35, muted: true, resolution: '900', fullscreen: true, hideStatusBar: false,
-    backgroundRun: true, uiMode: 'classic' });
+    backgroundRun: true, sfxEnabled: false, uiMode: 'classic' });
   same(S.settings(), { volume: 0.35, muted: true, resolution: '900', fullscreen: true, hideStatusBar: false,
-    showSkip: true, backgroundRun: true, uiMode: 'classic' });
+    showSkip: true, backgroundRun: true, sfxEnabled: false, uiMode: 'classic' });
   // 存档往返（浏览器存档模式下 save/load 走 localStorage）
   S.save(); S.load();
   same(S.state().settings, { volume: 0.35, muted: true, resolution: '900', fullscreen: true, hideStatusBar: false,
-    showSkip: true, backgroundRun: true, uiMode: 'classic' });
+    showSkip: true, backgroundRun: true, sfxEnabled: false, uiMode: 'classic' });
   // 坏值一律回落，不让坏档把画面或音量弄坏（界面模式认不出时按默认经典）
-  same(S.normalizeSettings({ volume: 'x', muted: 'yes', resolution: 42, fullscreen: 1, uiMode: 'neon' }),
+  same(S.normalizeSettings({ volume: 'x', muted: 'yes', resolution: 42, fullscreen: 1, sfxEnabled: 0, uiMode: 'neon' }),
     { volume: 1, muted: false, resolution: 'auto', fullscreen: false, hideStatusBar: true,
-      showSkip: true, backgroundRun: false, uiMode: 'classic' });
+      showSkip: true, backgroundRun: false, sfxEnabled: true, uiMode: 'classic' });
   same(S.normalizeSettings({ volume: 5 }), { volume: 1, muted: false, resolution: 'auto', fullscreen: false,
-    hideStatusBar: true, showSkip: true, backgroundRun: false, uiMode: 'classic' });
+    hideStatusBar: true, showSkip: true, backgroundRun: false, sfxEnabled: true, uiMode: 'classic' });
   same(S.normalizeSettings(null), { volume: 1, muted: false, resolution: 'auto', fullscreen: false,
-    hideStatusBar: true, showSkip: true, backgroundRun: false, uiMode: 'classic' });
+    hideStatusBar: true, showSkip: true, backgroundRun: false, sfxEnabled: true, uiMode: 'classic' });
   // 旧档（没有 settings 字段）读进来要有默认值
   const legacy = JSON.parse(JSON.stringify(s));
   delete legacy.settings;
   same(S.normalizeSettings(legacy.settings), { volume: 1, muted: false, resolution: 'auto', fullscreen: false,
-    hideStatusBar: true, showSkip: true, backgroundRun: false, uiMode: 'classic' });
+    hideStatusBar: true, showSkip: true, backgroundRun: false, sfxEnabled: true, uiMode: 'classic' });
 });
 
 test('跳过键：超级松鼠 10 级解锁、非 VIP 20 级；系统页开关可隐藏', () => {
@@ -3408,9 +3408,31 @@ test('幻兽濒死回血：带 3 只回光术一场只结算一次', () => {
   assert.ok(heals[0].healSelf > 0, '这一次要真的回血');
 });
 
+test('绝命毒师：带多只毒龙蛇 / 毒炎怪一场只触发一次', () => {
+  const g = game(), Sim = g.Sim, G = g.GData;
+  assert.equal(G.PETS.find((p) => p.id === 35).skillId, 12);
+  assert.equal(G.PETS.find((p) => p.id === 38).skillId, 12);
+  const base = { level: 50, hp: 30000, maxHp: 30000, power: 30, agility: 30, speed: 40, weapons: [], skills: [] };
+  for (const ids of [[35, 35, 35], [38, 38, 38], [35, 38, 35]]) {
+    let matched = 0;
+    for (let n = 0; n < 60; n++) {
+      const pets = ids.map((id) => ({ id, level: 10, skillId: 12 }));
+      const rows = Sim.simulate({ ...base, name: 'A', pets }, { ...base, name: 'B' }).rounds || [];
+      const casts = rows.filter((r) => r.action === 'pet' && Number(r.petSkillId) === 12);
+      assert.ok(casts.length <= 1, ids.join('+') + ' 一场只能触发一次绝命毒师，实际 ' + casts.length + ' 次');
+      if (casts.length === 1) {
+        matched++;
+        const dot = rows.filter((r) => r.action === 'dot' && r.petPoison);
+        assert.equal(dot.length, 4, '一次触发只跳 4 次毒伤');
+      }
+    }
+    assert.ok(matched > 0, ids.join('+') + ' 60 场里至少触发一次');
+  }
+});
+
 test('幻兽介绍：多只相同幻兽不会重复触发的效果要写明', () => {
   const G = game().GData;
-  for (const id of [2, 4, 6, 7, 11]) {
+  for (const id of [2, 4, 6, 7, 11, 12]) {
     assert.equal(G.PET_SKILL_RULES[id].duplicateOnce, true, id + ' 号技能应当标记为多只相同幻兽不重复触发');
     assert.equal(G.PET_SKILL_RULES[id].maxTimes, 1, id + ' 号技能应当是单局一次');
     assert.match(G.petSkillInfo(id, 1).remark, /携带多只相同幻兽时，单局不会重复触发/,
@@ -3562,6 +3584,49 @@ test('碎片合成遇到装备数据异常时不能吞材料：返回失败并�
     assert.equal(s.props[24], 10, '碎片不能扣');
     assert.equal(s.goldPoint, 100, '金松果不能扣');
   } finally { g.gearSetMap.each = oldEach; }
+});
+
+test('幻兽喂养：等级 25×L×(L+1)、星级 100/200/500/1000、固定 +50、金松果 floor(总经验/80)+材料数×10', () => {
+  const g = game(), S = g.State, s = S.state();
+  assert.equal(S.petFeedOffer({ level: 1, grade: 1 }), 150, '1级1星 = 50 + 100');
+  assert.equal(S.petFeedOffer({ level: 10, grade: 1 }), 2850, '10级1星 = 2750 + 100');
+  assert.equal(S.petFeedOffer({ level: 3, grade: 3 }), 800, '3级3星 = 300 + 500');
+  assert.equal(S.petFeedOffer({ level: 3, grade: 4 }), 1300, '3级4星 = 300 + 1000');
+  assert.equal(S.petFeedOffer({ level: 50, grade: 4 }), 64750, '50级4星 = 63750 + 1000');
+  assert.equal(S.petFeedTotal([{ level: 1, grade: 1 }]), 200, '单只材料再加固定 +50');
+  assert.equal(S.petFeedTotal([{ level: 1, grade: 1 }, { level: 2, grade: 2 }]), 550, '150 + 350 + 50');
+  assert.equal(S.petFeedCost(0), 0);
+  assert.equal(S.petFeedCost(550), 6);
+  assert.equal(S.petFeedCost(550, 2), 26, '经验费 6 + 每只材料基础费 2×10');
+  assert.equal(S.petFeedCost(850, 1), 20, '经验费 10 + 1×10');
+
+  const mk = (key, grade, level, maxLevel) => ({ key, id: 1, name: key, grade, maxLevel,
+    leadership: 5, skillId: 1, level, exp: 0, nextExp: 100 * level });
+  s.pets = [
+    mk('feedTarget', 1, 1, 10),
+    mk('foodA', 1, 1, 10),
+    mk('foodB', 2, 2, 20),
+    mk('foodHigh', 3, 3, 30),
+  ];
+  s.petsTeam = [];
+  s.goldPoint = 100;
+  const ok = S.feedPet('feedTarget', ['foodA', 'foodB']);
+  assert.equal(ok.ok, true, ok.msg);
+  assert.equal(ok.gained, 550, '1级1星 150 + 2级2星 350 + 固定 50');
+  assert.equal(ok.gold, 26, 'floor(550 / 80) + 2×10 材料基础费');
+  assert.equal(s.goldPoint, 74);
+  assert.equal(s.pets.some((p) => p.key === 'foodA' || p.key === 'foodB'), false, '选中的食材被消耗');
+  const target = S.petByKey('feedTarget');
+  assert.equal(target.level, 3, '550 经验按每级 100×等级 升到 3 级');
+  assert.equal(target.exp, 250);
+  assert.equal(target.nextExp, 300);
+
+  s.goldPoint = 19;
+  const poor = S.feedPet('feedTarget', ['foodHigh']);
+  assert.equal(poor.ok, false, '金松果不足拒绝喂养');
+  assert.ok(/金松果不足/.test(poor.msg) && /20/.test(poor.msg), '提示应给出费用 floor(850/80)+10=20');
+  assert.equal(S.petByKey('foodHigh').key, 'foodHigh', '失败不消耗食材');
+  assert.equal(s.goldPoint, 19, '失败不扣金松果');
 });
 
 let failed = 0;

@@ -1107,6 +1107,7 @@
       if (actor.petUsed[pet.slot]) continue;
       const rule = petRule(pet.skillId);
       if (!rule || !rule.onAction) continue;
+      if (rule.duplicateOnce && actor.petSkillUsed[pet.skillId]) continue;
       if (rule.hpBelow && actor.hp >= actor.maxHp * rule.hpBelow) continue;
       const value = petValue(pet.skillId, pet.level);
       if (rule.kind === 'healCut' && (target.petHealCut || target.healMul <= 0)) continue;
@@ -1126,6 +1127,7 @@
     const chosen = ready.length === 1 ? ready[0] : ready[Math.floor(Math.random() * ready.length)];
     const { pet, rule, value } = chosen;
     actor.petUsed[pet.slot] = true;
+    if (rule.duplicateOnce) actor.petSkillUsed[pet.skillId] = true;
     const r = petRoundBase(actor, pet, rule);
     if (rule.kind === 'damage') {
       petDirectDamage(actor, target, value, r);

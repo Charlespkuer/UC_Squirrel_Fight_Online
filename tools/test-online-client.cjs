@@ -109,9 +109,9 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../js/online.js'),'utf8'),mirror);
   const O=mirror.Online;
   await O.login('QA','local-test');
-  mirror.State.setSettings({volume:.4,muted:true,showSkip:false,backgroundRun:true,uiMode:'modern'});
+  mirror.State.setSettings({volume:.4,muted:true,showSkip:false,backgroundRun:true,sfxEnabled:false,uiMode:'modern'});
   await O.syncState();
-  assert.equal(save.settings.showSkip,false);assert.equal(save.settings.volume,.4);assert.equal(save.settings.backgroundRun,true);assert.equal(save.settings.uiMode,'classic');
+  assert.equal(save.settings.showSkip,false);assert.equal(save.settings.volume,.4);assert.equal(save.settings.backgroundRun,true);assert.equal(save.settings.sfxEnabled,false);assert.equal(save.settings.uiMode,'classic');
   await O.post('/api/battle',{rev:1});
   assert.equal(O.rev,3);assert.equal(save.goldPoint,17,'a lost battle reply can be recovered from its authoritative retry save');
   assert.equal(save.settings.showSkip,false);

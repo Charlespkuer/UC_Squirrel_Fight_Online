@@ -3417,6 +3417,9 @@ function checkVillageBuildings() {
     /function openFeed\(/.test(vil) && /function openEvolve\(/.test(vil) &&
     /frame: 8, title: '幻兽牧场 · 孵化'/.test(vil) && /frame: 5, title: '幻兽牧场 · 喂养'/.test(vil) &&
     /function wireBeastChoose\(/.test(vil) && /State\.feedPet\(pet\.key, feedDraft\)/.test(vil) &&
+    /function petFeedOffer\(/.test(st) && /const petFeedTotal =/.test(st) && /State\.petFeedTotal\(materials\)/.test(vil) && /State\.petFeedCost\(totalExp, materials\.length\)/.test(vil) &&
+    /将花费金松果：/.test(vil) && /将获得经验：/.test(vil) &&
+    /食材中有3级或以上召唤兽，你确定要吃掉它么？/.test(vil) && /openOriginalConfirm/.test(vil) &&
     /mountSymbol\(host, '4280'/.test(vil) && /ssfight-pet-art/.test(vil) && /ch \* 0\.16/.test(vil) &&
     /function layoutScale\(host\)/.test(vil) && /function hidePetLevel\(cell\)/.test(vil) &&
     /function preparePetPage\(view, names\)/.test(vil) && /function hideAllPetLevels\(host\)/.test(vil) &&

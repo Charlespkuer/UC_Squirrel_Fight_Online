@@ -82,5 +82,22 @@ module.exports = async function checkAudio({ send, evaluate, waitFor }) {
   await evaluate('cues.length=0; ctrl.skip(true); true');
   await waitFor('window.done', 25000, 'skip');
   assert.deepEqual(await evaluate('cues.map(x=>x.key)'), ['win']);
+  const gated = await evaluate(`(async () => {
+    SfSfx.stopAll(); cues.length = 0;
+    Main.setSfxEnabled(false);
+    const off = { setting: Main.isSfxEnabled(), stored: localStorage.getItem('ssdz_music_sfx'), loaded: (await SfSfx.prepare()).length };
+    SfSfx.play('hit');
+    await new Promise(r => setTimeout(r, 60));
+    off.cues = cues.length; off.ok = SfSfx.last().ok; off.lastKey = SfSfx.last().key;
+    Main.setSfxEnabled(true);
+    const on = { setting: Main.isSfxEnabled(), stored: localStorage.getItem('ssdz_music_sfx') };
+    SfSfx.play('normalAttack');
+    await new Promise(r => setTimeout(r, 60));
+    on.cues = cues.length; on.ok = SfSfx.last().ok;
+    SfSfx.stopAll();
+    return { off, on };
+  })()`);
+  assert.deepEqual(gated.off, { setting: false, stored: '0', loaded: 0, cues: 0, ok: null, lastKey: 'hit' });
+  assert.deepEqual(gated.on, { setting: true, stored: '1', cues: 1, ok: true });
   assert.deepEqual(await evaluate('window.__errs || []'), []);
 };

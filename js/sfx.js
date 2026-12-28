@@ -38,9 +38,17 @@
   const buffers = new Map(), pending = new Map(), active = new Set();
   const history = [];
   let ctx, master, last = null;
+  function effectsOn() {
+    try {
+      const m = window.Main;
+      if (m && typeof m.isSfxEnabled === 'function') return m.isSfxEnabled() !== false;
+      return window.localStorage.getItem('ssdz_music_sfx') !== '0';
+    } catch (_) { return true; }
+  }
   function volume() {
     try {
       const m = window.Main;
+      if (!effectsOn()) return 0;
       if (m && m.isMuted ? m.isMuted() : window.localStorage.getItem('ssdz_music_muted') === '1') return 0;
       const v = m && m.volume ? Number(m.volume()) : 1;
       return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;

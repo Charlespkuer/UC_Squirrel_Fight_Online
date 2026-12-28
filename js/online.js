@@ -4,7 +4,7 @@
 
   const Net = window.Net;
   const PREF_KEY = 'ssdz-online-settings';
-  const PREF_FIELDS = ['volume', 'muted', 'resolution', 'fullscreen', 'hideStatusBar', 'showSkip', 'backgroundRun'];
+  const PREF_FIELDS = ['volume', 'muted', 'resolution', 'fullscreen', 'hideStatusBar', 'showSkip', 'backgroundRun', 'sfxEnabled'];
   // 本页面会话里被改过的偏好键（localStorage 写入可能失败，adoptSave 时要用内存新值兜底）。
   const prefDirty = new Set();
   // 同参数连点在 250ms 内只上行一次，纯客户端去抖；真正的闸门在服务端

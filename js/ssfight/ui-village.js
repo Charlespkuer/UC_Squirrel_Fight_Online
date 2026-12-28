@@ -871,7 +871,11 @@
     const team = (State.state() || {}).petsTeam || [];
     feedDraft = feedDraft.filter((k) => k !== pet.key && !team.includes(k) && list.some((p) => p.key === k));
     const materials = feedDraft.map((k) => list.find((p) => p.key === k)).filter(Boolean);
-    setTextByName(view, 'text1', materials.length ? ('已选食材：' + materials.length + '/3　确认后按实际材料结算') : '请选择食材（最多3只，出阵幻兽不会被消耗）');
+    // 原版 `feedOneSummons` -> `mc.showGainExp`：有食材时显示预计花费与获得经验，没有食材时留空。
+    const totalExp = State.petFeedTotal(materials);
+    const totalGold = State.petFeedCost(totalExp, materials.length);
+    setTextByName(view, 'text1', materials.length && totalExp > 0
+      ? ('将花费金松果：' + totalGold + '     将获得经验：' + totalExp) : '');
     paintPetCell(view, 'cc', pet, container);
     for (let i = 0; i < 3; i++) paintPetCell(view, 'c' + (i + 1), materials[i], container, () => {
       const choices = list.filter((p) => p.key !== pet.key && !team.includes(p.key) && (!feedDraft.includes(p.key) || p.key === feedDraft[i]));
@@ -881,11 +885,37 @@
         openPage('beast-feed');
       }, () => openPage('beast-feed'), '喂养会消耗所选幻兽，费用和经验按实际材料结算');
     });
-    wireClickable(clipOf(view, 'button1'), () => {
-      if (!feedDraft.length) { toast('当前还没有选择食材'); return; }
+    const finishFeed = () => {
       const r = State.feedPet(pet.key, feedDraft);
       toast(r.ok ? ('喂养成功：' + r.target.name + ' 获得' + r.gained + '经验，消耗 ' + r.gold + ' 金松果') : r.msg);
       if (r.ok) { feedDraft = []; openPage('beast-detail'); }
+    };
+    wireClickable(clipOf(view, 'button1'), () => {
+      if (!feedDraft.length) { toast('当前还没有选择食材！'); return; }
+      const picks = feedDraft.map((k) => list.find((p) => p.key === k)).filter(Boolean);
+      if (!picks.some((p) => Number(p.grade) > 2)) { finishFeed(); return; }
+      // 原版 `feedOneSummons`：食材中有 3 级或以上召唤兽时先弹原版确认框（4421）。
+      const text = '食材中有3级或以上召唤兽，你确定要吃掉它么？';
+      const fallback = () => {
+        const C = window.UI && UI.classic;
+        if (C && C.modal) {
+          C.modal('喂养确认', '<p>' + text + '</p>', [
+            { label: '确定', cls: 'gold', run: finishFeed },
+            { label: '取消', cls: 'muted' },
+          ], { small: true });
+          return;
+        }
+        if (typeof window.confirm === 'function' && window.confirm(text)) finishFeed();
+      };
+      const originalConfirm = window.SfChallenge && SfChallenge.openOriginalConfirm;
+      if (originalConfirm && current && current.container) {
+        try {
+          Promise.resolve(originalConfirm({ owner: current.container, label: '喂养确认', text, accept: finishFeed }))
+            .then((v) => { if (!v) fallback(); }).catch(fallback);
+        } catch (e) { fallback(); }
+        return;
+      }
+      fallback();
     });
     wireClickable(clipOf(view, 'button2'), backBeast);
   }

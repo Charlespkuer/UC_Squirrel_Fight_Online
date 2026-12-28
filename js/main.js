@@ -193,12 +193,14 @@
       fullscreen: false,
       hideStatusBar: true,
       backgroundRun: false,
+      sfxEnabled: localStorage.getItem('ssdz_music_sfx') !== '0',
     };
   }
   // 把偏好写回存档：换浏览器/换机器（含双机同步）后设置还在。
   function persistSettings(patch) {
     if (patch && patch.volume != null) localStorage.setItem('ssdz_music_volume', String(patch.volume));
     if (patch && patch.muted != null) localStorage.setItem('ssdz_music_muted', patch.muted ? '1' : '0');
+    if (patch && patch.sfxEnabled != null) localStorage.setItem('ssdz_music_sfx', patch.sfxEnabled ? '1' : '0');
     try {
       if (window.State && State.setSettings && State.state && State.state()) { State.setSettings(patch); return true; }
     } catch (e) {}
@@ -232,6 +234,13 @@
     return on;
   }
   function setBackgroundRun(on) { persistSettings({ backgroundRun: on === true }); applyBackgroundRun(); return on === true; }
+  function isSfxEnabled() { return settingsSnapshot().sfxEnabled !== false; }
+  function setSfxEnabled(on) {
+    const next = on !== false;
+    persistSettings({ sfxEnabled: next });
+    if (window.SfSfx && window.SfSfx.syncVolume) window.SfSfx.syncVolume();
+    return next;
+  }
   /* 画面兼容模式：Android 16 + Adreno 的 WebView 合成层会整块丢栅格，屏幕上只剩一块纯绿 ——
      `#203a27` 之类的界面色都在代码里，这个绿不属于任何样式，是那层没内容。硬件合成路径修不了，
      只能让 WebView 退回软件图层自己画。开关是本机渲染能力的事，存 localStorage，不写账号存档。 */
@@ -270,13 +279,14 @@
       const st = State.settings();
       applySystemBars();
       applyBackgroundRun();
-      const sig = [st.volume, st.muted === true, st.uiMode, st.resolution, st.fullscreen === true, st.hideStatusBar !== false, st.backgroundRun === true].join('|');
+      const sig = [st.volume, st.muted === true, st.uiMode, st.resolution, st.fullscreen === true, st.hideStatusBar !== false, st.backgroundRun === true, st.sfxEnabled !== false].join('|');
       if (!force && sig === appliedSettingsSig) return;
       appliedSettingsSig = sig;
       volume = clampVolume(st.volume);
       muted = st.muted === true || volume <= 0;
       localStorage.setItem('ssdz_music_volume', String(volume));
       localStorage.setItem('ssdz_music_muted', muted ? '1' : '0');
+      localStorage.setItem('ssdz_music_sfx', st.sfxEnabled !== false ? '1' : '0');
       applyVolume();
       // 界面模式：存档载入后以存档为准再落一次 <html data-ui-mode>
       if (window.UI && UI.applyUiMode) UI.applyUiMode(st.uiMode);
@@ -1586,6 +1596,7 @@
     resumeHomeScene,
     volume: volumeValue, setVolume, homePlayer: () => mainPlayer, setHomeFps, W, H,
     settings: settingsSnapshot, setResolution, setFullscreen, setHideStatusBar, applySystemBars, setBackgroundRun, applyBackgroundRun,
+    isSfxEnabled, setSfxEnabled,
     isRenderCompat: renderCompatOn, setRenderCompat, applyRenderCompat, redrawSurface,
     isFullscreen: () => !!document.fullscreenElement,
 
