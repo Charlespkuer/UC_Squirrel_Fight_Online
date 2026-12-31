@@ -469,9 +469,10 @@ const { buildFrames } = SfRender;
  */
 {
   const main = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-main.js'), 'utf8').replace(/\r\n/g, '\n');
-  const add = main.slice(main.indexOf('function addHitArea'), main.indexOf('function measureFrameBoxes'));
-  assert.ok(/registerHit\(clip, animate\)/.test(add), 'addHitArea 铺完热区必须把元件登记进点击路由');
-  const reg = main.slice(main.indexOf('function registerHit'), main.indexOf('function unregisterHit'));
+  const hit = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-hit.js'), 'utf8').replace(/\r\n/g, '\n');
+  const add = hit.slice(hit.indexOf('function addHitArea'), hit.indexOf('const ROUTER_KEY'));
+  assert.ok(/registerHit\(clip\)/.test(add), 'addHitArea 铺完热区必须把元件登记进点击路由');
+  const reg = hit.slice(hit.indexOf('function registerHit'), hit.indexOf('function unregisterHit'));
   assert.ok(/pointerEvents = 'none'/.test(reg),
     'registerHit 必须关掉元件自己的指针事件（否则它仍然按"谁画得晚谁赢"抢命中）');
 
@@ -960,7 +961,7 @@ async function checkClassicViewLifecycle() {
     GData: { nextExp: () => 100 }, UI: { classic: { catalogInfo: () => ({ page: 0, pages: 1, items: [] }) } }, __errs: [],
   };
   env.window = env; vm.createContext(env);
-  for (const file of ['render.js', 'ui-main.js', 'ui-feedback.js', 'ui-status.js'])
+  for (const file of ['render.js', 'ui-hit.js', 'ui-main.js', 'ui-feedback.js', 'ui-status.js'])
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/ssfight', file), 'utf8'), env);
   const render = env.SfRender, toolkit = env.SfUiMain.toolkit;
 
@@ -1032,6 +1033,33 @@ async function checkClassicViewLifecycle() {
   delete env.ontouchstart;
   svg.dispatchEvent({ type: 'click', clientX: 60, clientY: 50, detail: 1 });
   assert.equal(touchClicks, 1, '非触摸设备仍保留“按下目标一致”校验，不能放宽鼠标拖拽');
+
+  // 挑战页在指针抬起后重画同一行，迟到的 click 不得提交给新目标。
+  {
+    const feedback = env.SfUiFeedback, row = routed('reuse', 500, 45);
+    row.g.appendChild(new Node('path'));
+    row.setContentHost = host => { row.host = host; };
+    row.getContentHost = () => row.host || row.g;
+    row.frame = 0;
+    row.gotoAndStop = frame => { row.frame = frame - 1; };
+    const calls = [];
+    const send = type => svg.dispatchEvent({ type, clientX: 520, clientY: 50, detail: 1 });
+    const wire = name => feedback.wireSvg(row, { hover: 2, freeze: false, onFire: () => calls.push(name) });
+    env.ontouchstart = null;
+    wire('old');
+    send('pointerdown'); send('pointerup');
+    router.reset();
+    wire('new');
+    assert.equal(row.g.style.pointerEvents, 'none', '同帧重接仍由路由统一判断');
+    send('click');
+    send('pointerdown'); send('pointerup'); send('pointerleave'); send('click');
+    feedback.unwireSvg(row);
+    assert.deepEqual(calls, ['new'], '切页丢弃旧触点，重新轻触只触发新动作一次');
+    assert.equal(router.hit(520, 50), null, '解绑后热区同步撤销');
+    delete env.ontouchstart;
+    row.g.remove();
+    toolkit.registerHit(parent); toolkit.registerHit(next);
+  }
 
   /* iOS 15 的 WebKit 209220：getScreenCTM 不含祖先 CSS transform 的 scale。
    * 路由/引导改成 getBoundingClientRect + viewBox 后，CTM 再怎么错也不能影响命中。 */
@@ -3323,15 +3351,79 @@ function checkOnboardingDefaults() {
 function checkBagDetailClicks() {
   const cu = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
   const g = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-guide.js'), 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(
-    /b\.addEventListener\('pointerenter',\s*\(\)\s*=>\s*selectProp\(\+b\.dataset\.prop\)\)/.test(cu) &&
-    /const choose=\(\)=>\{ selectProp\(id\); openPropEntry\(id\); \}/.test(cu) &&
-    !/clickedProp/.test(cu) && !/prop-sell/.test(cu) && !/可回收/.test(cu) &&
-    /currentUiMode\(\) !== 'classic'/.test(cu) && /data-sell-prop/.test(cu) &&
-    /State\.sellProp\(id, 1\)/.test(cu) &&
-    /addRing\(ir, 0\);/.test(g),
-    '经典背包/商店要鼠标移入即绿色选中、单击直接开二级窗；经典不显示卖出，现代背包保留卖出；f7 金环按真实道具中心（不再按屏幕像素硬左移）'
-  );
+  const start = cu.indexOf('  const BAG_PAGE_SIZE =');
+  const end = cu.indexOf('  function destroyRankShopBack(', start);
+  assert.ok(start > 0 && end > start, '背包模块在经典入口中');
+  const counts = new Map([1, 2, 3, 4, 5, 6].map(id => [id, 1]));
+  let root, cells, detail, close, viewed, sold, rebuilt = 0, headers = 0, classic = true;
+  const def = id => ({ name: '物品' + id, buy: 'true', price: 12 });
+  const context = {
+    State: {
+      blackGearEnabled: () => true, bagCountOf: id => counts.get(id) || 0, chestState: () => null,
+      isBagCurrencyProp: () => false, propSellPrice: () => 4, sellProp(id, n) { sold = [id, n]; return { ok: true }; },
+      purchaseStatus: () => ({ remaining: 5, limit: 5 })
+    },
+    propMap: { each: fn => counts.forEach((n, id) => fn(id, def(id))), getValue: def },
+    $: (selector, el) => ({
+      '#ui': { contains: p => p === root }, '.bag-detail': detail, '.item-caption': el && el.caption,
+      '.item-icon': el && el.icon
+    }[selector]),
+    $$: () => cells, esc: String, btn: String, icon: String, goldPrice: String,
+    currentUiMode: () => classic ? 'classic' : 'modern',
+    page(group, active, html, opts) {
+      rebuilt++;
+      if (root) root.isConnected = false;
+      root = { isConnected: true, counter: opts.counter, html };
+      cells = Array.from(html.matchAll(/data-prop="(\d+)"/g), m => ({
+        dataset: { prop: m[1] }, icon: {}, caption: {},
+        classList: { contains() { return this.selected; }, toggle(key, v) { this.selected = v; } },
+        addEventListener(key, fn) { this[key] = fn; }, setAttribute(key, v) { this[key] = v; }
+      }));
+      detail = { addEventListener(key, fn) { this[key] = fn; } };
+      return root;
+    },
+    wirePopTaps() {}, fitDetailDescription() {}, fitEntryPills() {}, toast() {}, refreshHeader() { headers++; },
+    SfCompose: { isComposeProp: id => id === 1, open(id, opts) { close = opts.onClose; } },
+    openProp(id, mode) { viewed = [id, mode]; }
+  };
+  context.window = context;
+  vm.runInNewContext(cu.slice(start, end), context);
+  context.openBag(false, 0);
+  assert.ok(!root.html.includes('data-sell-prop'), '经典背包不显示卖出');
+  cells[1].pointerenter();
+  assert.equal(cells[1]['aria-pressed'], 'true', '移入格子即选中');
+  assert.ok(detail.innerHTML.includes('物品2'), '悬停立即切换说明');
+  cells[2].onclick();
+  assert.deepEqual(viewed, [3, false], '另一格单击即可打开');
+  cells[0].onclick();
+  assert.equal(cells[0]['aria-pressed'], 'true', '点击可合成物品须先同步选中态');
+  counts.set(1, 4);
+  close();
+  assert.equal(rebuilt, 1, '合成只改数量时不能重建整页');
+  assert.equal(headers, 1);
+  assert.equal(cells[0].caption.textContent, '4');
+  assert.ok(detail.innerHTML.includes('拥有 4 个'));
+  cells[0].onclick();
+  counts.set(7, 1);
+  close();
+  assert.equal(root.counter, '1/2', '本页格子未变但新增末页时，必须更新翻页键和总页数');
+  assert.ok(root.html.includes('bag-next'));
+  cells[0].onclick();
+  context.openBag(true, 0);
+  const shop = root;
+  close();
+  assert.equal(root, shop, '过期合成回调不应重开旧背包');
+  assert.equal(headers, 1);
+  cells[0].onclick();
+  assert.deepEqual(viewed, [1, true], '商店应打开购买页，不进入合成');
+  classic = false;
+  context.openBag(false, 0);
+  assert.ok(root.html.includes('data-sell-prop="1"'));
+  cells[0].onclick();
+  assert.deepEqual(viewed, [1, false], '现代模式仍打开原详情，不进入经典合成');
+  detail.click({ target: { dataset: { sellProp: '1' } } });
+  assert.deepEqual(sold, [1, 1], '现代背包仍能单件卖出');
+  assert.match(g, /addRing\(ir, 0\);/, 'f7 金环按真实道具中心定位');
 }
 
 /* ---------- 引导 8~26：背包使用 / 升级页确定 / 状态页页签 / 村庄四地点 / 等级事件 ---------- */
@@ -3582,7 +3674,7 @@ function checkMessageRankAndTowerCg() {
   const vil = fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-village.js'), 'utf8').replace(/\r\n/g, '\n');
   const css = fs.readFileSync(path.join(ROOT, 'css/classic-refine.css'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
-    /const desc = atMax \? '已达最高等级'/.test(vil) && /三项双倍几率 /.test(vil) &&
+    /const desc = atMax \? '已达最高等级'/.test(vil) && /四项双倍几率 /.test(vil) &&
     /升级后领导力 /.test(vil) && /存储格 /.test(vil) && /孵化点 \+200/.test(vil) &&
     /const parts = \['mc_head'[^;]*'ikNode_9'\]/.test(tw) && /keepRoots/.test(tw) &&
     /info && info\.gear/.test(tw) && /M-0\.15,-9Q/.test(tw) && /M-48\.65,-50\.85/.test(tw) &&
@@ -3623,9 +3715,7 @@ function checkClassicComposeFlow() {
     !/composeExtraLoaded/.test(compose) &&
     /function loadComposeExtra\(\)[\s\S]{0,160}?SfRender\.loadExtra\('tags-compose\.json'\)/.test(compose) &&
     /SfCompose\.open\(id/.test(cu) &&
-    /function openPropEntry\(id\)[\s\S]{0,500}?SfCompose\.open\(id/.test(cu) &&
-    /const choose=\(\)=>\{ selectProp\(id\); openPropEntry\(id\); \}/.test(cu) &&
-    /if \(!shop && classic && window\.SfCompose/.test(cu) &&
+    /SfCompose\.isComposeProp\(id\)/.test(cu) &&
     /* 融合结果页关闭后要**记下新装备的焦点页**（经典「更换装备」6 格/页，产物在最后一页），
      * 再回工作台 —— 所以 onClose 走 afterResult 而不是直接 backToWork。 */
     /SfCompose\.showGearResult\(r\.gear, \{ onClose: afterResult, playCg: true \}\)/.test(st) &&
@@ -4040,10 +4130,9 @@ function checkMobileComposeWorkflow() {
   const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
   const render = read('js/ssfight/render.js');
   const compose = read('js/ssfight/ui-compose.js');
-  const cu = read('js/classic-ui.js');
   const main = read('js/main.js');
   const css = read('css/classic-refine.css');
-  const uiMain = read('js/ssfight/ui-main.js');
+  const uiHit = read('js/ssfight/ui-hit.js');
   /* 结果帧的原版画稿自带「痘痘拳套 / 两条基本属性 / 三颗叠放按钮」占位，
    * 必须先隐藏、切帧填充、再显示；慢网络下先显示就会原样露出占位与重影。 */
   const fillStart = compose.indexOf('function fillResultPage');
@@ -4062,16 +4151,13 @@ function checkMobileComposeWorkflow() {
     !/stopAt\(view, COMPOSE_RESULT_FRAME\);\s*\n\s*if \(view\.holdAnim\)/.test(compose) &&
     /* ③ 合成页的会话在宿主被整页清掉后自动回收，不再"假开着"。 */
     /function liveSession\(\)/.test(compose) && /active: \(\) => !!liveSession\(\)/.test(compose) &&
-    /* ④ 合成结束回背包就地刷新数量（不再 innerHTML 整页重建，实测省 100~290 ms）。 */
-    /let bagRefresh = null;/.test(cu) && /bagRefresh = refreshBag;/.test(cu) &&
-    /if \(!\(bagRefresh && bagRefresh\(\)\)\) openBag\(mode, bagPage\)/.test(cu) &&
-    /* ⑤ 触屏点过之后 :hover 会粘住：悬停档的 filter 一律不生效（离屏合成很贵）。 */
+    /* ④ 触屏点过之后 :hover 会粘住：悬停档的 filter 一律不生效（离屏合成很贵）。 */
     /classList\.add\('is-touch'\)/.test(main) &&
     /@media \(hover: none\)\{/.test(css) && /html\.is-touch \.uc-pop:hover/.test(css) &&
     /html\.is-touch \.catalog-cell:hover,/.test(css) && /\{filter:none\}/.test(css) &&
-    /* ⑥ 热区量一次就够：同一帧不再重复 getBBox（移动端每次都是强制重排）。 */
-    /clip\.__hitBoxFrame === clip\.__shownFrame/.test(uiMain) &&
-    !/const base = measureHitBox\(clip\);\n\s*if \(base\) merge\(\{ x: base\.x, y: base\.y, width: base\.w, height: base\.h \}\);\n\s*try \{ merge\(measureArtwork\(clip\)\); \}/.test(uiMain),
+    /* ⑤ 热区量一次就够：同一帧不再重复 getBBox（移动端每次都是强制重排）。 */
+    /clip\.__hitBoxFrame === clip\.__shownFrame/.test(uiHit) &&
+    !/const base = measureHitBox\(clip\);\n\s*if \(base\) merge\(\{ x: base\.x, y: base\.y, width: base\.w, height: base\.h \}\);\n\s*try \{ merge\(measureArtwork\(clip\)\); \}/.test(uiHit),
     '移动端合成工作流：藏起来的页不走帧、过场逐帧推完、合成后回背包就地刷新、触屏不挂悬停滤镜、热区只量一次'
   );
 }

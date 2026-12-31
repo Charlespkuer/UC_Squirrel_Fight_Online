@@ -55,6 +55,7 @@ function clearStage(stage = STAGE) {
 }
 
 function prepareSnapshot(base, stage = STAGE) {
+  if (fs.existsSync(path.join(ROOT, 'src-game', 'build.json'))) require('./build-game.cjs').build({ root: ROOT });
   const sources = plannedSources();
   clearStage(stage);
   for (const entry of sources) {

@@ -30,6 +30,20 @@
   // 同一屏会并发拉同一条只读接口（例如状态页同时请求好友 / 师徒 / 红点）。
   // 共享 in-flight Promise，弱网下少发一半请求，也避免多个响应互相覆盖。
   const inflightGets = new Map();
+  let sessionId = 0;
+
+  function changeToken(token) {
+    state.token = String(token || '');
+    sessionId++;
+    inflightGets.clear();
+    state.queue = Promise.resolve();
+  }
+
+  function assertSession(owner) {
+    if (owner !== null && owner !== sessionId) {
+      throw new NetError(null, 'SESSION_CHANGED', '登录状态已切换，已取消旧请求');
+    }
+  }
 
   function readStored(key) {
     try {
@@ -109,9 +123,6 @@
     return '';
   }
 
-  // 候选服务地址（按优先级）。
-  // 所以启动时并行探一次 `/api/health`，谁先答应用谁（并列时按这里的顺序取前面的）。
-  // ② 安装包里的 `__SSDZ_ONLINE_API__`
   function candidates() {
     const out = [];
     const push = (value) => {
@@ -244,24 +255,12 @@
     }
     const attempts = list.map((base) => probeOnce(base, o.timeoutMs, '/api/meta')
       .then((health) => ({ base, health }), (error) => ({ base, error })));
-    // 并行探，但不等全部：只要「优先级最高的那个」有了结果就定案。
-    // · https 被挡 → 头号候选在自身超时后失败，这时再看已经回来的其它候选（通常是 http）。
-    const results = new Array(list.length);
-    const hit = await new Promise((resolve) => {
-      let settled = 0;
-      let done = false;
-      const finish = () => { if (done) return; done = true; resolve(results.find((r) => r && r.health) || null); };
-      const timer = setTimeout(() => { clearTimeout(timer); finish(); }, Math.max(1200, Number(o.timeoutMs) || 3000) + 200);
-      list.forEach((base, i) => {
-        attempts[i].then((r) => {
-          results[i] = r;
-          settled++;
-
-          if (i === 0 || settled === list.length) { clearTimeout(timer); finish(); }
-        });
-      });
-    });
-    if (hit) {
+    // 探测已并发启动且各有超时。按优先级消费结果，首选地址先失败时仍须等候备用地址。
+    const results = [];
+    for (const attempt of attempts) {
+      const hit = await attempt;
+      results.push(hit);
+      if (!hit.health) continue;
       state.base = hit.base;
       state.online = true;
       state.tried = [hit.base];
@@ -319,7 +318,7 @@
     try { return JSON.parse(text); } catch (e) { return { raw: String(text).slice(0, 400) }; }
   }
 
-  async function rawRequest(method, path, body, opts) {
+  async function rawRequest(method, path, body, opts, owner) {
     const o = opts || {};
     const headers = { accept: 'application/json' };
     if (o.device !== false) {
@@ -328,6 +327,8 @@
       headers['x-device-platform'] = device.platform;
       headers['x-device-provider'] = device.provider;
     }
+    // 读取原生设备标识期间也可能切换账号，授权头只允许在复核后构造。
+    assertSession(owner);
     if (body !== undefined) headers['content-type'] = 'application/json; charset=utf-8';
     if (state.token && o.auth !== false) headers.authorization = 'Bearer ' + state.token;
     if (o.idemKey) headers['idempotency-key'] = o.idemKey;
@@ -358,17 +359,22 @@
   }
 
 
-  function request(method, path, body, opts) {
+  function request(method, path, body, opts, session = sessionId) {
     const o = opts || {};
+    const owner = o.auth === false ? null : session;
     // 轮询类只读请求传 `parallel`：不进全局串行队列，弱网下不会把玩家刚点的动作堵在身后。
     // 只有幂等的只读接口（红点 / 更新 / 征战状态）可用，写动作必须留在队列里保序。
     const run = async () => {
       try {
-        const out = await rawRequest(method, path, body, o);
+        assertSession(owner);
+        const out = await rawRequest(method, path, body, o, owner);
+        assertSession(owner);
         state.lastError = null;
         state.online = true;
         return out;
       } catch (e) {
+        // 旧请求的 401 不能清掉新会话，也不能触发新账号下的重试。
+        assertSession(owner);
         state.lastError = e;
         if (e && (e.status === 0 || e.status >= 500)) state.online = false;
         // 只有「带着令牌去请求」才谈得上会话失效；登录/注册本身返回 401 是
@@ -397,12 +403,13 @@
     const key = [state.base, path, o.auth !== false, o.device !== false].join('|');
     const current = inflightGets.get(key);
     if (current) return current;
+    const owner = sessionId;
     const task = (async () => {
       try {
-        return await request('GET', path, undefined, o);
+        return await request('GET', path, undefined, o, owner);
       } catch (e) {
         if (!e || !(e.status === 0 || e.status >= 500)) throw e;
-        return request('GET', path, undefined, o);
+        return request('GET', path, undefined, o, owner);
       }
     })();
     inflightGets.set(key, task);
@@ -435,9 +442,9 @@
     post: (path, body, opts) => request('POST', path, body || {}, opts),
     del: (path, opts) => request('DELETE', path, undefined, opts),
     token: () => state.token,
+    get sessionId() { return sessionId; },
     setToken(token) {
-      state.token = String(token || '');
-      inflightGets.clear();
+      changeToken(token);
       writeStored(TOKEN_KEY, state.token);
     },
     account() { return state.account; },
@@ -452,13 +459,13 @@
       return state.account;
     },
     restoreToken() {
-      state.token = readStored(TOKEN_KEY) || '';
+      const token = readStored(TOKEN_KEY) || '';
+      if (state.token !== token) changeToken(token);
       return state.token;
     },
     clearSession() {
-      state.token = '';
+      changeToken('');
       state.account = null;
-      inflightGets.clear();
       writeStored(TOKEN_KEY, '');
       writeStored(ACCOUNT_KEY, '');
     },

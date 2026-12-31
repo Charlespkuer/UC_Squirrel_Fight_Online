@@ -1,0 +1,11 @@
+{
+  "bundles": [
+    "classic-ui",
+    "gamedata",
+    "online",
+    "sim",
+    "ssfight/render",
+    "state",
+    "tower"
+  ]
+}

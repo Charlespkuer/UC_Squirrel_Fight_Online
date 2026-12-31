@@ -3856,7 +3856,30 @@
     return true;
   }
 
+  async function mountDressedSquirrel(host, gears) {
+    await Promise.all([SfRender.loadExtra('tags-status.json'), SfRender.loadExtra('tags-gear.json')]);
+    await loadFrameTable();
+    const view = await SfRender.mountSymbol(host, '7218', {frame:1});
+    try {
+      T().freezeDescendants(view);
+      // 7218 第一帧中，129 是脚下阴影，172 是左拳，其间包含整套立绘与换装挂点。
+      for (const [depth, rec] of view.nodes) {
+        if (depth < 129 || depth > 172) (rec.wrap || rec.node).remove();
+      }
+      const byType = [];
+      for (const g of gears) byType[g.type] = g;
+      dressParts(view, byType);
+      const box = view.root.getBBox();
+      if (box.width && box.height) view.root.setAttribute('viewBox',
+        [box.x-1,box.y-1,box.width+2,box.height+2].join(' '));
+    } finally {
+      view.destroy();
+    }
+    host.appendChild(view.root);
+  }
+
   window.SfStatus = Object.freeze({
+    mountDressedSquirrel,
     open: open,
 
     openFriend: (foe, backTo) => {

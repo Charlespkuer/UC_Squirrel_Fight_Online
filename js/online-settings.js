@@ -441,6 +441,7 @@
       if (b) b.disabled = true;
       try {
         const out = await OnlineUpdate.checkNow();
+        if (!p.isConnected || (out && out.cancelled)) return;
         if (!out || !out.ok) { toast((out && out.busy) ? '正在检查更新，请稍候。' : ((out && out.error) || '检查更新失败。')); return; }
         if (out.latest) toast('已是最新版本 v' + out.version + '。');
       } finally { if (p.isConnected && b) b.disabled = false; }

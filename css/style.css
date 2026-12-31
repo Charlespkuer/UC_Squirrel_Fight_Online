@@ -6,6 +6,7 @@ html, body { width: 100%; height: 100%; height: 100dvh; background: #000; color-
 #stage { display: block; background: #000; }
 #ui { position: absolute; pointer-events: none; }
 #ui > * { pointer-events: auto; }
+#ui > .toast { pointer-events: none; }
 #boot-note { position: fixed; left: 8px; bottom: 6px; color: rgba(255,230,109,.65); font-size: 12px; z-index: 999; pointer-events: none; }
 
 .audio-hint { display: none; position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 1000;

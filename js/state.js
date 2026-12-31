@@ -1,8 +1,6 @@
-// state.js — 玩家状态、存档、养成系统（武器/技能/装备/道具/关卡）
-
+// 由 src-game/state/ 生成，改源文件后运行 node tools/build-game.cjs
 (function () {
   'use strict';
-
 
   const testMode = typeof location !== 'undefined' && /(?:^|[?&])(?:test=[12]|qa=1)(?:&|$)/.test(location.search || '');
   // `window.__SSDZ_ONLINE__` 由 scripts/index-online.html 在加载本文件之前置位。
@@ -102,6 +100,9 @@
   const integer = (value, fallback, min) => Number.isFinite(Number(value)) && value !== null
     ? Math.max(min == null ? 0 : min, Math.floor(Number(value))) : fallback;
 
+  // 道具表的 useType 与购买限额无关。
+  const SHOP_DAILY_LIMITS = { 39: 5, 87: 1 };
+
   function normalizeItems(items, map) {
     const seen = new Set();
     return (Array.isArray(items) ? items : []).map((item) => {
@@ -111,6 +112,141 @@
       seen.add(id);
       return id + ':' + Math.min(15, integer(parts[1], 1, 1));
     }).filter(Boolean);
+  }
+
+  function normalizePurchases(raw) {
+    const out = {};
+    if (!object(raw)) return out;
+    for (const id of Object.keys(raw)) {
+      const count = integer(raw[id], 0);
+      if (/^\d+$/.test(id) && count > 0) out[id] = count;
+    }
+    return out;
+  }
+
+  // 保留所有显式键，补键时不能抢占后面装备或出战幻兽的引用。
+  function savedKeys(entries, fallback, maxLength) {
+    if (!entries.length) return [];
+    const keys = entries.map((item) => typeof item.key === 'string' ? item.key.slice(0, maxLength) : '');
+    const reserved = new Set(keys), used = new Set();
+    return keys.map((key, index) => {
+      if (!key || used.has(key)) {
+        const base = fallback(entries[index], index, key);
+        key = base;
+        let suffix = 1;
+        while (reserved.has(key) || used.has(key)) key = base + '_' + suffix++;
+      }
+      used.add(key);
+      return key;
+    });
+  }
+
+  function normalizePets(next, raw) {
+    ensurePetTables();
+    next.hatchPoint = integer(raw.hatchPoint, 1000);
+    next.petsCapacity = Math.min(PET_MAX_CAPACITY, integer(raw.petsCapacity, 6, 1));
+    const list = (Array.isArray(raw.pets) ? raw.pets : []).filter(object).slice(0, PET_MAX_CAPACITY)
+      .filter((p) => PET_BY_ID.has(Number(p.id)));
+    const keys = savedKeys(list, (p, i) => 'pet' + Number(p.id) + '_' + (i + 1), 40);
+    next.pets = list.map((p, i) => {
+      const def = PET_BY_ID.get(Number(p.id));
+      const level = Math.min(def.maxLevel, integer(p.level, 1, 1));
+      return {
+        key: keys[i], id: def.id, name: def.name, grade: def.grade, maxLevel: def.maxLevel,
+        leadership: def.leadership, skillId: def.skillId,
+        level, exp: integer(p.exp, 0), nextExp: petNextExp(level),
+      };
+    });
+    const existing = new Set(keys);
+    next.petsTeam = [...new Set((Array.isArray(raw.petsTeam) ? raw.petsTeam : []).map(String))]
+      .filter((key) => existing.has(key)).slice(0, 3);
+  }
+
+  function savedChoiceCode(choice) {
+    if (!object(choice) || (choice.kind !== 'weapon' && choice.kind !== 'skill')) return null;
+    return fruitCode(choice.kind, choice.id);
+  }
+
+  function normalizeSavedVillage(next, raw, altarBuffCount = 3) {
+    // 升级完成由进村时的 settleBuildings 结算。读档只校验升级记录。
+    {
+      const raw2 = object(raw.buildings) ? raw.buildings : {};
+      next.buildings = {};
+      for (const key of ['altar', 'miracle', 'beast']) {
+        const b = object(raw2[key]) ? raw2[key] : {};
+        const add = object(b.add) ? b.add : {};
+        const upgrading = b.upgrading === true && Number(b.doneAt) > 0;
+        next.buildings[key] = {
+          level: Math.max(1, Math.min(BUILDING_MAX_LEVEL, integer(b.level, 1, 1))),
+          upgrading: upgrading,
+          doneAt: upgrading ? Math.max(0, integer(b.doneAt, 0)) : 0,
+          buffId: Math.max(0, Math.min(key === 'altar' ? altarBuffCount : 3, integer(b.buffId, 0))),
+          buffDate: validLocalDate(b.buffDate) ? b.buffDate : '',
+          add: key === 'miracle'
+            ? { power: Math.max(0, integer(add.power, 0)), agility: Math.max(0, integer(add.agility, 0)), speed: Math.max(0, integer(add.speed, 0)), hp: Math.max(0, integer(add.hp, 0)) }
+            : null,
+          addType: Number.isFinite(Number(b.addType)) ? Number(b.addType) : -1,
+        };
+      }
+    }
+
+    normalizePets(next, raw);
+    {
+      const v = object(raw.vip) ? raw.vip : {};
+      next.vip = {
+        level: Math.max(1, Math.min(VIP_MAX_LEVEL, integer(v.level, 1) || 1)),
+        exp: Math.max(0, integer(v.exp, 0)),
+        until: Math.max(0, integer(v.until, 0)),
+        capAdded: Math.max(0, integer(v.capAdded, 0)),
+        capApplied: v.capApplied === true,
+        lastDaily: typeof v.lastDaily === 'string' ? v.lastDaily : '',
+      };
+    }
+  }
+
+  function normalizeSavedTower(next, raw) {
+    // 这里只恢复塔进度的基本形状，层数、增益和重试资格由 tower.js 校验。
+    const runShape = (r) => {
+      if (!object(r)) return null;
+      const layer = Math.floor(Number(r.layer));
+      if (!Number.isFinite(layer) || layer < 1 || !Array.isArray(r.plan) || !r.plan.length) return null;
+      const copy = Object.assign({}, r);
+      delete copy.attempt;
+      copy.choices = Array.isArray(copy.choices) ? copy.choices : null;
+      copy.choiceQueue = Array.isArray(copy.choiceQueue) ? copy.choiceQueue : [];
+      return copy;
+    };
+    const tw = object(raw.tower) ? raw.tower : {};
+    next.tower = {
+      maxLayer: Math.max(0, integer(tw.maxLayer, 0)),
+      retry: (object(tw.retry) && Math.floor(Number(tw.retry.layer)) >= 1)
+        ? { layer: Math.floor(Number(tw.retry.layer)), date: typeof tw.retry.date === 'string' ? tw.retry.date : '' }
+        : null,
+      run: runShape(tw.run),
+    };
+    const en = object(raw.endless) ? raw.endless : {};
+    next.endless = {
+      best: Math.max(0, integer(en.best, 0)), weekBest: Math.max(0, integer(en.weekBest, 0)),
+      weekKey: typeof en.weekKey === 'string' ? en.weekKey : '',
+      bestLayer: Math.max(0, integer(en.bestLayer, 0)),
+      heroBest: Math.max(0, integer(en.heroBest, 0)),
+      heroWeekBest: Math.max(0, integer(en.heroWeekBest, 0)),
+      heroBestLayer: Math.max(0, integer(en.heroBestLayer, 0)),
+      shieldDate: typeof en.shieldDate === 'string' ? en.shieldDate : '',
+      // endless 新增持久字段时同步更新此处，否则重载会丢失。
+      storySeen: (() => {
+        const src = object(en.storySeen) ? en.storySeen : {};
+        const out = {};
+        for (const k of Object.keys(src)) if (src[k] === true || src[k] === 1) out[String(k)] = true;
+        return out;
+      })(),
+      // 剧情 / 挑战模式的开关（默认剧情模式）：同样不能在重载后被打回默认。
+      storyOn: en.storyOn !== false,
+      // 最近一局战报只展示既有结算，重载后不能丢失，也不能再次发奖。
+      lastSummary: object(en.lastSummary) && en.lastSummary.version === 1
+        ? Object.assign({}, en.lastSummary) : null,
+      run: runShape(en.run),
+    };
   }
 
   // 联机版金宝箱是「固定 10 点基础属性 + 1 件非属性其它奖励」；旧档/旧版本的
@@ -167,11 +303,111 @@
     return out;
   }
 
+  function normalizeGears(raw, level) {
+    const gears = [], infos = [];
+    for (const item of Array.isArray(raw) ? raw : []) {
+      if (!object(item)) continue;
+      const gear = migrateLegacyOrangeGear(item);
+      const info = gearInst(gear.id);
+      if (!info) continue;
+      gears.push(gear);
+      infos.push(info);
+    }
+    if (!gears.length) return [];
+    const keys = savedKeys(gears, (_, index, key) => (key || 'legacy') + '_' + index);
+    const usedSlots = new Set();
+    return gears.map((g, index) => {
+      const info = infos[index];
+      const used = g.used === true && info.useLevel <= level && !usedSlots.has(info.type);
+      if (used) usedSlots.add(info.type);
+      const attr = integer(g.attr, 0, 0) || info.attrBase;
+      const entry = { id: info.id, key: keys[index], used, ext: normalizeExt(g.ext), attr };
+      if (g.orange === true) entry.orange = true;
+      if (g.starred === true) entry.starred = true;
+      const gemLv = g.gem && gemLevel(g.gem.id);
+      if (gemLv) entry.gem = { id: 100 + gemLv, units: normalizeGemUnits(g.gem.units, entry.ext, gemLv) };
+      return entry;
+    });
+  }
+
+  function normalizeWSChoices(next) {
+    const owned = new Set([
+      ...next.weapons.map((w) => 'w' + parseInt(w)),
+      ...next.skills.map((s) => 's' + parseInt(s)),
+    ]);
+    const picks = [];
+    for (const group of Array.isArray(next.wsPicks) ? next.wsPicks : []) {
+      if (!Array.isArray(group)) continue;
+      const seen = new Set(), options = [];
+      for (const choice of group) {
+        const code = savedChoiceCode(choice);
+        if (!code || owned.has(code) || seen.has(code)) continue;
+        const info = wsInfo(code);
+        if (!info) continue;
+        seen.add(code);
+        options.push(info);
+      }
+      if (options.length) picks.push(options);
+      if (picks.length >= 40) break;
+    }
+    next.wsPicks = picks;
+
+    // 旧档可能有多个候选，只取第一个有效结果，不能在读档时重抽。
+    const rawChoices = object(next.fruitChoices) ? next.fruitChoices : {};
+    const rawSeen = object(next.fruitSeen) ? next.fruitSeen : {};
+    next.fruitChoices = {};
+    next.fruitSeen = {};
+    for (const id of [47, 48]) {
+      const seen = new Set();
+      for (const code of Array.isArray(rawSeen[id]) ? rawSeen[id] : []) {
+        if (typeof code === 'string' && /^[ws]\d+$/.test(code)) seen.add(code);
+        if (seen.size >= 500) break;
+      }
+      next.fruitSeen[id] = [...seen];
+
+      const pending = rawChoices[id];
+      if (!object(pending) || !Array.isArray(pending.options)) continue;
+      const mode = pending.mode === 'lose' ? 'lose' : 'gain';
+      for (const choice of pending.options) {
+        const code = savedChoiceCode(choice);
+        if (!code || owned.has(code) !== (mode === 'lose')) continue;
+        if (code === 's' + MASTER_SKILL_ID) continue;
+        const info = wsInfo(code);
+        if (!info) continue;
+        next.fruitChoices[id] = { mode, options: [info], at: Number(pending.at) || 0 };
+        break;
+      }
+    }
+    // 服务端待确认的果实候选同样不能保留「师父驾到」；否则旧候选还会在弹窗里出现。
+    if (object(next.__onlineFruitChoices)) {
+      const online = {};
+      for (const id of [47, 48]) {
+        const p = next.__onlineFruitChoices[id];
+        if (!object(p) || !Array.isArray(p.options)) continue;
+        const options = p.options.filter((c) => !(c && c.kind === 'skill' && Number(c.id) === MASTER_SKILL_ID));
+        if (options.length) online[id] = Object.assign({}, p, { options });
+      }
+      next.__onlineFruitChoices = online;
+    }
+  }
+
   function normalizeSave(raw) {
     const next = Object.assign(clone(GData.NEW_PLAYER), raw);
     const now = nowMs();
+    normalizeSavedProgress(next, raw, now);
+    normalizeSavedRank(next, raw);
+    normalizeSavedInventory(next, raw, now);
+    normalizeSavedStages(next, raw);
+    normalizeSavedMentors(next);
+    normalizeSavedVillage(next, raw, ALTAR_BUFFS.length);
+    normalizeSavedSocial(next, raw);
+    normalizeSavedDaily(next, raw);
+    normalizeSavedTower(next, raw);
+    clampPermanentStats(next);
+    return stripModernBlackContent(next);
+  }
 
-    let recruitEnergyRefund = 0;
+  function normalizeSavedProgress(next, raw, now) {
     next.level = Math.max(1, Math.min(MAX_PLAYER_LEVEL, integer(next.level, GData.NEW_PLAYER.level, 1)));
     for (const key of ['power', 'agility', 'speed', 'maxHp']) {
       next[key] = integer(next[key], GData.NEW_PLAYER[key], 1);
@@ -215,6 +451,9 @@
       next.maxEnergy = energyCapForLevel(next.level) + (vipOn ? VIP_ENERGY_BONUS : 0);
     }
     next.energy = Math.min(ENERGY_HARD_CAP, next.energy);
+  }
+
+  function normalizeSavedRank(next, raw) {
     next.integral = next.integral == null ? null : integer(next.integral, 0);
     next.rankCupClaimWeek = typeof raw.rankCupClaimWeek === 'string' ? raw.rankCupClaimWeek : '';
     next.arenaCupToday = Math.max(0, integer(next.arenaCupToday, 0, 0));
@@ -223,34 +462,9 @@
     next.goldCupToday = next.arenaCupToday;
     next.goldCupDate = next.arenaCupDate;
 
-    next.rankPurchases = (() => {
-      const src = object(raw.rankPurchases) ? raw.rankPurchases : {};
-      const out = {};
-      for (const key of Object.keys(src)) {
-        const n = integer(src[key], 0);
-        if (/^\d+$/.test(key) && n > 0) out[key] = n;
-      }
-      return out;
-    })();
-    next.rankPurchaseTotals = (() => {
-      const src = object(raw.rankPurchaseTotals) ? raw.rankPurchaseTotals : {};
-      const out = {};
-      for (const key of Object.keys(src)) {
-        const n = integer(src[key], 0);
-        if (/^\d+$/.test(key) && n > 0) out[key] = n;
-      }
-      return out;
-    })();
-
-    next.rankMonthPurchases = (() => {
-      const src = object(raw.rankMonthPurchases) ? raw.rankMonthPurchases : {};
-      const out = {};
-      for (const key of Object.keys(src)) {
-        const n = integer(src[key], 0);
-        if (/^\d+$/.test(key) && n > 0) out[key] = n;
-      }
-      return out;
-    })();
+    next.rankPurchases = normalizePurchases(raw.rankPurchases);
+    next.rankPurchaseTotals = normalizePurchases(raw.rankPurchaseTotals);
+    next.rankMonthPurchases = normalizePurchases(raw.rankMonthPurchases);
     next.rankPurchaseMonth = typeof raw.rankPurchaseMonth === 'string' ? raw.rankPurchaseMonth : '';
     // 永久属性货的累计额度账：`rankStatUsed` 是四件商品合计已兑换次数，
     // `rankStatMigrated` 保证月度旧账只搬一次（服务端读档不会重置它）。
@@ -268,6 +482,9 @@
         ? (rules && typeof rules.truncate === 'function' ? (rules.truncate(rawName, 36) || '小松鼠') : rawName.slice(0, 20))
         : '小松鼠';
     }
+  }
+
+  function normalizeSavedInventory(next, raw, now) {
     next.lastEnergyTs = Number(next.lastEnergyTs) > 0 ? Math.min(now, integer(next.lastEnergyTs, now, 1)) : now;
     next.upgradeFails = (() => {
       const src = object(raw.upgradeFails) ? raw.upgradeFails : {};
@@ -297,115 +514,18 @@
         if (propMap.getValue(id) && count > 0) next[key][id] = count;
       }
     }
-    const usedSlots = new Set(), gearKeys = new Set();
-    next.gears = (Array.isArray(next.gears) ? next.gears : [])
-      .map((g) => migrateLegacyOrangeGear(g))
-      .filter((g) => object(g) && gearMap.getValue(g.id)).map((g, index) => {
-      const info = gearInst(g.id);
-      let key = typeof g.key === 'string' && g.key ? g.key : 'legacy_' + index;
-      if (gearKeys.has(key)) key += '_' + index;
-      gearKeys.add(key);
-      const used = g.used === true && info.useLevel <= next.level && !usedSlots.has(info.type);
-      if (used) usedSlots.add(info.type);
-      // attr：本件装备的主属性点（基准 ±5% 的 roll 结果）。老档没这个字段时按基准值补。
-      const entry = { id: info.id, key, used, ext: normalizeExt(g.ext),
-        attr: integer(g.attr, 0, 0) || info.attrBase };
-      if (g.orange === true) entry.orange = true;
-
-      if (g.starred === true) entry.starred = true;
-      const gemLv = g.gem && gemLevel(g.gem.id);
-      if (gemLv) entry.gem = { id: 100 + gemLv, units: normalizeGemUnits(g.gem.units, entry.ext, gemLv) };
-      return entry;
-    });
-    // 5 级换装教程的一次性白装。新档显式 false；旧档没有字段时按「已经升过 5 级 / 已有装备 /
-    // 旧引导里已经记过 gearsGift」迁移，防止每次打开游戏都把教程奖励重发一遍。
+    next.gears = normalizeGears(next.gears, next.level);
+    // 旧档可能已领过 5 级教程装备，不能重复发放。
     if (raw.starterGearGiven === true) next.starterGearGiven = true;
     else if (raw.starterGearGiven === false) next.starterGearGiven = false;
     else next.starterGearGiven = Number(next.level) > 5
       || (Array.isArray(next.gears) && next.gears.length > 0)
       || !!(raw.tutorial && raw.tutorial.gearsGift === true);
-    next.stages = object(next.stages) ? next.stages : {};
-// 升级「三选一」还没选的组：只保留合法的 {kind,id}，并且不能是已经拥有的
-    {
-      const owned = new Set([
-        ...(next.weapons || []).map((w) => 'w' + parseInt(w)),
-        ...(next.skills || []).map((s) => 's' + parseInt(s)),
-      ]);
-      const picks = [];
-      for (const group of Array.isArray(next.wsPicks) ? next.wsPicks : []) {
-        if (!Array.isArray(group)) continue;
-        const seen = new Set();
-        const list = [];
-        for (const c of group) {
-          if (!object(c) || (c.kind !== 'weapon' && c.kind !== 'skill')) continue;
-          const id = Number(c.id);
-          const def = (c.kind === 'weapon' ? weaponsMap : skillsMap).getValue(id);
-          const code = (c.kind === 'weapon' ? 'w' : 's') + id;
-          if (!def || seen.has(code) || owned.has(code)) continue;
-          seen.add(code);
-          list.push({ kind: c.kind, id, name: def.name, remark: def.remark || '', type: def.type || '' });
-        }
-        if (list.length) picks.push(list);
-        if (picks.length >= 40) break;
-      }
-      next.wsPicks = picks;
-    }
-    // 天使/恶魔果实：已经抽出的 1 个随机结果必须原样保留（大退重进不重抽）；
-    {
-      const rawFruit = object(next.fruitChoices) ? next.fruitChoices : {};
-      const owned = new Set([
-        ...(next.weapons || []).map((w) => 'w' + parseInt(w)),
-        ...(next.skills || []).map((s) => 's' + parseInt(s)),
-      ]);
-      const fruitChoices = {};
-      for (const id of [47, 48]) {
-        const p = rawFruit[id];
-        if (!object(p) || !Array.isArray(p.options)) continue;
-        const mode = p.mode === 'lose' ? 'lose' : 'gain';
-        const list = [];
-        for (const c of p.options) {
-          if (!object(c) || (c.kind !== 'weapon' && c.kind !== 'skill')) continue;
-          const num = Number(c.id);
-          const def = (c.kind === 'weapon' ? weaponsMap : skillsMap).getValue(num);
-          if (!def) continue;
-          // 「师父驾到」不进任何果实池；老存档里已经抽出的该候选直接作废。
-          if (c.kind === 'skill' && num === MASTER_SKILL_ID) continue;
-          const code = (c.kind === 'weapon' ? 'w' : 's') + num;
-          if (mode === 'gain' && owned.has(code)) continue;
-          if (mode === 'lose' && !owned.has(code)) continue;
-          list.push({ kind: c.kind, id: num, name: def.name, remark: def.remark || '', type: def.type || '' });
-        }
-        if (list.length) fruitChoices[id] = { mode, options: list.slice(0, 1), at: Number(p.at) || 0 };
-      }
-      next.fruitChoices = fruitChoices;
-    }
-    // 服务端待确认的果实候选同样不能保留「师父驾到」；否则旧候选还会在弹窗里出现。
-    if (object(next.__onlineFruitChoices)) {
-      const online = {};
-      for (const id of [47, 48]) {
-        const p = next.__onlineFruitChoices[id];
-        if (!object(p) || !Array.isArray(p.options)) continue;
-        const options = p.options.filter((c) => !(c && c.kind === 'skill' && Number(c.id) === MASTER_SKILL_ID));
-        if (options.length) online[id] = Object.assign({}, p, { options });
-      }
-      next.__onlineFruitChoices = online;
-    }
+  }
 
-    {
-      const rawSeen = object(next.fruitSeen) ? next.fruitSeen : {};
-      const fruitSeen = {};
-      for (const id of [47, 48]) {
-        const list = Array.isArray(rawSeen[id]) ? rawSeen[id] : [];
-        const out = [];
-        for (const code of list) {
-          if (typeof code !== 'string' || !/^[ws]\d+$/.test(code) || out.indexOf(code) >= 0) continue;
-          out.push(code);
-          if (out.length >= 500) break;
-        }
-        fruitSeen[id] = out;
-      }
-      next.fruitSeen = fruitSeen;
-    }
+  function normalizeSavedStages(next, raw) {
+    next.stages = object(next.stages) ? next.stages : {};
+    normalizeWSChoices(next);
     const savedRuns = object(next.stageRuns) ? next.stageRuns : {};
     next.stageRuns = {};
     for (const id of Object.keys(savedRuns)) {
@@ -430,6 +550,10 @@
       if (next.stages[id].passed) next.stages[id].npcIndex = 3;
     }
     next.wears = object(next.wears) ? next.wears : {};
+  }
+
+  function normalizeSavedMentors(next) {
+    let recruitEnergyRefund = 0;
 // 师徒：旧存档只有 {name, level}，补齐属性/武器技能/日贡字段
     next.master = object(next.master) && typeof next.master.name === 'string' ? {
       name: next.master.name.slice(0, 20),
@@ -479,63 +603,9 @@
     next.recruitChallenge = null;
     if (recruitEnergyRefund) next.energy = Math.min(next.maxEnergy || ENERGY_HARD_CAP, next.energy + recruitEnergyRefund);
     next.masterKickDate = typeof next.masterKickDate === 'string' ? next.masterKickDate : '';
-    // 村庄建筑（祭坛 / 神迹 / 幻兽牧场）：老档没有这个字段 → 按原版"每个建筑 1 级"补一份。
-    {
-      const raw2 = object(raw.buildings) ? raw.buildings : {};
-      next.buildings = {};
-      for (const key of ['altar', 'miracle', 'beast']) {
-        const b = object(raw2[key]) ? raw2[key] : {};
-        const add = object(b.add) ? b.add : {};
-        const upgrading = b.upgrading === true && Number(b.doneAt) > 0;
-        next.buildings[key] = {
-          level: Math.max(1, Math.min(BUILDING_MAX_LEVEL, integer(b.level, 1, 1))),
-          upgrading: upgrading,
-          doneAt: upgrading ? Math.max(0, integer(b.doneAt, 0)) : 0,
-          buffId: Math.max(0, Math.min(3, integer(b.buffId, 0))),
-          buffDate: validLocalDate(b.buffDate) ? b.buffDate : '',
-          add: key === 'miracle'
-            ? { power: Math.max(0, integer(add.power, 0)), agility: Math.max(0, integer(add.agility, 0)), speed: Math.max(0, integer(add.speed, 0)), hp: Math.max(0, integer(add.hp, 0)) }
-            : null,
-          addType: Number.isFinite(Number(b.addType)) ? Number(b.addType) : -1,
-        };
-      }
-      // ⚠ 这里不结算升级完成：结算必须发生在"进村庄"时（原版 `showHomeLand` → `checkUpgraded`），
-    }
+  }
 
-    ensurePetTables();
-    {
-      next.hatchPoint = Math.max(0, integer(raw.hatchPoint, 1000, 0, 9999999));
-      next.petsCapacity = Math.max(1, Math.min(PET_MAX_CAPACITY, integer(raw.petsCapacity, 6, 1)));
-      const seenKeys = new Set();
-      next.pets = (Array.isArray(raw.pets) ? raw.pets : []).filter((p) => object(p)).slice(0, PET_MAX_CAPACITY).map((p) => {
-        const def = PET_BY_ID.get(Number(p.id));
-        if (!def) return null;
-        let key = typeof p.key === 'string' && p.key ? p.key.slice(0, 40) : '';
-        if (!key || seenKeys.has(key)) key = 'pet' + def.id + '_' + (seenKeys.size + 1);
-        seenKeys.add(key);
-        const level = Math.max(1, Math.min(def.maxLevel, integer(p.level, 1, 1)));
-        return {
-          key, id: def.id, name: def.name, grade: def.grade, maxLevel: def.maxLevel,
-          leadership: def.leadership, skillId: def.skillId,
-          level, exp: Math.max(0, integer(p.exp, 0)), nextExp: petNextExp(level),
-        };
-      }).filter(Boolean);
-      const keys = new Set(next.pets.map((p) => p.key));
-      next.petsTeam = [...new Set((Array.isArray(raw.petsTeam) ? raw.petsTeam : []).map(String))]
-        .filter((k) => keys.has(k)).slice(0, 3);
-    }
-// 超级松鼠（原版 VIP）：旧档没有这个字段，补一份未开通的默认值。
-    {
-      const v = object(raw.vip) ? raw.vip : {};
-      next.vip = {
-        level: Math.max(1, Math.min(VIP_MAX_LEVEL, integer(v.level, 1) || 1)),
-        exp: Math.max(0, integer(v.exp, 0)),
-        until: Math.max(0, integer(v.until, 0)),
-        capAdded: Math.max(0, integer(v.capAdded, 0)),
-        capApplied: v.capApplied === true,
-        lastDaily: typeof v.lastDaily === 'string' ? v.lastDaily : '',
-      };
-    }
+  function normalizeSavedSocial(next, raw) {
     next.battles = normalizeBattleHistory(next.battles).map(compactOnlineBattle);
     // WebView 每次启动都是新的数据目录，localStorage 不跨次启动保留，于是每次打开游戏
     // 落进存档就跟着 save/progress.json 走，换机器同步也一致（红点不会再重复亮）。
@@ -581,6 +651,9 @@
         if (clean.length) next.friendMessages[String(name).trim().slice(0, 20)] = clean;
       }
     }
+  }
+
+  function normalizeSavedDaily(next, raw) {
     next.quests = object(raw.quests) && Array.isArray(raw.quests.list) && typeof raw.quests.date === 'string' ? clone(raw.quests) : null;
     next.dailyCounters = object(raw.dailyCounters) && typeof raw.dailyCounters.date === 'string' ? clone(raw.dailyCounters) : null;
     next.dailyStatsDate = typeof next.dailyStatsDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(next.dailyStatsDate) ? next.dailyStatsDate : '';
@@ -595,59 +668,6 @@
     }
 // 本机偏好（音乐音量/静音、分辨率、全面屏）也写进存档：换浏览器或换机器同步后设置还在。
     next.settings = normalizeSettings(raw.settings);
-// 无尽挑战塔：浅校验（深校验在 tower.js 懒做）。进行中的战斗令牌一律作废——
-    {
-      const runShape = (r) => {
-        if (!object(r)) return null;
-        const layer = Math.floor(Number(r.layer));
-        if (!Number.isFinite(layer) || layer < 1 || !Array.isArray(r.plan) || !r.plan.length) return null;
-        const copy = Object.assign({}, r);
-        delete copy.attempt;
-        // 待选增益 / 排队中的下一批 / 上一场失利的必选窗都要跟着存档走：
-        // 深校验（无效 id、层号/场次对不上）在 tower.js 的 normalizeRun 里做。
-        // 对局进度存在本机 TowerLocal，但同一份 state.js 仍是塔的兼容层。
-        copy.choices = Array.isArray(copy.choices) ? copy.choices : null;
-        copy.choiceQueue = Array.isArray(copy.choiceQueue) ? copy.choiceQueue : [];
-        return copy;
-      };
-      const tw = object(raw.tower) ? raw.tower : {};
-      next.tower = {
-        maxLayer: Math.max(0, integer(tw.maxLayer, 0)),
-        // （玩家视角＝「重进游戏后那次免费重试没了」）。层号与日期都要像存档里其它进度一样留着。
-        retry: (object(tw.retry) && Math.floor(Number(tw.retry.layer)) >= 1)
-          ? { layer: Math.floor(Number(tw.retry.layer)), date: typeof tw.retry.date === 'string' ? tw.retry.date : '' }
-          : null,
-        run: runShape(tw.run),
-      };
-      const en = object(raw.endless) ? raw.endless : {};
-      next.endless = {
-        best: Math.max(0, integer(en.best, 0)), weekBest: Math.max(0, integer(en.weekBest, 0)),
-        weekKey: typeof en.weekKey === 'string' ? en.weekKey : '',
-        bestLayer: Math.max(0, integer(en.bestLayer, 0)),
-        // 勇者剧本的独立纪录：联机版不开放勇者入口，但塔的「所有模式最高」汇总仍读这三项；
-        heroBest: Math.max(0, integer(en.heroBest, 0)),
-        heroWeekBest: Math.max(0, integer(en.heroWeekBest, 0)),
-        heroBestLayer: Math.max(0, integer(en.heroBestLayer, 0)),
-        shieldDate: typeof en.shieldDate === 'string' ? en.shieldDate : '',
-        // 剧情的「只播一次」记账必须跟着存档走。
-        // ⚠ 以后往 `endless()` 上加字段（尤其是各种「已经播过 / 已经给过」的计数）时，
-        // 记得一起加到这里，否则它就是「重载即清零」的易失字段。
-        storySeen: (() => {
-          const src = object(en.storySeen) ? en.storySeen : {};
-          const out = {};
-          for (const k of Object.keys(src)) if (src[k] === true || src[k] === 1) out[String(k)] = true;
-          return out;
-        })(),
-        // 剧情 / 挑战模式的开关（默认剧情模式）：同样不能在重载后被打回默认。
-        storyOn: en.storyOn !== false,
-// 最近一局战报只展示既有结算，重载后不能丢失，也不能再次发奖。
-        lastSummary: object(en.lastSummary) && en.lastSummary.version === 1
-          ? Object.assign({}, en.lastSummary) : null,
-        run: runShape(en.run),
-      };
-    }
-    clampPermanentStats(next);
-    return stripModernBlackContent(next);
   }
 
   // 存档里的本机偏好；缺字段/坏值一律回落到默认值。
@@ -1015,7 +1035,6 @@
     return m === slotMode() ? !!S : !!otherSlot;
   }
 
-
   function resolutionHeight(key) {
     const row = RESOLUTIONS.find((r) => r.key === String(key));
     return row ? row.height : 0;
@@ -1026,7 +1045,6 @@
   }
 
   if (typeof window !== 'undefined') window.debugOn = debugOn;
-
 
 // 收徒上限随师父等级变化：10 级前 1 个，10-19 级 2 个，20 级以上 3 个
   function apprenticeCap(level) {
@@ -1123,6 +1141,7 @@
     save();
     return true;
   }
+
   // 对齐原版 `MainMovie.as`：
   // · `goHomeLand` 的服务端回包给每个建筑 `{buildingId, level, upgrading, upgraded,
   // 复刻没有服务端，所以这三套都落存档、用 `localDate()` 当天判定。
@@ -1147,43 +1166,6 @@
   const BUILDING_UNLOCK_LEVEL = { altar: 1, miracle: 30, beast: 25 };
   const WAR_UNLOCK_LEVEL = 35;
 
-  // ⚠ 不能在这里直接读 `GData`：test-min-deps 会单独加载 state.js 检查全局挂载，
-  const PETS = [];
-  const PET_BY_ID = new Map();
-  let PET_SKILLS = {};
-  let PET_GRADE_EXP = { 1: 1000, 2: 2000, 3: 5000, 4: 10000, 5: 20000 };
-  let PET_GRADE_COST = { 2: 50, 3: 100, 4: 200, 5: 500 };
-  function ensurePetTables() {
-    if (PETS.length) return;
-    const gd = (typeof GData !== 'undefined' && GData) ? GData : null;
-    if (!gd) return;
-    for (const p of (Array.isArray(gd.PETS) ? gd.PETS : [])) { PETS.push(p); PET_BY_ID.set(p.id, p); }
-    PET_SKILLS = gd.PET_SKILLS || {};
-    PET_GRADE_EXP = gd.PET_GRADE_EXP || PET_GRADE_EXP;
-    PET_GRADE_COST = gd.PET_GRADE_COST || PET_GRADE_COST;
-  }
-  const PET_MAX_CAPACITY = 300;
-  // 幻兽解锁等级：原版提示「25级后至村庄幻兽牧场使用」
-  // （MainMovie.as:1362）。随机敌人在此之前不能带幻兽。
-  const PET_UNLOCK_LEVEL = 25;
-  const petNextExp = (level) => Math.max(100, Math.round(100 * Math.max(1, Number(level) || 1)));
-  // 幻兽喂养（用户口径，沿用旧公式的固定 +50 与最多 3 只食材）：
-  // 等级经验 = 25 × 等级 × (等级 + 1)，星级经验 1–4 星 = 100 / 200 / 500 / 1000（5 星备用 2000）。
-  const PET_FEED_BASE_EXP = 50;
-  const PET_FEED_STAR_EXP = { 1: 100, 2: 200, 3: 500, 4: 1000, 5: 2000 };
-  function petFeedOffer(pet) {
-    ensurePetTables();
-    if (!pet) return 0;
-    const level = Math.max(1, integer(pet.level, 1, 1));
-    const grade = Math.max(1, Math.min(5, integer(pet.grade, 1, 1)));
-    return 25 * level * (level + 1) + (PET_FEED_STAR_EXP[grade] || 0);
-  }
-  const petFeedTotal = (mats) => (Array.isArray(mats) && mats.length
-    ? mats.reduce((n, p) => n + petFeedOffer(p), 0) + PET_FEED_BASE_EXP : 0);
-  // 金松果 = floor(总经验 / 80) + 每只食材材料 10 金松果基础费用。
-  const PET_FEED_MATERIAL_GOLD = 10;
-  const petFeedCost = (exp, materialCount) => Math.floor(Math.max(0, Number(exp) || 0) / 80)
-    + Math.max(0, integer(materialCount, 0)) * PET_FEED_MATERIAL_GOLD;
   function buildingUnlockLevel(key) {
     return Number(BUILDING_UNLOCK_LEVEL[key]) || 0;
   }
@@ -1200,7 +1182,7 @@
   function buildingUpInfo(level) {
     const lv = Math.max(1, Math.min(BUILDING_MAX_LEVEL, Math.round(Number(level) || 1)));
     const row = BUILDING_UP_INFO[lv - 1] || BUILDING_UP_INFO[0];
-    return { level: lv, propRate: row[1], expRate: row[2], goldRate: row[3], gold: row[4], hour: row[5] };
+    return { level: lv, propRate: row[1], expRate: row[2], goldRate: row[3], hatchRate: row[1], gold: row[4], hour: row[5] };
   }
   // 神迹等级对应的累计属性点（原版每次升级给 1 个随机点，5 点生命 = 1 次；
   // 存档里按四项分开记，这里只做读取与展示）。
@@ -1284,7 +1266,18 @@
     save();
     return { ok: true, gold: info.gold, hour: info.hour, level: lv + 1 };
   }
-  // 当天是否还能在祭坛领状态（原版 `gainBuff` 一天一次，服务端判定）。
+  // 顺序对应存档里的 buffId，已有状态的编号不能重排。
+  const ALTAR_BUFFS = [
+    { kind: 'arenaExp', rate: 'expRate', label: '经验竞技场经验' },
+    { kind: 'arenaProp', rate: 'propRate', label: '碎片竞技场碎片' },
+    { kind: 'stageGold', rate: 'goldRate', label: '关卡金松果' },
+    { kind: 'arenaHatch', rate: 'hatchRate', label: '召唤证竞技场孵化点' },
+  ];
+  function altarBuffLabel(id) {
+    const buff = ALTAR_BUFFS[id - 1];
+    return buff ? buff.label : '';
+  }
+
   function buildingBuffClaimed(key) {
     if (!buildingUnlocked(key)) return false;
     const b = S.buildings && S.buildings[key];
@@ -1292,42 +1285,56 @@
   }
 
   function claimBuildingBuff(key) {
+    if (key !== 'altar') return { ok: false, msg: '请到祭坛领取特殊状态' };
     if (!buildingUnlocked(key)) return { ok: false, msg: '需要达到 ' + buildingUnlockLevel(key) + ' 级才能使用' + (BUILDING_LABEL[key] || '这个建筑') };
     const b = S.buildings && S.buildings[key];
     if (!b) return { ok: false, msg: '这里还没有建筑' };
     if (buildingBuffClaimed(key)) return { ok: false, already: true, msg: '今天已经领过了，明天再来' };
-    const buffId = 1 + Math.floor(Math.random() * 3);
+    const buffId = 1 + Math.floor(Math.random() * ALTAR_BUFFS.length);
     b.buffId = buffId;
     b.buffDate = localDate();
     save();
-    const msg = buffId === 1 ? '你获得了经验竞技场特殊状态，有几率在参加时获得双倍奖励！'
-      : buffId === 2 ? '你获得了碎片竞技场特殊状态，有几率在参加时获得双倍奖励！'
-        : '你获得了关卡特殊状态，有几率在挑战关卡时获得更多金松果！';
-    return { ok: true, buffId: buffId, msg: msg };
+    return { ok: true, buffId, msg: '今日特殊状态：' + altarBuffLabel(buffId) + '有几率翻倍！' };
   }
 
   function activeBuildingBuff(kind) {
-    const want = kind === 'arenaExp' ? 1 : kind === 'arenaProp' ? 2 : kind === 'stageGold' ? 3 : 0;
-    if (!want) return false;
-    for (const key of BUILDING_KEYS) {
-      if (!buildingUnlocked(key)) continue;
-      const b = S.buildings && S.buildings[key];
-      if (b && integer(b.buffId, 0) === want && b.buffDate === localDate()) return true;
-    }
-    return false;
+    if (!buildingBuffClaimed('altar')) return false;
+    const buff = ALTAR_BUFFS[S.buildings.altar.buffId - 1];
+    return !!buff && buff.kind === kind;
   }
 
   function buildingDoubleRate(key, kind) {
-    const bid = kind === 'arenaExp' ? 1 : kind === 'arenaProp' ? 2 : kind === 'stageGold' ? 3 : 0;
-    if (!bid || !buildingUnlocked(key) || !activeBuildingBuff(kind)) return 0;
-    const b = S.buildings && S.buildings[key];
-    if (!b) return 0;
-    const info = buildingUpInfo(integer(b.level, 1, 1));
-    return bid === 1 ? info.expRate : bid === 2 ? info.propRate : info.goldRate;
+    if (key !== 'altar' || !activeBuildingBuff(kind)) return 0;
+    const b = S.buildings.altar;
+    return buildingUpInfo(b.level)[ALTAR_BUFFS[b.buffId - 1].rate];
   }
+
+  function rollArenaHatch(base) {
+    const rate = base > 0 ? buildingDoubleRate('altar', 'arenaHatch') : 0;
+    const doubled = rate > 0 && Math.random() * 100 < rate;
+    return { hatch: doubled ? base * 2 : base, note: doubled ? '祭坛触发，孵化点奖励翻倍！' : '' };
+  }
+
   const BUILDING_LABEL = { altar: '祭坛', miracle: '神迹', beast: '幻兽牧场' };
 
-
+  // 最小环境单独加载 State，幻兽表等 GData 可用后再初始化。
+  const PETS = [];
+  const PET_BY_ID = new Map();
+  let PET_SKILLS = {};
+  let PET_GRADE_COST = { 2: 50, 3: 100, 4: 200, 5: 500 };
+  function ensurePetTables() {
+    if (PETS.length) return;
+    const gd = (typeof GData !== 'undefined' && GData) ? GData : null;
+    if (!gd) return;
+    for (const p of (Array.isArray(gd.PETS) ? gd.PETS : [])) { PETS.push(p); PET_BY_ID.set(p.id, p); }
+    PET_SKILLS = gd.PET_SKILLS || {};
+    PET_GRADE_COST = gd.PET_GRADE_COST || PET_GRADE_COST;
+  }
+  const PET_MAX_CAPACITY = 300;
+  // 幻兽解锁等级：原版提示「25级后至村庄幻兽牧场使用」
+  // （MainMovie.as:1362）。随机敌人在此之前不能带幻兽。
+  const PET_UNLOCK_LEVEL = 25;
+  const petNextExp = (level) => Math.max(100, Math.round(100 * Math.max(1, Number(level) || 1)));
 
   function petLeadership() {
     ensurePetTables();
@@ -1362,10 +1369,16 @@
     return pool.length ? pool[Math.floor(Math.random() * pool.length)] : PETS[0];
   }
 
+  function newPetKey() {
+    const base = 'pet' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    let key = base, suffix = 1;
+    while (petByKey(key)) key = base + '_' + suffix++;
+    return key;
+  }
   function makePet(def, level) {
     const lv = Math.max(1, Math.min(Math.max(1, Number(def && def.maxLevel) || 1), integer(level, 1, 1)));
     return {
-      key: 'pet' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36),
+      key: newPetKey(),
       id: def.id, name: def.name, grade: def.grade, maxLevel: def.maxLevel,
       leadership: def.leadership, skillId: def.skillId,
       level: lv, exp: 0, nextExp: petNextExp(lv),
@@ -1400,26 +1413,16 @@
     save();
     return { ok: true, pet: petInfo(pet), hatchPoint: S.hatchPoint };
   }
-  // 直接发一只已经掷定的幻兽（征战「随机幻兽」奖品）：种类/等级来自服务端
-  // 奖池的 `prize.pet`，这里只做字典校验与容量检查，不重新随机。
-  function grantPet(spec) {
-    ensurePetTables();
-    if (!S || !Array.isArray(S.pets)) return { ok: false, msg: '幻兽数据还没准备好' };
-    const def = PET_BY_ID.get(Number(spec && spec.id));
-    if (!def) return { ok: false, msg: '没有这只幻兽' };
-    const full = petCapacityError();
-    if (full) return { ok: false, msg: full };
-    const pet = makePet(def, Number(spec && spec.level) || 1);
-    S.pets.push(pet);
-    save();
-    return { ok: true, pet: petInfo(pet) };
+
+  function teamLeadership(team) {
+    return team.reduce((sum, pet) => sum + pet.leadership, 0);
   }
-  // 出战队伍：最多 3 只，领导力总和不能超过牧场等级的领导力。
+
   function setPetTeam(keys) {
     const list = [...new Set((Array.isArray(keys) ? keys : []).map(String))].slice(0, 3);
     const petsList = list.map(petByKey).filter(Boolean);
     if (petsList.length !== list.length) return { ok: false, msg: '队伍里有幻兽不存在' };
-    const need = petsList.reduce((n, p) => n + p.leadership, 0);
+    const need = teamLeadership(petsList);
     const cap = petLeadership();
     if (need > cap) return { ok: false, msg: '领导力不足（需要 ' + need + ' / 当前 ' + cap + '）' };
     S.petsTeam = list;
@@ -1427,41 +1430,7 @@
     return { ok: true, team: petTeam(), need, cap };
   }
 
-  function feedPet(targetKey, materialKeys) {
-    const target = petByKey(targetKey);
-    if (!target) return { ok: false, msg: '找不到要喂养的幻兽' };
-    let mats = (Array.isArray(materialKeys) ? materialKeys : []).map(String)
-      .filter((k) => k && k !== target.key).map(petByKey).filter(Boolean);
-    if (!mats.length) {
-      mats = (S.pets || []).filter((p) => p.key !== target.key && !(S.petsTeam || []).includes(p.key))
-        .sort((a, b) => a.level - b.level || a.grade - b.grade).slice(0, 3);
-    }
-    mats = [...new Map(mats.map((p) => [p.key, p])).values()].slice(0, 3);
-    if (!mats.length) return { ok: false, msg: '没有可消耗的幻兽（出战队伍里的不能喂）' };
-    if (target.level >= target.maxLevel) return { ok: false, msg: '这只幻兽已经满级了' };
-    const gain = petFeedTotal(mats);
-    const gold = petFeedCost(gain, mats.length);
-    if (integer(S.goldPoint, 0) < gold) return { ok: false, msg: '金松果不足（需要 ' + gold + ' 个）' };
-    S.goldPoint = integer(S.goldPoint, 0) - gold;
-    const removed = new Set(mats.map((p) => p.key));
-    S.pets = (S.pets || []).filter((p) => !removed.has(p.key));
-    target.exp = Math.max(0, integer(target.exp, 0) + gain);
-    let levels = 0;
-    while (target.level < target.maxLevel) {
-      target.nextExp = petNextExp(target.level);
-      if (target.exp < target.nextExp) break;
-      target.exp -= target.nextExp;
-      target.level += 1;
-      levels += 1;
-    }
-    if (target.level >= target.maxLevel) target.exp = 0;
-    target.nextExp = petNextExp(target.level);
-    S.petsTeam = (S.petsTeam || []).filter((k) => (S.pets || []).some((p) => p.key === k));
-    save();
-    return { ok: true, target: petInfo(target), gained: gain, levels, gold, materials: mats.map((p) => p.name) };
-  }
-  // 进化：消耗目标 + 2 只同星级非出战幻兽 + 金松果，变成高一星的随机幻兽。
-  // 不给 / 不是数组时保留旧的「自动取前两只」行为，供老调用与存档脚本兼容。
+  // 省略材料时兼容旧调用，手选材料无效时必须拒绝。
   function evolvePet(targetKey, materialKeys) {
     const target = petByKey(targetKey);
     if (!target) return { ok: false, msg: '找不到要进化的幻兽' };
@@ -1486,19 +1455,24 @@
     const def = randomPetDef(nextGrade);
     const pet = makePet(def, 1);
     const remove = new Set([target.key, ...mats.map((p) => p.key)]);
-    const wasTeam = (S.petsTeam || []).includes(target.key);
+    const team = S.petsTeam || [];
+    const wasTeam = team.includes(target.key);
+    const benched = wasTeam && teamLeadership(
+      team.map((k) => k === target.key ? pet : petByKey(k)).filter(Boolean)
+    ) > petLeadership();
     S.goldPoint = integer(S.goldPoint, 0) - cost;
     S.pets = (S.pets || []).filter((p) => !remove.has(p.key));
     S.pets.push(pet);
-    S.petsTeam = (S.petsTeam || []).filter((k) => k !== target.key);
-    if (wasTeam) S.petsTeam.push(pet.key);
+    if (wasTeam) {
+      S.petsTeam = benched ? team.filter((k) => k !== target.key)
+        : team.map((k) => k === target.key ? pet.key : k);
+    }
     save();
-    return { ok: true, pet: petInfo(pet), cost, materials: mats.map((p) => p.name) };
+    const msg = '进化成功：' + pet.name + '（' + pet.grade + '★）' + (benched ? '，领导力不足，已自动下阵' : '');
+    return { ok: true, pet: petInfo(pet), cost, materials: mats.map((p) => p.name), benched, msg };
   }
 
-
-  // 幻兽只提供特技（触发式效果），不给任何面板加成：力 / 敏 / 速 / 命都不动。
-  // 人机与玩家同一口径 —— 人机也不补这一层，别在 `genAI` 里加“补偿”。
+  // 幻兽只提供特技，敌我双方的面板都不叠幻兽属性。
 
   function randomPetLoadout(level, count) {
     ensurePetTables();
@@ -1522,6 +1496,78 @@
       });
     }
     return out;
+  }
+
+  const PET_FEED_BASE_EXP = 50;
+  const PET_FEED_STAR_EXP = { 1: 100, 2: 200, 3: 500, 4: 1000, 5: 2000 };
+  function petFeedOffer(pet) {
+    ensurePetTables();
+    if (!pet) return 0;
+    const level = Math.max(1, integer(pet.level, 1, 1));
+    const grade = Math.max(1, Math.min(5, integer(pet.grade, 1, 1)));
+    return 25 * level * (level + 1) + (PET_FEED_STAR_EXP[grade] || 0);
+  }
+  const petFeedTotal = (mats) => (Array.isArray(mats) && mats.length
+    ? mats.reduce((n, p) => n + petFeedOffer(p), 0) + PET_FEED_BASE_EXP : 0);
+  const PET_FEED_MATERIAL_GOLD = 10;
+  const petFeedCost = (exp, materialCount) => Math.floor(Math.max(0, Number(exp) || 0) / 80)
+    + Math.max(0, integer(materialCount, 0)) * PET_FEED_MATERIAL_GOLD;
+
+  // 直接发一只已经掷定的幻兽（征战「随机幻兽」奖品）：种类/等级来自服务端
+  // 奖池的 `prize.pet`，这里只做字典校验与容量检查，不重新随机。
+  function grantPet(spec) {
+    ensurePetTables();
+    if (!S || !Array.isArray(S.pets)) return { ok: false, msg: '幻兽数据还没准备好' };
+    const def = PET_BY_ID.get(Number(spec && spec.id));
+    if (!def) return { ok: false, msg: '没有这只幻兽' };
+    const full = petCapacityError();
+    if (full) return { ok: false, msg: full };
+    const pet = makePet(def, Number(spec && spec.level) || 1);
+    S.pets.push(pet);
+    save();
+    return { ok: true, pet: petInfo(pet) };
+  }
+
+  function feedPet(targetKey, materialKeys) {
+    const target = petByKey(targetKey);
+    if (!target) return { ok: false, msg: '找不到要喂养的幻兽' };
+    // 联机动作将缺省材料转成空列表。手选材料一旦失效，不能改用别的幻兽。
+    const keys = Array.isArray(materialKeys) ? materialKeys.map(String)
+      : materialKeys == null ? [] : [String(materialKeys)];
+    let mats;
+    if (keys.length) {
+      if (keys.length > 3 || keys.includes(target.key) || new Set(keys).size !== keys.length) {
+        return { ok: false, msg: '请选择 1 到 3 只不同的材料幻兽' };
+      }
+      mats = keys.map(petByKey);
+      if (mats.some((p) => !p)) return { ok: false, msg: '选择的材料幻兽不存在' };
+      if (mats.some((p) => (S.petsTeam || []).includes(p.key))) return { ok: false, msg: '出战队伍里的幻兽不能作为材料' };
+    } else {
+      mats = (S.pets || []).filter((p) => p.key !== target.key && !(S.petsTeam || []).includes(p.key))
+        .sort((a, b) => a.level - b.level || a.grade - b.grade).slice(0, 3);
+    }
+    if (!mats.length) return { ok: false, msg: '没有可消耗的幻兽（出战队伍里的不能喂）' };
+    if (target.level >= target.maxLevel) return { ok: false, msg: '这只幻兽已经满级了' };
+    const gain = petFeedTotal(mats);
+    const gold = petFeedCost(gain, mats.length);
+    if (integer(S.goldPoint, 0) < gold) return { ok: false, msg: '金松果不足（需要 ' + gold + ' 个）' };
+    S.goldPoint = integer(S.goldPoint, 0) - gold;
+    const removed = new Set(mats.map((p) => p.key));
+    S.pets = (S.pets || []).filter((p) => !removed.has(p.key));
+    target.exp = Math.max(0, integer(target.exp, 0) + gain);
+    let levels = 0;
+    while (target.level < target.maxLevel) {
+      target.nextExp = petNextExp(target.level);
+      if (target.exp < target.nextExp) break;
+      target.exp -= target.nextExp;
+      target.level += 1;
+      levels += 1;
+    }
+    if (target.level >= target.maxLevel) target.exp = 0;
+    target.nextExp = petNextExp(target.level);
+    S.petsTeam = (S.petsTeam || []).filter((k) => (S.pets || []).some((p) => p.key === k));
+    save();
+    return { ok: true, target: petInfo(target), gained: gain, levels, gold, materials: mats.map((p) => p.name) };
   }
 
   function validLocalDate(date) { return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date); }
@@ -1700,7 +1746,6 @@
     return { ok: true, msg: '已让【' + name + '】离开师门' };
   }
 
-
   // 把 S.props 里超过上限的数量收口（save 前统一调用）。
   function clampProps() {
     if (!S || !object(S.props)) return;
@@ -1749,9 +1794,7 @@
     return false;
   }
 
-  // 存档：主存档 = 游戏目录下的 save/progress.json
-  // · 有本地服务器：进度只写这个文件，浏览器 localStorage 不再当存档用
-  // · 没有本地服务器（GitHub Pages、file://）：退回 localStorage，否则无处可存；
+  // 本地传输可用时以 save/progress.json 为准，否则回退 localStorage。
   const SAVE_URL = '__save';
   const LEGACY_KEY = SAVE_KEY;                       // 旧的 localStorage 存档键
   const fileState = { available: false, transportReady: false, checked: false, code: 0, fileAt: 0, fileExists: false, fileLevel: 0, fileReborn: 0, fileBackup: false, lastProbe: 0, error: '', reason: '', lastWrite: 0, lastLoad: 0, lastRead: 0, lastReadErr: '', conflict: false, dirty: false, freshLocal: false, forceWrite: false, path: 'save/progress.json' };
@@ -2178,21 +2221,19 @@
     if (!fileState.dirty) return;
     if (storageMode() === 'file' || saveTransport) writeMirror();
     if (storageMode() !== 'file' && !saveTransport) return;
-// 与防抖/立即保存共用队列、冲突保护和成功确认；隐藏事件重复到达也不并发写盘。
+    // 与防抖/立即保存共用队列、冲突保护和成功确认；隐藏事件重复到达也不并发写盘。
     return fileWrite(false, { background: true, keepalive: true });
   }
   // 原生壳（Android MainActivity.onPause）通过这个入口在切后台时立刻刷盘。
   // 不能只依赖 pagehide：Tauri Android WebView 在按 Home/被系统回收时不一定派发。
   try { if (typeof window !== 'undefined') window.__ssdzFlushSave = flushFileWrite; } catch (e) {}
   if (typeof window !== 'undefined' && window.addEventListener) {
-    // 只留 `pagehide` 与「页面隐藏」两个出口：`beforeunload` 与它们重复，
-    // 关页/切后台时会把同一份 360 KB 存档连发三遍（2026-10 审计）。
+    // 不重复绑定 beforeunload，避免切后台时重复写盘。
     window.addEventListener('pagehide', flushFileWrite);
     if (typeof document !== 'undefined' && document.addEventListener) {
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushFileWrite(); });
     }
   }
-
 
   function newGame(name, opts) {
     const mode = validSaveMode(opts && opts.uiMode) ? String(opts.uiMode) : slotMode();
@@ -2247,7 +2288,6 @@
     return settings().showSkip !== false && unlockedSkip();
   }
 
-
   function tickEnergy() {
     syncDailyStats();
     const now = nowMs();
@@ -2301,8 +2341,6 @@
   }
   function energyHardCap() { return ENERGY_HARD_CAP; }
 
-
-
   function weaponList() {
     const out = [];
     weaponsMap.each((id, v) => { if (v && +id > 0) out.push({ id: +id, name: v.name, harm: v.harm, type: v.type }); });
@@ -2334,7 +2372,6 @@
   }
   function myWeapons() { return S.weapons.map(weaponInst).filter(Boolean); }
   function mySkills() { return S.skills.map(skillInst).filter(Boolean); }
-
 
   function skillList() {
     const out = [];
@@ -2372,7 +2409,6 @@
 
   function wsLimit() { return GData.wsLimit(S.level); }
   function ownedWSCount() { return S.weapons.length + S.skills.filter(s => Number(String(s).split(':')[0]) !== MASTER_SKILL_ID).length; }
-
 
   // 原版 `getNeed(level)` 直接读 upgradeMap 的 `coin` / `book`：
   // `UPGRADE_COIN` 只留给旧存档/旧调用方兜底，正常路径一律用行内 coin。
@@ -2451,7 +2487,6 @@
           : '升级失败：继续加油吧。' + (nextRate ? '（下次成功率 ' + nextRate + '%）' : '')),
     };
   }
-
 
   let gearKeySeq = 1;
   // 旧档/网页版 32「龟甲术N%几率抵挡2次」在 ssfight 表里已改为 44「龟甲术防降属性效果+N%」；
@@ -2560,7 +2595,7 @@
     if (!blackGearEnabled() && isBlackGearId(g.id)) return false;
     const gi = gearInst(g.id);
     if (!gi || S.level < gi.useLevel) return false;
-    for (const o of S.gears) if (o.used && gearInst(o.id) && gearInst(o.id).type === gi.type) o.used = false;
+    for (const o of S.gears) if (o.used && gearPart(o.id) === gi.type) o.used = false;
     g.used = true; save(); return true;
   }
   function unwear(gearKey) {
@@ -2615,10 +2650,36 @@
   // 经典模式星标已整体移除，等价于「穿着中 > 获得顺序」。
   function gearsInDisplayOrder(list) {
     const src = Array.isArray(list) ? list : myGears();
-    return src
-      .map((gear, index) => ({ gear, index, rank: (gear.used ? 0 : 2) + (isGearStarred(gear) ? 0 : 1) }))
-      .sort((a, b) => (a.rank - b.rank) || (a.index - b.index))
-      .map((item) => item.gear);
+    const stars = starEnabled() ? new Set() : null;
+    if (stars) {
+      for (const gear of (S && S.gears) || []) if (gear.starred === true) stars.add(gear.key);
+    }
+    const buckets = [[], [], [], []];
+    for (const gear of src) {
+      const starred = stars && (gear.starred === true || (gear.key && stars.has(gear.key)));
+      buckets[(gear.used ? 0 : 2) + (starred ? 0 : 1)].push(gear);
+    }
+    return buckets[0].concat(buckets[1], buckets[2], buckets[3]);
+  }
+
+  // 把一份对手穿戴表规整成 `[{id, ext, type}]`（`type` 缺失时按装备字典反查）。
+  // 原版这些都由服务端下发；复刻的 `genAI` 抽出来的装备没有 `type`，
+  function normalizeFoeGears(list) {
+    return (Array.isArray(list) ? list : []).map((g) => {
+      const id = Number(g && g.id != null ? g.id : g);
+      if (!Number.isFinite(id) || id <= 0) return null;
+      const out = {
+        id: id,
+        ext: Array.isArray(g && g.ext) ? g.ext.slice(0, 3) : [],
+        attr: g && g.attr ? g.attr : undefined,
+        type: g && g.type != null ? Number(g.type) : gearPart(id),
+      };
+      // 历史快照可能以紫装 ID 加橙标记存储，重放时保留快照原值。
+      if (g && g.orange === true) out.orange = true;
+      const gemLv = g && g.gem && gemLevel(g.gem.id);
+      if (gemLv) out.gem = { id: 100 + gemLv, units: normalizeGemUnits(g.gem.units, normalizeExt(out.ext), gemLv) };
+      return out;
+    }).filter(Boolean);
   }
 
   const PROP_SELL_OVERRIDES = Object.freeze({
@@ -2778,7 +2839,6 @@
     return { ok: true, success: false, msg: '合成失败，宝石没有变化' };
   }
 
-
   const GEM_SOCKET_COST = 0;
   const GEM_UNSOCKET_COST = 5;
   function socketGem(gearKey, gemId) {
@@ -2813,7 +2873,6 @@
     return { ok: true, msg: '已卸下宝石（−' + GEM_UNSOCKET_COST + ' 金松果），宝石放回背包' };
   }
 
-
   const GEAR_COST_BY_QUALITY = Object.freeze([30, 40, 50, 60, 200, 1000]);
   // 联机融合价单独一档：普通/优秀/杰出/卓越/传说/黑色。
   const ONLINE_FUSION_COST_BY_QUALITY = Object.freeze([30, 40, 50, 100, 200, 200]);
@@ -2826,6 +2885,17 @@
     return table[Math.max(0, Math.min(table.length - 1, integer(quality, 0)))] || table[0];
   }
 
+  function finishGearComposition(propId, id, quality, cost) {
+    const gear = insertGear(id, randomExtForQuality(quality));
+    if (!gear) return { ok: false, msg: '合成失败：装备数据异常，材料未消耗' };
+    S.props[propId] -= 10;
+    if (S.props[propId] <= 0) delete S.props[propId];
+    S.goldPoint -= cost;
+    bumpDaily('merge', 1, true);
+    save();
+    return { ok: true, gear };
+  }
+
   function composeGear(propId) {
     propId = Number(propId);
     if (S.gears.length >= gearCapacity()) return { ok: false, msg: '装备已满（' + S.gears.length + '/' + gearCapacity() + '），先卖掉或融合几件' };
@@ -2835,8 +2905,7 @@
       if ((S.props[propId] || 0) < 10) return { ok: false, msg: '碎片不足10个！' };
       const cost = gearCostOf(5);
       if (S.goldPoint < cost) return { ok: false, msg: '金松果不足' + cost + '！' };
-      const ids = [];
-      gearMap.each((k, v) => { if (Number(v.setId) === blackSet) ids.push(Number(v.id)); });
+      const ids = gearIdsForSet(blackSet);
       if (ids.length !== 4) return { ok: false, msg: '黑装数据不完整' };
 
       const typeOf = (id) => Number((gearMap.getValue(id) || {}).type);
@@ -2851,19 +2920,7 @@
           if (missing.length) gid = missing[Math.floor(Math.random() * missing.length)];
         }
       }
-      S.props[propId] -= 10;
-      if (S.props[propId] <= 0) delete S.props[propId];
-      S.goldPoint -= cost;
-      const g = addGear(gid, randomExtForQuality(5));
-      if (!g) {
-        S.props[propId] = (S.props[propId] || 0) + 10;
-        S.goldPoint += cost;
-        save();
-        return { ok: false, msg: '合成失败：装备数据异常，材料已退回' };
-      }
-      bumpDaily('merge', 1, true);
-      save();
-      return { ok: true, gear: g };
+      return finishGearComposition(propId, gid, 5, cost);
     }
     if (![24, 25, 26].includes(propId)) return { ok: false, msg: '请选择装备碎片' };
     if ((S.props[propId] || 0) < 10) return { ok: false, msg: '碎片不足10个！' };
@@ -2874,59 +2931,48 @@
     gearSetMap.each((k, v) => { if (parseInt(v.quality) === quality) candidates.push(parseInt(v.id)); });
     if (!candidates.length) return { ok: false, msg: '装备数据异常，请稍后再试' };
     const setId = candidates[Math.floor(Math.random() * candidates.length)];
-    const gearsOfSet = [];
-    gearMap.each((k, v) => { if (parseInt(v.setId) === setId) gearsOfSet.push(parseInt(v.id)); });
+    const gearsOfSet = gearIdsForSet(setId);
     if (!gearsOfSet.length) return { ok: false, msg: '装备数据异常，请稍后再试' };
     const gid = gearsOfSet[Math.floor(Math.random() * gearsOfSet.length)];
-    S.props[propId] -= 10; S.goldPoint -= cost;
-    const g = addGear(gid, randomExtForQuality(quality));
-    if (!g) {
-      S.props[propId] = (S.props[propId] || 0) + 10;
-      S.goldPoint += cost;
-      save();
-      return { ok: false, msg: '合成失败：装备数据异常，材料已退回' };
-    }
-    bumpDaily('merge', 1, true);
-    save();
-    return { ok: true, gear: g };
+    return finishGearComposition(propId, gid, quality, cost);
   }
+
   function gearPart(id) {
     const def = gearMap.getValue(id);
     return def ? Number(def.type) : -1;
   }
-  // 把一份对手穿戴表规整成 `[{id, ext, type}]`（`type` 缺失时按装备字典反查）。
-  // 原版这些都由服务端下发；复刻的 `genAI` 抽出来的装备没有 `type`，
-  function normalizeFoeGears(list) {
-    return (Array.isArray(list) ? list : []).map((g) => {
-      const id = Number(g && g.id != null ? g.id : g);
-      if (!Number.isFinite(id) || id <= 0) return null;
-      const out = {
-        id: id,
-        ext: Array.isArray(g && g.ext) ? g.ext.slice(0, 3) : [],
-        attr: g && g.attr ? g.attr : undefined,
-        type: g && g.type != null ? Number(g.type) : gearPart(id),
-      };
-      // 历史快照可能以紫装 ID 加橙标记存储，重放时保留快照原值。
-      if (g && g.orange === true) out.orange = true;
-      const gemLv = g && g.gem && gemLevel(g.gem.id);
-      if (gemLv) out.gem = { id: 100 + gemLv, units: normalizeGemUnits(g.gem.units, normalizeExt(out.ext), gemLv) };
-      return out;
-    }).filter(Boolean);
-  }
+
   function gearPartQuality(id) {
     const def = gearMap.getValue(id);
     const set = def ? gearSetMap.getValue(parseInt(def.setId)) : null;
     return set ? parseInt(set.quality) : -1;
   }
 
-  function gearIdsOf(part, quality) {
-    const out = [];
-    gearMap.each((k, v) => { if (Number(v.type) === Number(part) && gearPartQuality(parseInt(v.id)) === Number(quality)) out.push(parseInt(v.id)); });
-    return out;
+  // gamedata 注册完所有装备后再建索引，保留字典顺序以兼容固定种子的抽取。
+  let gearIndex;
+  function indexedGears() {
+    if (gearIndex) return gearIndex;
+    const bySet = new Map(), bySlot = new Map();
+    gearMap.each((_, row) => {
+      const id = Number(row.id), setId = Number(row.setId);
+      const slot = Number(row.type) + ':' + gearPartQuality(id);
+      if (!bySet.has(setId)) bySet.set(setId, []);
+      if (!bySlot.has(slot)) bySlot.set(slot, []);
+      bySet.get(setId).push(id);
+      bySlot.get(slot).push(id);
+    });
+    gearIndex = { bySet, bySlot };
+    return gearIndex;
+  }
+  function gearIdsForSet(setId) {
+    return indexedGears().bySet.get(setId) || [];
+  }
+  function gearIdsOf(part, quality, allow) {
+    const ids = indexedGears().bySlot.get(Number(part) + ':' + Number(quality)) || [];
+    return typeof allow === 'function' ? ids.filter((id) => allow(id)) : ids.slice();
   }
   function gearName(id) { const d = gearMap.getValue(id); return d ? d.name : ''; }
   function gearSetOf(id) { const d = gearMap.getValue(id); return d ? parseInt(d.setId) : -1; }
-
 
   const GEAR_PART_SUFFIX = /(头巾|头饰|头盔|护额|手套|拳套|拳甲|服|铠甲|衣服|鞋|短靴)$/;
   function gearSetFamily(id) {
@@ -3123,8 +3169,7 @@
     const key = Number(setId);
     if (!Number.isFinite(key)) return '';
     if (FUSION_SET_FAMILY.has(key)) return FUSION_SET_FAMILY.get(key);
-    const names = [];
-    gearMap.each((k, v) => { if (Number(v.setId) === key) names.push(stripFusionPart(v.name)); });
+    const names = gearIdsForSet(key).map((id) => stripFusionPart(gearName(id)));
     let family = names[0] || '';
     for (const name of names.slice(1)) {
       while (family && name.indexOf(family) !== 0) family = family.slice(0, -1);
@@ -3177,7 +3222,6 @@
     if (!target) return null;
     return { id: target.id, family: target.family, part: part, quality: quality + 1 };
   }
-
 
   function pickBlackMergeTarget(gs, part) {
     const pool = gearIdsOf(part, 5);
@@ -3296,6 +3340,7 @@
     save();
     return { ok: true, gear: Object.assign(g, { mutant: target.mutant }) };
   }
+
   function autoEnergyPotion(need) {
     const s = state();
     const deficit = Math.max(0, (Number(need) || 0) - s.energy);
@@ -3370,6 +3415,7 @@
     return gear;
   }
 
+  // 由外层检查背包容量，融合时允许替换材料，扣账与发放完成后统一保存。
   function insertGear(id, ext, attr) {
     if (!blackGearEnabled() && isBlackGearId(id)) return null;
     const rolled = attr == null ? rollGearAttr(id) : (integer(attr, 0, 0) || rollGearAttr(id));
@@ -3393,7 +3439,7 @@
     });
     if (!ids.length) return null;
     const id = ids[Math.floor(Math.random() * ids.length)];
-    const gear = addGear(id, randomExtForQuality(0));
+    const gear = insertGear(id, randomExtForQuality(0));
     if (!gear) return null;
     S.starterGearGiven = true;
     save();
@@ -3424,8 +3470,6 @@
     }
     return effects;
   }
-
-
 
   function permanentStatTotal(source) {
     const s = object(source) ? source : S;
@@ -3519,18 +3563,12 @@
     }
     return { power: Math.round(power), agility: Math.round(agility), speed: Math.round(speed), hp: Math.round(hp) };
   }
-  // 状态页 / 面板显示只读 `totalStats`（基础属性 + 装备 + 被动技能 + 道具丸）。
-  // 幻兽只提供特技，力 / 敏 / 速 / 命一律不加，所以这里（以及战斗体）都不该再叠幻兽。
-
-
 
   const SHOP_DAILY_PILLS = [3, 4, 5, 7];
   const SHOP_PILL_LIMIT = 3;
 
   const SHOP_DAILY_ENERGY = [1, 2];
   const SHOP_ENERGY_LIMIT = 3;
-  // 注意道具行里最后一个字段是 useType，不是购买数量 —— 限购只认这里。
-  const SHOP_DAILY_LIMITS = { 39: 5, 87: 1 };
   function shopLimit(id) {
     const key = Number(id), prop = propMap.getValue(key);
     if (!prop) return 0;
@@ -3554,6 +3592,10 @@
     const buyable = !!prop && prop.buy === 'true';
     return { date: S.shopPurchaseDate, limit, bought, remaining: buyable ? Math.max(0, limit - bought) : 0, buyable };
   }
+  function propCapacityError(id, count) {
+    const room = Math.max(0, PROP_HARD_CAP - bagCountOf(id));
+    return count > room ? '背包数量上限为 ' + PROP_HARD_CAP + '，还可放入 ' + room + ' 个' : '';
+  }
   function buyProp(id, count) {
     id = Number(id);
     const p = propMap.getValue(id);
@@ -3563,6 +3605,8 @@
     if (!Number.isSafeInteger(count) || count <= 0) return { ok: false, msg: '购买数量必须是正整数' };
     const status = purchaseStatus(id);
     if (count > status.remaining) return { ok: false, limited: true, msg: status.remaining ? `今日还可购买${status.remaining}个${p.name}` : `${p.name}今日已达限购${status.limit}个`, ...status };
+    const full = propCapacityError(id, count);
+    if (full) return { ok: false, msg: full };
     const cost = parseInt(p.price) * count;
     if (!Number.isSafeInteger(cost) || cost < 0) return { ok: false, msg: '商品价格无效' };
     if (!debugOn('freeShop')) {
@@ -3575,6 +3619,7 @@
     save();
     return { ok: true, msg: `购买了${p.name}x${count}`, ...purchaseStatus(id) };
   }
+
   // 原版 `rankgoodsMap` 的 23 件商品；价格（积分/金杯/金松果）与 `timesLimit` 都在这里判，
   // 限购分四类：每周 / 每月（狂战）/ 账号累计（仅离线）/ 开服以来累计额度（永久属性货）。
   // 魔法袋（goods 19）自 2026-12-13 起改为每周限兑 1 次，按自身 `timesLimit` 走周账。
@@ -3766,21 +3811,18 @@
     }
     const count = Math.max(1, Math.floor(Number(item.count) || 1));
     const gearId = Number(item.goodsId);
-    if (String(item.type) !== '2' && !propMap.getValue(gearId)) {
-      return { ok: false, msg: '道具数据异常，兑换失败。' };
-    }
-    if (String(item.type) === '2' && S.gears.length >= gearCapacity()) {
-      return { ok: false, msg: '装备已满（' + S.gears.length + '/' + gearCapacity() + '），先卖掉或融合几件' };
-    }
-    // 先生成装备再扣账：`addGear` 失败时不能让金杯/金松果先掉。
-    if (String(item.type) === '2') {
-      if (!addGear(gearId, randomExt(2))) return { ok: false, msg: '装备数据异常，兑换失败。' };
+    const isGear = String(item.type) === '2';
+    if (isGear) {
+      if (S.gears.length >= gearCapacity()) return { ok: false, msg: '装备已满（' + S.gears.length + '/' + gearCapacity() + '），先卖掉或融合几件' };
+      if (!insertGear(gearId, randomExt(2))) return { ok: false, msg: '装备数据异常，兑换失败。' };
+    } else {
+      if (!propMap.getValue(gearId)) return { ok: false, msg: '道具数据异常，兑换失败。' };
+      const full = propCapacityError(gearId, count);
+      if (full) return { ok: false, msg: full };
+      S.props[gearId] = (Number(S.props[gearId]) || 0) + count;
     }
     S.goldCup = Math.max(0, Number(S.goldCup) || 0) - needCup;
     S.goldPoint = Math.max(0, Number(S.goldPoint) || 0) - needGold;
-    if (String(item.type) !== '2') {
-      S.props[gearId] = (Number(S.props[gearId]) || 0) + count;
-    }
     if (lim.stat) S.rankStatUsed = lim.bought + 1;
     else {
       const bag = lim.monthly ? S.rankMonthPurchases : lim.account ? S.rankPurchaseTotals : S.rankPurchases;
@@ -3802,8 +3844,7 @@
     if (roll < 0.10) setId = Math.random() < 0.5 ? 71 : 72;
     else if (roll < 0.40) setId = 46;
     else setId = 47;
-    const ids = [];
-    gearMap.each((k, v) => { if (Number(v.setId) === setId) ids.push(Number(v.id)); });
+    const ids = gearIdsForSet(setId);
     if (!ids.length) return null;
     const id = ids[Math.floor(Math.random() * ids.length)];
     const def = gearMap.getValue(id);
@@ -3969,7 +4010,7 @@
     } else if (reward.kind === 'gear') {
       if (!blackGearEnabled() && isBlackGearId(reward.id)) return false;
       if (S.gears.length >= gearCapacity()) return false;
-      if (!addGear(Number(reward.id), randomExtForQuality(5))) return false;
+      if (!insertGear(Number(reward.id), randomExtForQuality(5))) return false;
     } else return false;
     return true;
   }
@@ -4055,7 +4096,6 @@
     return confirmChest();
   }
 
-
   function blackCardOptions() {
     if (!blackGearEnabled()) return [];
     return [
@@ -4086,25 +4126,29 @@
     if (!blackGearEnabled()) return [];
     const out = [];
     for (const setId of [71, 72]) {
-      gearMap.each((k, v) => {
-        if (Number(v.setId) !== setId) return;
-        out.push({ id: Number(v.id), name: v.name, type: Number(v.type), setId });
-      });
+      for (const id of gearIdsForSet(setId)) {
+        const row = gearMap.getValue(id);
+        if (row) out.push({ id, name: row.name, type: Number(row.type), setId });
+      }
     }
     return out.sort((a, b) => (a.setId - b.setId) || (a.type - b.type));
   }
 
   function applyBlackGearBox(gearId) {
+    const result = grantBlackGearBox(gearId);
+    if (result.ok) save();
+    return result;
+  }
+  function grantBlackGearBox(gearId) {
     if (!blackGearEnabled()) return { ok: false, msg: '现代界面没有黑装内容' };
     if (S.gears.length >= gearCapacity()) return { ok: false, msg: '装备已满（' + S.gears.length + '/' + gearCapacity() + '），先卖掉或融合几件' };
     const id = Number(gearId);
     const hit = blackGearBoxOptions().find((o) => o.id === id);
     if (!hit) return { ok: false, msg: '请选择一件凤凰或圣熊装备' };
-    const g = addGear(id, randomExtForQuality(5));
+    const g = insertGear(id, randomExtForQuality(5));
     if (!g) return { ok: false, msg: '黑装数据缺失' };
     return { ok: true, gear: g, msg: '获得' + g.name };
   }
-
 
   const ENDLESS_BLACK_CARD_CAP = 10;
 
@@ -4273,7 +4317,7 @@
         if (!/^\d+$/.test(raw)) {
           return { ok: false, needsBlackGearChoice: true, options: blackGearBoxOptions(), msg: '请选择一件黑装' };
         }
-        const box = applyBlackGearBox(Number(raw));
+        const box = grantBlackGearBox(Number(raw));
         if (!box.ok) return box;
         msg = box.msg;
         break;
@@ -4290,6 +4334,7 @@
     if (levelUps) out.ups = levelUps;
     return out;
   }
+
   function gainRandomWS() {
     const pick = wsPool();
     if (!pick.length) return null;
@@ -4328,7 +4373,6 @@
     }
     return picked.map(wsInfo).filter(Boolean);
   }
-
 
   function fruitCode(kind, id) { return (kind === 'weapon' ? 'w' : 's') + Number(id); }
   // 这个果实「出现过 / 被取消过」的武技编码（'w3' / 's7'）。
@@ -4507,8 +4551,6 @@
     return list.some((x) => String(x).indexOf(key) === 0);
   }
 
-
-
   function statPoints(source, key) {
     const s = object(source) ? source : S;
     const raw = Math.max(0, Number(s && s[STAT_FIELDS[key]]) || 0);
@@ -4620,7 +4662,6 @@
     S.goldCupToday = S.arenaCupToday;
     return amount;
   }
-
 
   // 等级提升循环：gainExp 与「转生果解冻」共用，逐级发奖并返回每级增量。
   // 等级冻结（levelFrozen）时经验照常入账，但不消耗经验升级。
@@ -4735,6 +4776,7 @@
     save();
     return true;
   }
+
   // 药丸分两类：属性丸（力/敏/速，含超级版）与经验丸。
   // `tickPropStates` 仍是普通挑战（一场两类全扣）与经验结算（只扣 exp）的公共入口。
   const STAT_PILL_IDS = [3, 4, 5, 41, 42, 43];
@@ -4766,7 +4808,6 @@
     return { exp: boosted, ups: gainExp(boosted) };
   }
 
-
   function composeSeed(seedId) {
     seedId = Number(seedId);
     const fruit = (seedId === 45) ? 47 : (seedId === 46) ? 48 : 0;
@@ -4780,7 +4821,6 @@
     const item = propMap.getValue(fruit);
     return { ok: true, msg: '合成成功：' + (item ? item.name : '果实'), propId: fruit, name: item ? item.name : '果实' };
   }
-
 
   function composeConvertPill() {
     // 属性碎片只换 10/11/12 的力量/敏捷/速度转化丸；永久属性只能从金杯商店
@@ -4800,7 +4840,6 @@
     const item = propMap.getValue(got);
     return { ok: true, msg: '合成成功：' + (item ? item.name : '转化丸'), prop: got, name: item ? item.name : '转化丸' };
   }
-
 
   const VIP_LEVELS = [   // [等级, 被动经验上限/天, 体力恢复倍率]
     [1, 150, 1.1], [2, 150, 1.2], [3, 200, 1.2], [4, 200, 1.3], [5, 250, 1.3],
@@ -4888,7 +4927,6 @@
     syncVipEnergyCap(); save();
     return { until: v.until, level: v.level };
   }
-
 
   // 好友只是本地保存的一份对手快照（名字 + 等级 + 三维），可以切磋，不连接真实玩家。
   // 原版 ssfight 没有好友数量上限：`MainMovie.as` 的 `getFriends`（:2609-2705）把
@@ -4994,7 +5032,6 @@
     };
   }
 
-
   // 随机挑战经验（2026-10 下调）：同级收益整体降低，等级差带来的增幅也大幅收窄。
   // 竞技场（冠军 150／30 体力）保持不变 —— 它是 4 人两轮、要赢才拿满，
   const CHALLENGE_EXP_BASE = 16;
@@ -5079,8 +5116,6 @@
     return battle.revengeCount;
   }
 
-
-
   const AI_PREFIX = ['松果', '橡果', '坚果', '瓜子', '松针', '尾巴', '树梢', '森林', '飞天', '闪电', '暴躁', '萌萌',
     '快乐', '无敌', '狂战', '吃瓜', '鼠胆', '大尾', '老', '小', '铁齿', '铜牙', '旋风', '疾风'];
   const AI_CORE = ['小弟', '小鼠', '大侠', '无双', '王者', '姐姐', '妹妹', '群众', '英雄', '达人', '杀手', '猎手',
@@ -5120,7 +5155,6 @@
   // 两个上下限都随等级单调增长；随机对手在生成完成后按总属性夹到 [下限, 上限]。
   const FOE_TOTAL_HP_DIV = 5;
   const FOE_TOTAL_CACHE = new Map();
-
 
   function foeTotalStats(foe) {
     if (!foe) return 0;
@@ -5389,7 +5423,6 @@
     return foe;
   }
 
-
   const BERSERK_SET_ID = 51;
   const BERSERK_LEVEL = 50;
   const BERSERK_CHANCE_AT_50 = 0.10;
@@ -5412,7 +5445,6 @@
     const lv = Math.max(1, Math.floor(Number(level) || 0));
     return Math.max(1, Math.min(AI_TOOL_MIN_TRUE_LEVEL, Math.floor((lv - 2) / 8) + (lv > 40 ? 1 : 0)));
   }
-
 
   const AI_FULL_GEAR_LEVEL = 40;
   function aiGearMinLevel(level) {
@@ -5444,7 +5476,6 @@
     const jitter = Math.floor(Math.random() * 3) - 1;
     return Math.max(1, Math.min(7, base + jitter));
   }
-
 
   let aiGearBySet;
   function randomAIGears(level) {
@@ -5510,7 +5541,6 @@
     }
     return out;
   }
-
 
   function stageProgress(stageId) {
     return clone(S.stages[stageId] || { npcIndex: 1, passed: false });
@@ -5868,7 +5898,6 @@
     return { day, gold: 150, propId: 2, count: 3, name: '新手福利' };
   }
 
-
   const QUEST_TYPES = [
     { key: 'win',       name: '赢下 {n} 场对战',          steps: [2, 3, 5] },
     { key: 'fight',     name: '进行 {n} 场战斗',          steps: [4, 6, 8] },
@@ -6120,6 +6149,7 @@
     save();
     return { ok: true, msg: '领取成功：' + parts.join('、'), gold: row.gold, exp: row.exp, extras: row.extras, rewards: row.rewards, ups };
   }
+
   // 原版由服务端 `lottery.do` 开奖，客户端只播动画。联机版把奖池搬到
   // `GData.LOTTERY_PRIZES`，扣费与开奖都在 `State`（服务端执行）：
   function lotteryDay() { return ONLINE ? serverDayKey(nowMs()) : localDate(); }
@@ -6199,6 +6229,7 @@
       ups, msg: draws.length === 1 ? draws[0].label : '连抽 ' + draws.length + ' 次',
     };
   }
+
   function claimDaily() {
     const daily = dailyStatus();
     if (daily.claimed) return { ok: false, msg: '今天的奖励已经领取，明天再来吧！', date: daily.date };
@@ -6340,7 +6371,7 @@
     return S.msgSeenAt;
   }
 
-  // · 装备按实例 key记：只删调试时新生成的那几件，玩家原有的 key 不动。
+  // 装备按实例 key 记：只删调试时新生成的那几件，玩家原有的 key 不动。
   const DEBUG_LEDGER_MAX_HISTORY = 200;
   function debugLedgerEnsure() {
     if (!S) return null;
@@ -6588,7 +6619,6 @@
     return { ok: true, removed, summary: debugLedgerSummary(), msg: '已清理 ' + removed.length + ' 项调试所得' };
   }
 
-
   window.State = {
     saveKey: SAVE_KEY, uiModeKey: UI_MODE_KEY, testMode: !!testMode, rememberUiMode,
     save, load, newGame, state, switchMode, activeUiMode, hasModeSave, tickEnergy, energyCountdown,
@@ -6638,7 +6668,7 @@
     BUILDING_UNLOCK_LEVEL, WAR_UNLOCK_LEVEL, buildingUnlockLevel,
     building, buildingUnlocked, buildingTier, buildingUpInfo, upgradeBuilding,
     settleBuildings, buildingBuffClaimed, claimBuildingBuff, activeBuildingBuff,
-    buildingDoubleRate, miracleRecord, normalizeFoeGears,
+    buildingDoubleRate, altarBuffLabel, rollArenaHatch, miracleRecord, normalizeFoeGears,
     petLeadership, petCapacity, petCapacityError, PET_UNLOCK_LEVEL, pets, petByKey, petTeam, hatchPet, grantPet, setPetTeam, feedPet, petFeedOffer, petFeedTotal, petFeedCost, evolvePet, randomPetLoadout, PETS, PET_SKILLS,
     gearPart, gearPartQuality, gearIdsOf, gearSetOf, autoEnergyPotion,
     gearSetFamily, fusionFamilyInfo,

@@ -41,10 +41,12 @@
 
   function oneBattle(fn) {
     return function (...args) {
-      if (activeFlow) return activeFlow;
-      const flow = Promise.resolve().then(() => fn(...args));
-      activeFlow = flow;
-      flow.then(() => { if (activeFlow === flow) activeFlow = null; }, () => { if (activeFlow === flow) activeFlow = null; });
+      const owner = Net.sessionId;
+      if (activeFlow && activeFlow.owner === owner) return activeFlow.flow;
+      const flow = Promise.resolve().then(() => owner === Net.sessionId ? fn(...args) : null);
+      activeFlow = { owner, flow };
+      const release = () => { if (activeFlow && activeFlow.flow === flow) activeFlow = null; };
+      flow.then(release, release);
       return flow;
     };
   }
@@ -63,19 +65,19 @@
       return null;
     }
   }
+  async function submitBattle(path, body) {
+    const owner = Net.sessionId;
+    await refreshMasterLevel();
+    if (owner !== Net.sessionId) throw new Error('登录状态已切换，已取消旧战斗');
+    const idemKey = window.crypto && crypto.randomUUID ? crypto.randomUUID()
+      : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    return O.post(path, body, { idemKey, retryNetwork: true });
+  }
+
   async function requestMatch(body) {
     const closeWait = classic() && window.SfFightResult && SfFightResult.showWait ? SfFightResult.showWait() : () => {};
     try {
-      await refreshMasterLevel();
-      if (body && Object.prototype.hasOwnProperty.call(body, 'rev')) body.rev = O.rev;
-      const key = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-      const submit = () => O.post('/api/battle', body, { idemKey: key });
-      let out;
-      try { out = await submit(); }
-      catch (e) {
-        if (!e || e.code !== 'NETWORK' || !O.ready) throw e;
-        out = await submit();
-      }
+      const out = await submitBattle('/api/battle', body);
       rememberCombat(body.kind, out);
       return out;
     } finally {
@@ -83,13 +85,22 @@
     }
   }
 
-  async function requestChest(combatId, index) {
-    const body = { combatId, index };
-    try { return await O.post('/api/battle/chest', body, { preserveMirror: true }); }
-    catch (e) {
-      if (!e || e.code !== 'NETWORK' || !O.ready) throw e;
-      return O.post('/api/battle/chest', body, { preserveMirror: true });
-    }
+  function claimReward(path, combatId, index) {
+    return O.post(path, { combatId, index }, { preserveMirror: true, retryNetwork: true });
+  }
+
+  function requestChest(combatId, index) {
+    return claimReward('/api/battle/chest', combatId, index);
+  }
+
+  // 领取回调会交给动画层，可能在原会话已经结束后才触发。
+  function bindClaim(claim) {
+    if (typeof claim !== 'function') return undefined;
+    const owner = Net.sessionId;
+    return async index => {
+      if (owner !== Net.sessionId) throw new Error('登录状态已切换，已取消旧战斗的领取');
+      return claim(index);
+    };
   }
 
   function ui() { return window.UI || null; }
@@ -179,16 +190,12 @@
 
           holdUnderlay: o.holdUnderlay === true,
           useProps: false, collectDrops: !!resp.pickups, pickupPlan: resp.pickups,
-          claimPickup: resp.pickups ? async index => {
-            const body = { combatId: resp.combatId, index };
-            try { return await O.post('/api/battle/pickup', body, { preserveMirror: true }); }
-            catch (e) { if (!e || e.code !== 'NETWORK' || !O.ready) throw e; return O.post('/api/battle/pickup', body, { preserveMirror: true }); }
-          } : undefined,
+          claimPickup: resp.pickups ? bindClaim(index => claimReward('/api/battle/pickup', resp.combatId, index)) : undefined,
           skipChest: typeof o.claimChest !== 'function',
           rewardFor: o.rewardFor,
 
           resultNote: o.resultNote,
-          claimChest: o.claimChest,
+          claimChest: bindClaim(o.claimChest),
           onClaimError: o.onClaimError,
 
           skipResultPanel: !o.resultInBattle,
@@ -260,12 +267,12 @@
       if (!window.SfFight || !SfFight.openOnlineChest) throw new Error('宝箱界面未加载，请重新打开游戏');
       await SfFight.openOnlineChest({
         win,
-        claimChest: async index => {
+        claimChest: bindClaim(async index => {
           const out = await requestChest(chest.combatId, index);
           // 宝箱里的经验可能升级：调用方要拿 ups 补升级奖励弹窗。
           if (out && Array.isArray(out.ups) && typeof onUps === 'function') onUps(out.ups);
           return out;
-        },
+        }),
         onClaimError: e => toast(O.errText(e) + '；宝箱已保留，可以重试领取。'),
       });
       return true;
@@ -274,6 +281,7 @@
   }
 
   async function pendingChests(preloaded) {
+    const owner = Net.sessionId;
     try {
       const data = preloaded || await O.get('/api/battle/chest'), list = data.chests || [], c = ui() && UI.classic;
       if (!list.length) { toast('所有战斗宝箱都已领取。'); return; }
@@ -282,8 +290,10 @@
       const m = c.modal('待领战斗宝箱', '<p>共有 ' + Number(data.pendingCount || list.length) + ' 个宝箱未领取。断线或退出后，宝箱仍会保留。</p>' +
         '<p class="small-label">先领取最早一场的宝箱；每场只能获得一次奖励。</p>', [
         { label: '领取宝箱', cls: 'gold', svg: claimSvg, run: async () => {
+          if (owner !== Net.sessionId) return;
           const ups = [];
           await claimChest(list[0], undefined, (got) => ups.push(...got));
+          if (owner !== Net.sessionId) return;
           if (O.ready && window.Main && Main.showHome) Main.showHome();
           // 先回首页再弹升级奖励，避免首页重建把升级页一起换掉。
           if (ups.length && window.UI && UI.classic && UI.classic.showLevelUps) {
@@ -599,7 +609,7 @@
     const arenaParts = [];
     if (rw.phase !== 'semi') {
       if (rw.shards) arenaParts.push('蓝色碎片 +' + rw.shards);
-      if (rw.hatch) arenaParts.push('孵化点 +' + rw.hatch);
+      if (rw.hatch) arenaParts.push('孵化点 +' + rw.hatch + (rw.buffNote ? '（祭坛双倍）' : ''));
     }
     const arenaNote = arenaParts.join('　');
     const played = await play(resp, {
@@ -644,18 +654,10 @@
     const o = opts || {};
 
     const hold = o.hold || null;
-    await refreshMasterLevel();
-    const key = window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
     let resp;
     const body = { targetAccountId: Number(targetAccountId) || 0, rev: O.rev };
     try {
-      try {
-        resp = await O.post('/api/apprentice/recruit', body, { idemKey: key });
-      } catch (e) {
-
-        if (!e || e.code !== 'NETWORK' || !O.ready) throw e;
-        resp = await O.post('/api/apprentice/recruit', body, { idemKey: key });
-      }
+      resp = await submitBattle('/api/apprentice/recruit', body);
     } catch (e) {
       restorePageAfterRejectedRequest(hold, o.target);
       toast(O.errText(e));

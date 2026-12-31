@@ -3517,11 +3517,23 @@ check('黑装：挑战塔 20/50 层黑卡与 100 层自选箱', () => {
 });
 
 check('黑装：100 层自选箱（89）排在背包第一页最前，不会看起来像没进背包', () => {
-  /* 自选箱按 id 升序会排到所有道具之后；背包一页 6 格，玩家在第一页根本看不到。
-   * 现在 classic-ui 的 bagSort 把 89 固定在最前（开包与就地刷新共用同一个排序）。 */
-  const cu = fs.readFileSync(path.join(ROOT, 'js', 'classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(cu, /const bagSort = [\s\S]*?Number\(a && a\.id\) === 89[\s\S]*?items\.sort\(bagSort\)[\s\S]*?nextItems\.sort\(bagSort\)/,
-    '背包排序要把 89 放第一页，开包与刷新两处共用');
+  const ui = fs.readFileSync(path.join(ROOT, 'js/classic-ui.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = ui.indexOf('  const BAG_PAGE_SIZE =');
+  const end = ui.indexOf('  function openBag(', start);
+  assert.ok(start > 0 && end > start);
+  let black = true;
+  const ids = [9, 1, 3, 4, 7, 2, 8, 6, 5, 89];
+  const context = {
+    State: { BLACK_PROP_IDS: [89], blackGearEnabled: () => black, bagCountOf: () => 1, chestState: () => ({}) },
+    propMap: { each: fn => ids.forEach(id => fn(id, {})), getValue: id => ({ id }) }
+  };
+  vm.runInNewContext(ui.slice(start, end), context);
+  const slice = page => Array.from(context.bagSlice(false, page).shown, it => it.id);
+  assert.deepEqual(slice(0), [89, 1, 2, 3, 4, 5]);
+  assert.deepEqual(slice(1), [6, 7, 8, 9, 90], '待领取的宝箱仍保留入口');
+  black = false;
+  assert.deepEqual(slice(0), [1, 2, 3, 4, 5, 6], '非黑装模式过滤黑装自选箱');
+  assert.deepEqual(Array.from(context.bagItems('exchange'), it => it.id), [24, 25, 26, 45, 46, 51, 101, 102, 103, 104, 105, 106], '兑换按配方顺序排列');
 });
 
 check('黑装：无尽塔每累计 50 层 1 张黑卡', () => {

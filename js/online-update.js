@@ -566,8 +566,23 @@
     timer = 0;
     retryTimer = 0;
     checkGen++;
+    checking = false;
     // 不清 pending 的话，登出后 `check()` 会一直被它短路，本次进程再也不会检查更新。
     clearPending();
+  }
+  async function readUpdate(gen) {
+    const info = await O.get('/api/update', { auth: false, parallel: true, timeoutMs: 8000 });
+    if (gen !== checkGen) return null;
+    if (!info || !info.ok || !info.version) throw new Error('服务器没有返回版本信息');
+    const mine = await readLocalVersion();
+    if (gen !== checkGen) return null;
+    if (!mine) throw new Error('未能读取本机版本，请稍后重试');
+    const version = norm(info.version);
+    const belowMin = !!info.minVersion && compareVersion(mine, info.minVersion) < 0;
+    return {
+      info, mine, version, force: info.force === true || belowMin,
+      latest: !belowMin && compareVersion(version, mine) <= 0,
+    };
   }
   async function check() {
     if (checking || !O) return null;
@@ -582,27 +597,19 @@
     }
     checking = true;
     try {
-      const info = await O.get('/api/update', { auth: false, parallel: true, timeoutMs: 8000 });
-      // 登出会 `stop()` 并清 pending；这一路请求可能还带着旧会话，回来不能再把提示装回去。
-      if (gen !== checkGen) return null;
-      if (!info || !info.ok || !info.version) return null;
-      const mine = await readLocalVersion();
-      if (!mine) return null;
-      const newer = compareVersion(info.version, mine) > 0;
-      const belowMin = !!info.minVersion && compareVersion(mine, info.minVersion) < 0;
-      if (!newer && !belowMin) return null;
-      const version = norm(info.version);
-      if (dismissedVersion === version) return null;
-      pending = { info, mine, force: info.force === true || belowMin };
+      const update = await readUpdate(gen);
+      if (!update || gen !== checkGen) return null;
+      const { info } = update;
+      if (info.pollSeconds) schedule(Number(info.pollSeconds) * 1000);
+      if (update.latest || dismissedVersion === update.version) return null;
+      pending = update;
       startPump();
       pump();
-      if (info.pollSeconds) schedule(info.pollSeconds);
       return info;
     } catch (e) {
-
       return null;
     } finally {
-      checking = false;
+      if (gen === checkGen) checking = false;
     }
   }
   // 设置页「检查更新」：手动检查不受“稍后再说”/启动阶段影响，有新版本立刻弹更新框。
@@ -610,23 +617,22 @@
     if (!O) return { ok: false, error: '联机模块还没有准备好' };
     if (checking) return { ok: false, busy: true };
     if (busyDialog()) return { ok: false, busy: true };
+    const gen = checkGen;
     checking = true;
     try {
-      const info = await O.get('/api/update', { auth: false, parallel: true, timeoutMs: 8000 });
-      const mine = await readLocalVersion();
-      if (!info || !info.ok || !info.version) return { ok: false, error: '服务器没有返回版本信息' };
-      const version = norm(info.version);
-      const newer = compareVersion(version, mine) > 0;
-      const belowMin = !!info.minVersion && compareVersion(mine, info.minVersion) < 0;
-      if (!newer && !belowMin) return { ok: true, latest: true, version, mine };
+      const update = await readUpdate(gen);
+      if (!update || gen !== checkGen) return { ok: false, cancelled: true };
+      const { info, mine, version, latest, force } = update;
+      if (latest) return { ok: true, latest, version, mine };
       dismissedVersion = '';
       clearPending();
-      const shown = show(info, mine, info.force === true || belowMin, { allowDownload: true });
-      return { ok: true, latest: false, version, mine, shown };
+      const shown = show(info, mine, force, { allowDownload: true });
+      return { ok: true, latest, version, mine, shown };
     } catch (e) {
-      return { ok: false, error: (O && O.errText ? O.errText(e) : String((e && (e.message || e)) || e)) };
+      if (gen !== checkGen) return { ok: false, cancelled: true };
+      return { ok: false, error: O.errText ? O.errText(e) : String((e && e.message) || e) };
     } finally {
-      checking = false;
+      if (gen === checkGen) checking = false;
     }
   }
   function start() {
@@ -646,7 +652,7 @@
     O.on('logout', stop);
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && O) void check();
+    if (!document.hidden && O && timer) void check();
   });
   if (O) start();
 

@@ -725,6 +725,8 @@ def main():
     mode.add_argument("--check", action="store_true", help="只读检查 GitHub、服务器和 Mac 构建前置条件")
     mode.add_argument("--publish", action="store_true", help="执行正式发布")
     mode.add_argument("--resume", action="store_true", help="继续未完成的同一版本")
+    parser.add_argument("--prepare-only", action="store_true", help="仅本地构建并保留待续发状态，不推送或部署")
+    parser.add_argument("--not-before", help="最早发布时刻，需含时区，与 --prepare-only 一起使用")
     parser.add_argument("--json", action="store_true", help="只在标准输出写一条 JSON 结果，进度写入标准错误")
     parser.add_argument("--expect-version", help="仅在目标版本匹配时继续，例如 1.0.105")
     parser.add_argument("--target-version", help="显式指定新版本，覆盖自动补丁号递增")
@@ -733,6 +735,10 @@ def main():
     parser.add_argument("--notes-file", type=Path, help="指定 UTF-8 版本说明，覆盖 nextNotes")
     args = parser.parse_args()
 
+    if args.prepare_only and not (args.publish or args.resume or args.dry_run or args.check):
+        parser.error("--prepare-only 需要显式发布模式")
+    if args.not_before and not args.prepare_only:
+        parser.error("--not-before 需要 --prepare-only")
     if args.json and not any((args.dry_run, args.check, args.publish, args.resume)):
         parser.error("--json 需要明确指定 --dry-run、--check、--publish 或 --resume")
     operation = "plan" if args.dry_run else "check" if args.check else "resume" if args.resume else "publish"
@@ -805,6 +811,13 @@ def execute(args, stack, report):
                      minVersion=resolve_min_version(old, version, current_min, args.min_version),
                      base=git("rev-parse", "HEAD"), peer=args.peer)
 
+    if args.not_before:
+        target = datetime.fromisoformat(args.not_before)
+        if target.tzinfo is None or (pending and state.get("notBefore") != target.isoformat()):
+            raise RuntimeError("指定完整时区，续发时不得改变预约时间")
+        state["notBefore"] = target.isoformat()
+        state["date"] = target.astimezone(timezone(timedelta(hours=8))).date().isoformat()
+    report["notBefore"] = state.get("notBefore")
     version = state["version"]
     current_min = str(read_json(ROOT / "server/update.json").get("minVersion") or "")
     minimum = state.get("minVersion") or current_min
@@ -942,6 +955,11 @@ def execute(args, stack, report):
         raise RuntimeError("打包前工作树已变化")
     phase("package")
     package_server()
+    if args.prepare_only:
+        phase("prepared")
+        return
+    if state.get("notBefore") and time.time() < datetime.fromisoformat(state["notBefore"]).timestamp():
+        raise RuntimeError("尚未到预约发布时间，不推送或部署")
     if not local_tag:
         run("git", "tag", tag, state["commit"])
     phase("push")

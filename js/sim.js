@@ -1,7 +1,7 @@
-// sim.js — 战斗模拟器
-
+// 由 src-game/sim/ 生成，改源文件后运行 node tools/build-game.cjs
 (function () {
   'use strict';
+
   const ONLINE_COMBAT = !!(window.__SSDZ_ONLINE__ || window.__SSDZ_ONLINE_COMBAT__);
   const DOUBLE_THROW_IDS = new Set([5, 6, 8, 9, 13, 14]);
   // 真·野球拳第二拳的隐藏平衡系数：只改伤害，不改技能说明与公告。
@@ -59,11 +59,13 @@
     speedExp: 0.36, apBase: 100,
   });
 
+  // sim 只实现这 7 个主动技：出招池只从这张表挑，数据里抄错的 id 会被跳过、不会空过一回合。
   const ACTIVE_SKILLS = [8, 12, 14, 15, 17, 18, 23];
   const LUCKY_MULTIPLIERS = Object.freeze([1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6]);
-  // 幻兽（原版 `petsInfo` / `petsSkills`，见 MainMovie.as:19146-19148）
-  // 原版客服端只负责播服务端下发的 `attackType 4` 回合（`Squirrel.attack` 的
-  // `attacks.gotoAndStop(29 + weaponSkillId)`），真正的触发与数值在服务端。
+  // 幻兽：原版 petsInfo/petsSkills 只负责播服务端下发的片段，触发与数值在服务端（MainMovie.as:19146）。
+  // 这里按 GData.PETS / PET_SKILL_RULES 重建：行动时 1/6/7/8/9/10/11，装死后 2/4，
+  // 常驻被动 3（低血增伤）/5（闪避回血）；maxTimes=1 即一场一次。
+  // 触发后发 action:'pet' 且 isRound:0，回放层按 attacks 第 29+petId 帧播原版动画，不占 60 手上限。
   const PET_INFO_BY_ID = (() => {
     const map = new Map();
     const list = (window.GData && Array.isArray(GData.PETS)) ? GData.PETS : [];
@@ -84,7 +86,6 @@
     const r = petRule(skillId);
     return r ? (r.trigger == null ? petValue(skillId, level) : r.trigger) : 0;
   };
-  // 把调用方给的幻兽列表（State.petTeam / randomPetLoadout）收成 sim 只认的字段。
   function normalizePetTeam(list) {
     const out = [];
     for (let i = 0; i < (Array.isArray(list) ? list.length : 0) && out.length < 3; i++) {
@@ -104,13 +105,12 @@
     return out;
   }
 
-
+  // 调试开关「无敌模式」：只对玩家侧（side 0）生效。
   function godSave(def) {
     try { return !!(def && def.side === 0 && window.Debug && window.Debug.enabled('godMode')); } catch (e) { return false; }
   }
-  // 「无敌模式」必须名副其实：玩家血量计数器不受任何掉血影响。
-  // 旁路照旧能把血打下去；血量掉到 1 之后，60 手超时会按血量比例判负 ——
-  // 玩家实测「开了无敌，在无尽塔里还是被打死」就是这条（塔里连战继承血量，残血进场更容易超时判负）。
+  /* 无敌必须名副其实：60 手超时按血量比例判负，所以玩家 hp 只增不减（任何更小的赋值直接丢弃），
+   * 否则吸血/持续伤害/自伤/反伤等旁路都能把血打低、超时反而判负。WeakSet 记已装过的战斗体。 */
   const godHpGuarded = new WeakSet();
   function guardGodHp(def) {
     if (!def || def.side !== 0 || godHpGuarded.has(def)) return def;
@@ -121,16 +121,16 @@
       get() { return hp; },
       set(value) {
         const next = Math.max(0, Math.round(Number(value) || 0));
-        if (next < hp && godSave(def)) return;
+        if (next < hp && godSave(def)) return;    // 掉血一律吃掉（开关中途打开也立刻生效）
         hp = next;
       },
     });
     return def;
   }
 
-
-
-
+  // fighter 输入：{name, level, power, agility, speed, hp, maxHp?, weapons[], skills[],
+  //   baseStats?, masterLevel?, npcType?, mech?, mods?, setFx?, pets?, pattern?}（塔字段见调用方）。
+  // mods 副本：只深拷 sim 会 shift() 的 deathSaves，其余浅拷贝，避免吃掉调用方的复活次数。
   function cloneModsForBattle(mods) {
     const out = Object.assign({}, mods);
     if (Array.isArray(mods.deathSaves)) {
@@ -138,6 +138,7 @@
     }
     return out;
   }
+
   function makeCombatant(f, side) {
     const stat = (value, fallback) => Number.isFinite(Number(value)) ? Math.max(1, Number(value)) : fallback;
     const skills = {};
@@ -235,29 +236,29 @@
     };
   }
 
-
-
-
-
+  // 任何扣血途径致死的兜底：涅槃/金蝉脱壳/无敌模式——所有致死路径都必须走这里。
+  // 反噬豁免：免疫一切反伤（荆棘/镜鳞/绝对防御）；判据在被打的一方（att）。
+  // 「闪亮登场」强化期内的武器也免疫反伤：一次性标记挂在出手方，由武器分支设置。
   function reflectImmune(c) {
     if (!c) return false;
     if (c.weaponBoostImmune) return true;
     return !!(c.mods && Number(c.mods.reflectImmune) > 0);
   }
-  // 触发一条免死条目（涅槃 / 涅槃plus / 金蝉脱壳）—— 两个致死判定点共用这一份：
-  // 顺序：先抬生命上限（涅槃plus 的 +20%），再按 healPct 回血（回的是抬过之后的上限），
+  /* 免死条目（涅槃/涅槃plus/金蝉脱壳）的唯一结算点：tryDeathSave 与 applyDamage 共用，
+   * 顺序 = 抬上限 → 按 healPct 回血 → 减伤并进 mods.takenMul → 加本场力/敏/速；
+   * 两处各写一份会让「被打死」与「被毒死」效果不一致。 */
   function consumeDeathSave(def, sv, r) {
     const plusMax = Math.max(0, Number(sv.maxHpMul) || 0);
     if (plusMax > 0) def.maxHp = Math.max(1, Math.round((Number(def.maxHp) || 1) * (1 + plusMax)));
     const plusTaken = Number(sv.takenMul) || 0;
     if (plusTaken) {
-      // 减伤按伤害倍率相乘，不把两条减伤直接相加（否则 60% + 60% 会变成 100% 免疫）。
+      // 减伤按倍率相乘，不能相加（否则 60%+60% 会变成 100% 免疫）。
       const oldTaken = Number(def.mods.takenMul) || 0;
       def.mods.takenMul = Math.max(-0.95, (1 + oldTaken) * (1 + plusTaken) - 1);
       if (r) r.reviveTakenMul = def.mods.takenMul;
     }
     def.hp = sv.healPct ? Math.max(1, Math.round(def.maxHp * sv.healPct)) : 1;
-
+    // 复活后的力/敏/速加成累加到 buffFlat，只影响本场（combatant 每场新建）。
     const mul = Math.max(0, Number(sv.statMul) || 0);
     if (mul > 0) {
       for (const key of ['power', 'agility', 'speed']) {
@@ -267,7 +268,7 @@
     if (!r) return;
     r.deathSave = true;
     r.reviveStatMul = mul > 0 ? mul : undefined;
-
+    // r.revive 只标复活甲：塔按它数「涅槃用掉几次」（C14 叠层时每层有次数）。
     r.revive = sv.revive ? 1 : undefined;
     r.noteText = (r.noteText ? r.noteText + '·' : '') + (sv.name || (sv.healPct ? '涅槃' : '金蝉脱壳'));
     r.noteSide = def.side;
@@ -282,17 +283,17 @@
     return false;
   }
 
-
+  // fakeDieSide 必须带到外层回合，否则回放把「装死」画在挨打的那位（见 battle.js）。
   function inheritFakeDie(r, rr) {
     r.fakeDie = true;
     if (rr.fakeDieSide != null) r.fakeDieSide = rr.fakeDieSide;
     if (rr.fakeDieReflect) r.fakeDieReflect = true;
   }
-
+  // 真·色诱之术：脱光期间装备属性与附加能力全部失效（回到裸属性）。
   function stripped(c) { return Number(c.stripTurns) > 0; }
   function statOf(c, key) { return stripped(c) ? c.baseStats[key] : c[key]; }
-
   function healOf(c, amount) { return Math.max(0, Math.round(Number(amount) * (c.healMul == null ? 1 : c.healMul))); }
+
   // 空手 = 虚拟拳套白值 × (1 + 力量/120)：拳套白值随等级成长（3 + 0.55×等级），
   // 保证徒手始终弱于同级中位武器；武器走半乘半加，不再与徒手共用力量斜率。
   function fistDamage(c, roll) {
@@ -321,12 +322,14 @@
     return Math.max(1, Math.round(p));
   }
 
+  // 低血门槛判定：塔 buff 的攻/敏/速加成都共用它。
   function lowHpActive(c) {
     const th = c.mods && Number(c.mods.lowHpAt);
     return !!(th > 0 && c.maxHp > 0 && c.hp <= c.maxHp * th);
   }
-  // 回合开始类增益（塔 buff，每场战斗重置）
-  // roundMaxHpMul  玉石俱焚：双方生命上限各乘一次（向下取整），当前血量跟着裁
+  /* 回合开始类增益（塔 buff）：roundStatPct 越战越勇累加力/敏/速；catchUpPct 后发制人补差距
+   * 并把对手同项压回同样的量；roundMaxHpMul 玉石俱焚乘双方上限。
+   * 都写在 buffFlat/maxHp 上，每个 combatant 每场新建 → 战斗结束自动清零。 */
   function applyRoundAuras(actor, foe, push) {
     const m = actor.mods || {};
     const statPct = Number(m.roundStatPct) || 0;
@@ -348,7 +351,8 @@
       if (best) {
         const gain = Math.max(1, Math.round(best.gap * catchPct));
         actor.buffFlat[best.key] = (actor.buffFlat[best.key] || 0) + gain;
-
+        /* 镜像削弱：我方补多少，对手那一项就掉多少（写 foe.buffFlat 负数）；
+         * gain ≤ 差距，所以对手最多被压到与我方持平，eff 出口另有 Math.max(1, …) 兜底。 */
         if (foe && foe.buffFlat) foe.buffFlat[best.key] = (foe.buffFlat[best.key] || 0) - gain;
         if (push) push({ attacker: actor.side, action: 'buff', noteText: '后发制人', noteSide: actor.side,
           aura: { key: best.key, gain: gain, drain: gain, drainSide: foe ? foe.side : null } });
@@ -361,27 +365,27 @@
         c.maxHp = Math.max(1, Math.floor(c.maxHp * hpMul));
         if (c.hp > c.maxHp) c.hp = c.maxHp;
       }
-      // 把两边的新上限/当前血量一起写进这一回合：战斗回放要据此更新血条，
-      // 否则玩家在战斗里只看得到飘字、看不到「血量上限变化」。
+      // 上限/血量变化要写进这一回合事件，回放据此更新血条。
       const bySide = (pick) => (actor.side === 0 ? [pick(actor), pick(foe)] : [pick(foe), pick(actor)]);
       if (push) push({ attacker: actor.side, action: 'buff', noteText: '玉石俱焚', noteSide: actor.side,
         maxHp: bySide((c) => c.maxHp), hp: bySide((c) => c.hp) });
     }
   }
-
+  /* 低血减伤：把一次伤害按 lowHpAt 阈值线切两段，阈值以上全额、越线部分 ×(1+mul)。
+   * 已低于阈值时整段吃减伤；多段攻击由调用方逐段传当前血量，第二段自然整段吃。 */
   function lowHpTakenDamage(def, dmg, mul, at) {
     const d = Math.max(0, Number(dmg) || 0);
-    const cut = Math.max(0, 1 + (Number(mul) || 0));
-
+    const cut = Math.max(0, 1 + (Number(mul) || 0)); // 减伤后的倍率（0~1）
+    // 阈值默认取塔 buff 的 lowHpAt；套装（幕府）传自己的 lowHpAt 进来。
     const th = Number(at != null ? at : (def.mods && def.mods.lowHpAt)) || 0;
     const maxHp = Math.max(0, Number(def.maxHp) || 0);
     const hp = Math.max(0, Number(def.hp) || 0);
-    if (!(th > 0) || !(maxHp > 0)) return Math.round(d * cut);
-    // 注意：这里不做 cut<=0 的提前返回 —— 减伤 100% 时也应该先把阈值以上那一段打完
-    const line = maxHp * th;
-    const above = Math.max(0, hp - line);
-    if (d <= above) return d;
-    const below = d - above;
+    if (!(th > 0) || !(maxHp > 0)) return Math.round(d * cut); // 没阈值：整段减伤
+    // 不做 cut<=0 的提前返回：减伤 100% 也要先把阈值以上那段打完，else 会变成一击归零。
+    const line = maxHp * th; // 阈值线（绝对血量）
+    const above = Math.max(0, hp - line); // 打到线之前的那一段
+    if (d <= above) return d; // 这一击打不到线 → 全额
+    const below = d - above; // 越过线的那一段
     return Math.round(above + below * cut);
   }
   function effAgility(c) {
@@ -390,6 +394,7 @@
     if (m > 0 && lowHpActive(c)) a *= 1 + m;
     return Math.max(1, Math.round(a));
   }
+
   function effSpeed(c) {
     let v = statOf(c, 'speed') * (1 - c.debuffs.speed / 100) + c.buffFlat.speed;
     const m = c.mods && Number(c.mods.lowHpSpeedMul) || 0;
@@ -441,8 +446,7 @@
   }
 
   function pickOne(list) { return list[Math.floor(Math.random() * list.length)]; }
-
-
+  // 「本场没用过」的基准权重；用过的按各自的二次使用权重降权。
   const UNUSED_WEIGHT = 100;
 
   function pickWeighted(list, weightOf) {
@@ -454,19 +458,20 @@
     return list[list.length - 1];
   }
 
-
-
+  // 二次使用权重：本场没用过用 UNUSED_WEIGHT（100）；用过的按 repeatWeapon/repeatSkill 回池，
+  // 额度用尽则 0（见 weaponWeight / skillWeight）。绝对防御、龟甲术不进这个池。
   function repeatRateOf(id, count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     if (Number(id) === 17) return 1;
     if (id !== 12) return RULES.repeatSkill;
     return n <= 1 ? RULES.repeatSpecialFirst : RULES.repeatSpecialAgain;
   }
-
+  /** 某个技能本场已经用过几次（玩家与敌人都记在各自的 skillUseCount 上）。 */
   function skillUseCountOf(att, id) {
     if (!att || !att.skillUseCount) return 0;
     return Math.max(0, Math.floor(Number(att.skillUseCount[id]) || 0));
   }
+
   function skillWeight(att, id) {
 
     if (ONLINE_COMBAT && skillUseCountOf(att, id) >= 1) return 0;
@@ -498,10 +503,10 @@
     return used ? RULES.repeatWeapon : UNUSED_WEIGHT;
   }
 
-
-  // 把两边的实际候选权重加总，再和「徒手」权重一起抽一次：
-  // 抽签仍然只消耗一次 Math.random()，所以既有的随机序列长度不变。
-
+  // 技能选择：按 skillWeight 加权抽取（没用过的优先）。
+  // 出手类型按「候选池实际权重之和 vs 徒手权重」抽一次：武技越多徒手越少，
+  // 全部用过一遍后徒手占比自然抬高。抽签只消耗一次 Math.random()，随机序列长度不变。
+  // 徒手保底权重：份额 = w/(w+tool) ≥ minCommonShare ⟺ w ≥ tool × r/(1−r)。
   function commonWeightFor(toolWeight) {
     const r = Math.max(0, Math.min(0.9, Number(RULES.minCommonShare) || 0));
     const floor = r > 0 ? (Number(toolWeight) || 0) * (r / (1 - r)) : 0;
@@ -519,12 +524,12 @@
     if (roll < weaponSum + skillSum) return 'skill';
     return 'common';
   }
-
+  // 纯 NPC（三侠）没有武器池，用固定档位 30% 技能 / 70% 普攻。
   function pickNpcKind() {
     return Math.random() * 100 < RULES.npcSkillChance ? 'skill' : 'common';
   }
 
-
+  /** 出手类型的三份权重与占比（测试直接核对徒手份额下限用）。 */
   function kindWeights(att, weapons, actives) {
     let weapon = 0;
     for (const w of weapons || []) weapon += weaponWeight(att, w);
@@ -535,8 +540,7 @@
     return { weapon, skill, common, total, weaponShare: weapon / total, skillShare: skill / total, commonShare: common / total };
   }
 
-  // 固定循环出招：按「技能表的轮转顺序」依次放技能，缺一个就顺延到下一个能用的。
-  // 现在 skillOrder 固定不变（不受本场已用过滤影响），循环因此稳定可预告。
+  // 固定循环：按 skillOrder 轮转，缺的顺延到下一个可用；skillOrder 固定不变，循环可背板。
   function nextPatternSkill(att, actives) {
     const order = (att.skillOrder && att.skillOrder.length) ? att.skillOrder : actives.slice().sort((a, b) => a - b);
     const n = order.length;
@@ -577,8 +581,9 @@
     return clamp(rawCritChance(att), 0, RULES.critCap);
   }
 
-  // 「被动技能触发提升」—— 秘技通神（C33）选中绝对防御 / 龟甲术之后写进
-  // 所以它们不吃 skillWeight 那套权重，必须在这里单独乘一次。
+  /* 秘技通神的被动加成值：只认 skillBoost['技能ID']（不读 effects——键位属于装备词条/武器槽）。
+   * 绝对防御/龟甲术不进出手池，所以触发判定处必须在这里单独乘一次；
+   * C33 抽中小宇宙爆发不走这里（见 mods.cosmosFirst）。 */
   function passiveSkillBoost(f, id) {
     if (!f) return 0;
     const v = Number(f.skillBoost && f.skillBoost[id]);
@@ -586,18 +591,19 @@
   }
   const BOOSTED_AGAIN_CAP = 45;
   const BOOSTED_FIRST_CAP = 90;
-  // 题面·熔核·炽壳的减伤层数上限（= 封顶 / 每层）。
+  // 熔核减伤层数上限 = 封顶 / 每层。
   function coreMaxStacks() {
     const per = Math.max(0.01, Number(RULES.coreReducePerRound) || 0.10);
     return Math.max(1, Math.round((Number(RULES.coreReduceCap) || 0.70) / per));
   }
-
+  // 熔核减伤 = min(回合数 × 10%, 70%)，纯函数供测试核对曲线。
   function coreReduceOf(count) {
     const per = Math.max(0, Number(RULES.coreReducePerRound) || 0);
     const cap = Math.max(0, Number(RULES.coreReduceCap) || 0);
     const n = Math.max(0, Math.min(coreMaxStacks(), Math.floor(Number(count) || 0)));
     return Math.round(Math.min(cap, n * per) * 100) / 100;
   }
+
   // 绝对防御每场能触发的次数由等级决定（唯一真值，`jueDuiChanceOf` 与面板/测试都读它）。
   function jueDuiMaxUsesOf(def) {
     const lv = Math.max(1, Math.floor(Number(def && def.skills && def.skills[16]) || 1));
@@ -670,18 +676,19 @@
     return 'block';
   }
 
-  // 绝对防御这一次出手是否发动 —— 一次出手只判一次（多段攻击整段挡下 / 整段不挡）。
-  // 为什么必须「一次」：西瓜刀连击（2 段）、螳螂双击（2 段）、疾风镰刀舞（4 段）原先每一段
+  /* 绝对防御一次出手只判一次：多段攻击（西瓜刀/螳螂双击/镰刀舞）整段挡或整段不挡，
+   * 由出手方在循环外判好、经 opts.jueDuiLock 传给每一段。返回 'block'|'miss'|null，
+   * 整段挡下 jueDuiCount 只 +1；投掷类不适用（见下）。 */
   function jueDuiDecide(def, weaponType) {
     if (!def || !def.skills || !def.skills[16]) return null;
     if (Number(def.silence) > 0) return null;
-
+    // 投掷类攻击完全不触发绝对防御：不挡、不反弹、也不推高降权计数。
     if (weaponType === '投掷') return null;
     if (!chance(jueDuiChanceOf(def, def.jueDuiCount || 0))) return 'miss';
     def.jueDuiCount = Math.max(0, Math.floor(Number(def.jueDuiCount) || 0)) + 1;
     return 'block';
   }
-
+  /** 挡下：伤害归零，按 40%+4%/级+真化加成+词条 47 反弹给出击方。 */
   function jueDuiBlock(def, dmg, out) {
     const pct = 40 + 4 * (Math.min(def.skills[16], 10) - 1) + trueVal(16, def.skills[16]) +
       Math.max(0, Number(effect(def, 47)) || 0);
@@ -690,6 +697,7 @@
     out.dmg = 0;
     return out;
   }
+
   function agilityDR(def) {
     if (def && (def.practice || def.npcType === 'wood')) return 0;
     // dmgReduce 会被工具用最小 fighter 直接调用（没有 baseStats / debuffs），此时按裸敏捷算。
@@ -729,8 +737,6 @@
     out.dmg = Math.max(1, out.dmg);
     return out;
   }
-
-
 
   function battlePushRound(S, r) {
     const { A, B, rounds, options } = S;
@@ -986,6 +992,7 @@
     }
     return dmg;
   }
+
   function battlePetRageActive(S, c) {
     return !!(c && Number(c.petRagePct) > 0 && c.hp > 0 && c.hp < 200);
   }
@@ -1194,6 +1201,7 @@
     }
     return false;
   }
+
   function battleNpcUlt(S, att, def) {
     const { pushRound, applyDamage, markDodge } = S;
     const r = { attacker: att.side, action: 'skill', npcSkill: true, ult: true };
@@ -1391,6 +1399,7 @@
     maybeCounter(att, def, r, 'common');
     pushRound(r);
   }
+
   function battleMaybeCounter(S, att, def, r, trigger) {
     const { practice, applyDamage } = S;
     if (trigger !== 'melee' && trigger !== 'common') return;
@@ -2204,7 +2213,6 @@
     S.tryTimeoutRevive = () => battleTryTimeoutRevive(S);
     return battleRun(S);
   }
-
 
   window.Sim = {
     simulate, rules: RULES,

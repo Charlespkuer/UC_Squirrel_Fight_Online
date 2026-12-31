@@ -5,7 +5,7 @@
   if (!U || !U._) return;
   const { O, esc, toast, C, uiRoot, confirmBox } = U._;
   let pollTimer = null;
-  let watchBusy = false;
+  let watchRequest = null;
   let seq = 0;
   // 后台不轮询征战，回前台立刻补一次（只在还有等待中的匹配时生效）。
   if (typeof document !== 'undefined' && document.addEventListener) {
@@ -484,7 +484,13 @@
 
   function stopCampaignWatch() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    // 停止轮询时仍可能有 GET 在途，它返回的 waiting 不能重新挂上定时器。
+    watchRequest = null;
     campaignDeferred = false;
+  }
+
+  function ensureCampaignTimer() {
+    if (O.ready && !pollTimer) pollTimer = setInterval(() => { void checkCampaignWatch(); }, 5000);
   }
 
   function battleBusy() {
@@ -519,13 +525,20 @@
   async function leaveCampaignQueue() {
     stopCampaignWatch();
     hideCampaignStatus();
-    try { await O.post('/api/campaign/queue/leave', {}); toast('已取消征战匹配。'); }
-    catch (e) { toast(O.errText(e)); }
-    if (document.querySelector('section[aria-label="征战"]')) campaignPage();
+    try {
+      const out = await O.post('/api/campaign/queue/leave', {});
+      if (out.left) toast('已取消征战匹配。');
+      else { toast('匹配状态已变化，正在刷新。'); startCampaignWatch(); }
+    } catch (e) {
+      if (!O.ready || e.code === 'SESSION_CHANGED') return;
+      toast(O.errText(e));
+      startCampaignWatch();
+    }
+    if (document.querySelector('section[aria-label="征战"]')) campaignPage().catch(() => {});
   }
 
   // 征战接力回放：按 seat 顺序把四个座位的战报依次播一遍（助战座位也有服务端补录的
-  async function playCampaignRelay(room, reward) {
+  async function playCampaignRelay(room, reward, active) {
     if (reward && reward.missed) return;
     const seats = Array.isArray(room && room.seats) ? room.seats.slice() : [];
     seats.sort((a, b) => Number(a.seat) - Number(b.seat));
@@ -542,15 +555,21 @@
       plays.push({ seat: Number((room.me && room.me.seat) || 0), name: '你的战斗', combatId: ownId });
     }
     for (let i = 0; i < plays.length; i++) {
+      if (!active()) return;
       try { await O.battle.replay(plays[i].combatId, null, replayOpts); } catch (e) {  }
-      if (i < plays.length - 1) {
+      if (active() && i < plays.length - 1) {
         toast('征战接力 ' + (i + 2) + '/' + plays.length + '：' + (plays[i + 1].name || '队友') + ' 上场');
         await new Promise((resolve) => setTimeout(resolve, 320));
       }
     }
   }
 
-  let finishingCampaign = false;
+  let finishingCampaign = null;
+  if (O.on) O.on('logout', () => {
+    stopCampaignWatch();
+    finishingCampaign = null;
+    seq++;
+  });
   async function confirmCampaignResult(win, missed, text) {
     if (!window.SfFightResult) { toast(text); return true; }
     return new Promise(resolve => {
@@ -568,19 +587,22 @@
       if (!campaignDeferred) { toast('征战已匹配，当前界面结束后自动进入战斗。'); campaignDeferred = true; }
       // 随机匹配是请求内直接结算的，没有“等待 watcher”阶段；这里补一个轮询，
       // 否则关弹窗动画还没结束时 finish 会被 busy 挡掉、再也没人重试。
-      if (!pollTimer) startCampaignWatch();
+      ensureCampaignTimer();
       return;
     }
-    finishingCampaign = true;
-    campaignDeferred = false;
+    const flow = {};
+    const active = () => O.ready && finishingCampaign === flow;
+    finishingCampaign = flow;
     stopCampaignWatch();
     try {
       // 门票/经验/战利品都是服务端结算的；回放前先把权威存档拉回来。
-      try { await O.syncState(); } catch (e) { O.markResync(); }
+      try { await O.syncState(); } catch (e) { if (active()) O.markResync(); }
+      if (!active()) return;
       const reward = (room.me && room.me.reward) || {};
       const win = room.teamResult === 'win' || !!reward.win;
       // 先按座位顺序播完整条接力（自己死了也继续看队友打），再进分奖页/结果。
-      await playCampaignRelay(room, reward);
+      await playCampaignRelay(room, reward, active);
+      if (!active()) return;
       const lines = [];
       lines.push(win ? '队伍胜利！' : '队伍失败');
       if (Number(room.bossMaxHp) > 0) lines.push('BOSS 剩余 ' + Math.max(0, Number(room.bossHp) || 0) + '/' + Number(room.bossMaxHp));
@@ -600,14 +622,16 @@
       const acknowledged = await confirmCampaignResult(win, !!reward.missed, canRoll
         ? '队伍胜利！\n点确定后查看奖励分配。'
         : lines.join('\n'));
-      if (!O.ready) return;
+      if (!active()) return;
       let rolled = false;
       if (canRoll && acknowledged) {
         try { rolled = await showCampaignRoll(room); } catch (e) { rolled = false; }
       }
+      if (!active()) return;
       try { await O.post('/api/campaign/rooms/' + room.code + '/ack', {}); } catch (e) {}
-      if (!acknowledged) return;
+      if (!acknowledged || !active()) return;
       try { await campaignPage(); } catch (e) {  }
+      if (!active()) return;
       // 征战经验升级：和战斗战果同一条升级奖励出口（服务端把 ups 数组放在 reward 里）。
       const ups = Array.isArray(reward.ups) ? reward.ups : [];
       const showUps = () => {
@@ -628,37 +652,34 @@
       if (canRoll) toast(lines.join(' · '));
       showUps();
     } finally {
-      finishingCampaign = false;
+      if (finishingCampaign === flow) finishingCampaign = null;
     }
   }
 
-  // 慢网下 5s 轮询不能叠请求：`Net` 是全局串行的，排队的旧轮询会在恢复后一次涌出。
-  async function checkCampaignWatch() {
-    if (watchBusy) return;
-    watchBusy = true;
-    try { await checkCampaignWatchNow(); }
-    finally { watchBusy = false; }
-  }
-  async function checkCampaignWatchNow() {
-    if (typeof document !== 'undefined' && document.hidden) return; // 后台不轮询，回前台由 visibilitychange 补一次
+  async function checkCampaignWatch(resuming = false) {
     if (!O.ready) { stopCampaignWatch(); return; }
+    if (watchRequest || finishingCampaign) return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (resuming) ensureCampaignTimer();
+      return;
+    }
+    const request = {};
+    watchRequest = request;
     let room;
-    try { room = (await O.get('/api/campaign/current', { parallel: true, timeoutMs: 8000 })).room; }
+    try {
+      room = (await O.get('/api/campaign/current', { parallel: true, timeoutMs: 8000 })).room;
+      if (watchRequest !== request || !O.ready) return;
+    }
     catch (e) { return; }
+    finally { if (watchRequest === request) watchRequest = null; }
     if (!room) { stopCampaignWatch(); hideCampaignStatus(); return; }
+    if (resuming && room.status === 'failed') return;
     paintCampaignStatus(room);
     if (room.status === 'waiting') {
-      if (!pollTimer) {
-        pollTimer = setInterval(() => { void checkCampaignWatch(); }, 5000);
-      }
+      ensureCampaignTimer();
       return;
     }
     if (room.status === 'done') {
-      if (battleBusy()) {
-        if (!campaignDeferred) { toast('征战已匹配，当前界面结束后自动进入战斗。'); campaignDeferred = true; }
-        return;
-      }
-      stopCampaignWatch();
       await finishCampaign(room);
       return;
     }
@@ -675,17 +696,12 @@
   }
 
   function startCampaignWatch() {
-    stopCampaignWatch();
+    ensureCampaignTimer();
     void checkCampaignWatch();
-    if (!pollTimer) pollTimer = setInterval(() => { void checkCampaignWatch(); }, 5000);
   }
 
-  async function resumeCampaignWatch() {
-    if (!O.ready) return;
-    let room = null;
-    try { room = (await O.get('/api/campaign/current', { parallel: true, timeoutMs: 8000 })).room; } catch (e) { return; }
-    if (!room) return;
-    if (room.status === 'waiting' || room.status === 'done') startCampaignWatch();
+  function resumeCampaignWatch() {
+    return checkCampaignWatch(true);
   }
 
   async function campaignPage() {
@@ -829,7 +845,7 @@
         if (out.room && out.room.status === 'done') { await finishCampaign(out.room); return; }
         if (out.room && out.room.status === 'failed') { toast('匹配失败：' + (out.room.failedReason || '没有找到队友')); await campaignPage(); return; }
         toast(out.already ? '已经在征战匹配队列中。' : '已开始匹配，最多等待 5 分钟；可以先去做别的。');
-        startCampaignWatch();
+        ensureCampaignTimer();
         await campaignPage();
       } catch (e) { toast(O.errText(e)); }
     }
@@ -838,8 +854,8 @@
       try {
         const out = await postMatch('/api/campaign/random', boss.bossId);
         if (out.patch) O.applyPatch(out.patch);
-        try { await O.syncState(); } catch (e) { O.markResync(); }
         if (out.room && out.room.status === 'done') { await finishCampaign(out.room); return; }
+        try { await O.syncState(); } catch (e) { O.markResync(); }
         if (out.already) { toast('已经有进行中的征战。'); startCampaignWatch(); await campaignPage(); return; }
         toast('随机匹配失败，请稍后再试。');
       } catch (e) { toast(O.errText(e)); }
@@ -864,7 +880,7 @@
     const pending = data.pending || null;
     if (pending && pending.status === 'waiting') {
       paintCampaignStatus(pending);
-      startCampaignWatch();
+      ensureCampaignTimer();
     } else if (pending && pending.status === 'done' && !(pending.me && pending.me.acked)) {
       void finishCampaign(pending);
     } else if (pending && pending.status === 'failed' && !(pending.me && pending.me.acked)) {

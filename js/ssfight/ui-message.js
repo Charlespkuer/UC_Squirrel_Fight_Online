@@ -81,10 +81,6 @@
     return n;
   }
 
-  function refreshShell(clip) {
-    SfUiMain.toolkit.refreshShell(clip, false);
-  }
-
   function wireClickable(clip, spec) {
     if (!T() || !clip || !clip.g) return;
     spec = spec || {};

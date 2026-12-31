@@ -1,36 +1,41 @@
-// gamedata.js — 复刻版游戏常量
-
+// 由 src-game/gamedata/ 生成，改源文件后运行 node tools/build-game.cjs
 (function () {
   'use strict';
 
-
-
+  // EXP source: 松鼠数据表.全量.md「经验表」. 1-50 match the old table value for value; 51-70 are
+  // transcribed from the original (51=9500 … 70=38580); 71-90 are extrapolated on the same curve
+  // (×1.08/level, rounded to 10) to reach maxLevel 90 (MainMovie.as:19620).
   const EXP_TABLE = [0, 20, 60, 140, 220, 310, 400, 490, 580, 680, 850, 1020, 1140, 1270, 1400,
     1530, 1660, 1790, 1930, 2070, 2220, 2360, 2510, 2660, 2810, 2960, 3110, 3270, 3430, 3590,
     3750, 3910, 4080, 4240, 4410, 4580, 4750, 4920, 5100, 5270, 5450, 5630, 5810, 5990, 6170,
     6350, 6530, 6720, 6900, 7090, 7280,
-
+    // 51-70: transcribed from the original EXP table.
     9500, 10180, 10910, 11700, 12560, 13490, 14490, 15570, 16740, 18010,
     19390, 20890, 22510, 24270, 26180, 28260, 30520, 32980, 35660, 38580,
-
+    // 71-90: extrapolated on the same curve (×1.08/level, rounded to 10).
     41670, 45000, 48600, 52490, 56690, 61230, 66130, 71420, 77130, 83300,
     89960, 97160, 104930, 113320, 122390, 132180, 142750, 154170, 166500, 179820];
   function nextExp(level) {
     if (level < EXP_TABLE.length) return EXP_TABLE[level];
-    // 90 级是硬上限，走不到这里；给旧工具/异常等级留一条同曲线兜底。
+    // Level 90 is a hard cap; this same-curve fallback only serves old tools/abnormal levels.
     let v = EXP_TABLE[EXP_TABLE.length - 1];
-    for (let lv = EXP_TABLE.length; lv <= level; lv++) v = Math.round(v * 1.08 / 10) * 10;
+    for (let lv = EXP_TABLE.length; lv <= level; lv++) {
+      v = Math.round(v * 1.08 / 10) * 10;
+      if (!Number.isFinite(v)) break;
+    }
     return v;
   }
-  // 战斗 HUD / 伤害飘字的统一大数格式：1e7 以下按整数；达到 1e7 改用
+  /** 战斗 HUD / 伤害飘字的统一大数格式：1e7 以下按整数；达到 1e7 改用
+   *  万 / 亿 / 兆 / 京（超过京再用「万京 / 亿京 / 兆京 / 京京…」组合），保留 4 位有效数字。
+   *  阈值与旧版科学计数法一致（仍是 1e7），只换显示单位，不改什么时候开始缩写。 */
   const BIG_UNITS = ['万', '亿', '兆', '京'];
-
+  /** 第 n 个「万进」单位：1=万、2=亿、3=兆、4=京、5=万京、6=亿京… */
   function bigUnitLabel(index) {
     if (index <= 0) return '';
     if (index <= 4) return BIG_UNITS[index - 1];
     return bigUnitLabel(index - 4) + '京';
   }
-
+  /** 4 位有效数字；用 toPrecision 先舍入，避免 999.95 → 1000.0 这种多出一位。 */
   function fourSig(x) {
     const rounded = Number(x.toPrecision(4));
     const digits = rounded >= 1000 ? 0 : rounded >= 100 ? 1 : rounded >= 10 ? 2 : 3;
@@ -40,12 +45,12 @@
     const n = Number(value);
     if (!Number.isFinite(n)) return '0';
     const abs = Math.abs(n);
-    // 阈值不变：1e7 以下仍按整数显示（不是一到 1e4 就变「万」）。
+    /* 阈值不变：1e7 以下仍按整数显示（不是一到 1e4 就变「万」）。 */
     if (abs < 1e7) return String(Math.round(n));
     let index = Math.max(1, Math.floor(Math.log10(abs) / 4));
     let scale = Math.pow(10, index * 4);
     let x = abs / scale;
-
+    /* 9999.5 万这类舍入会进位到 10000，要换到下一个单位（如 1.000亿）。 */
     if (Number(x.toPrecision(4)) >= 10000) {
       index += 1;
       scale = Math.pow(10, index * 4);
@@ -54,9 +59,19 @@
     return (n < 0 ? '-' : '') + fourSig(x) + bigUnitLabel(index);
   }
   const WS_LEVELS = [2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 23, 26, 29, 32, 35, 38, 41, 44, 47, 50, 56, 62, 68];
+
   // 联机版在 53/59/65 级静默发 1 本属性书。
   const ATTRIBUTE_BOOK_LEVELS = window.__SSDZ_ONLINE__ ? [53, 59, 65] : [];
-  function wsLimit(level) { return WS_LEVELS.filter(lv => lv <= level).length; }
+  // WS_LEVELS 按解锁等级升序排列。
+  function wsLimit(level) {
+    let low = 0, high = WS_LEVELS.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (WS_LEVELS[mid] <= level) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
   function canLearn(kind, id) {
     // 师父驾到由师徒关系授予，普通武技池排除这一项。
     return kind !== 'skill' || Number(id) !== 13;
@@ -67,6 +82,9 @@
   const ARENA_FRAGMENT_SHARDS = Object.freeze([8, 6, 4, 3]);
   const ARENA_ENTRY_COST = 30;
 
+  /** 被动 1~5：1~10 级按原表每级增长；11~15 级按原表“再提高 N”逐真级累加。
+   *  1 级的值按原版数值表（用户 2026-10 提供的图像）取：风驰 2、身强 5；
+   *  其余 2~10 级按 propertyAdd 递增（风驰 +1、身强 +8）。 */
   function passiveBonus(id, level) {
     id = Number(id);
     const lv = Math.max(1, Math.min(15, Number(level) || 1));
@@ -79,13 +97,15 @@
     return 0;
   }
   function initialStats() {
+    // 资料确定总量与生命区间，随机分配权重未留存；采用等概率分配。
     const hpPoints = 6 + Math.floor(Math.random() * 5);
     const stats = { power: 3, agility: 3, speed: 3, maxHp: hpPoints * 5 };
     for (let i = 0; i < 22 - hpPoints - 9; i++) stats[['power', 'agility', 'speed'][Math.floor(Math.random() * 3)]]++;
     return stats;
   }
 
-
+  // 关卡类型（1-6 螳螂, 7-12 仙鹤, 13-18 熊猫；19-24/25-30/31-36 = 超级螳螂/仙鹤/熊猫，
+  // 每类 6 星。超级大关照原版 `showhardWin`：每关只有 **1 个敌人**、经验 100 起，不再是三连战。）
   const STAGE_TYPES = [
     { name: '螳螂', desc: '身手敏捷，攻击速度快，当生命过低时会有惊人的爆发力', recommend: '建议10-15级玩家挑战', anim: 'tl', sheets: ['tl', 'tl_effect'], gate: 1, enemies: 3 },
     { name: '仙鹤', desc: '动作优雅，柔中带刚，前期凶猛但不擅长持久战', recommend: '建议15-20级玩家挑战', anim: 'xh', sheets: ['xh1', 'xh2', 'xh_effect1', 'xh_effect2'], gate: 2, enemies: 3 },
@@ -96,7 +116,7 @@
   ];
   function stageTypeOf(stageId) { return STAGE_TYPES[Math.max(0, Math.min(STAGE_TYPES.length - 1, Math.floor((stageId - 1) / 6)))]; }
   function stageStar(stageId) { return ((stageId - 1) % 6) + 1; }
-
+  /** 这一关有几个敌人：普通大关 3 个，超级大关 1 个（原版 `showhardWin` 的两种文案）。 */
   function stageEnemyCount(stageId) { const t = stageTypeOf(stageId); return t && t.enemies ? t.enemies : 3; }
   function isSuperStage(stageId) { return !!(stageTypeOf(stageId) && stageTypeOf(stageId).super); }
 
@@ -130,15 +150,29 @@
     return Number.isFinite(v) && v > 0 ? v : 1;
   };
   const STAGE_TYPE_SCALE = Object.freeze({ tl: 1.15, xh: 0.92, xm: 1.02 });
-  // 超级大关单敌人：三侠的普通类型系数（tl 1.15 / xh 0.92 / xm 1.02）是按三连战调出来的，
-  // ⚠ 原版 viewer 里的 `Mantis_boss.swf` / `Crane_boss.swf` / `Panda_boss.swf` 与 `Panda3.swf`
+
+  /* 超级大关单敌人：三侠的普通类型系数（tl 1.15 / xh 0.92 / xm 1.02）是按三连战调出来的，
+   * 单挑时仙鹤偏弱、熊猫后几星偏强。给超级关单独一套形状系数与血量倍率。
+   * ⚠ 原版 viewer 里的 `Mantis_boss.swf` / `Crane_boss.swf` / `Panda_boss.swf` 与 `Panda3.swf`
+   *    SHA-256 完全相同（都是同一份熊猫动作占位），没有独立的超级三侠战斗矢量可替换；
+   *    所以超级关仍用 tl/xh/xm 的动作图集，只在数值上区分。 */
   const SUPER_TYPE_SCALE = Object.freeze({ tl: 1.28, xh: 0.98, xm: 1.05 });
   const SUPER_HP_MUL = Object.freeze({ tl: 1.60, xh: 1.80, xm: 1.60 });
   const STAGE_PLAYER_CURVE = Object.freeze({ statPer: 1.53, statBase: -2.23, hpPer: 13.58, hpBase: -10.44 });
-
-
+  /* ---------- 真·武器 / 真·技能（终局线） ----------
+   * 等级口径沿用原表：1~10 是普通，11~15 依次是真1~真5（upgradeMap 第 10~14 行
+   * 的成功率 100/8/5/4/3% 正好对上「真1~真5」）。所以真等级 = 等级 − 10。
+   *
+   * 数值直接取 ssfight 原表：
+   *   · 真武器 `harmAdd1` 是**逐真级累计**（convertHarm 的 getTotal）；
+   *   · 真武器 `remark1`（des1）是**固定一次**的追加效果，不是每真级都加；
+   *   · 真技能 `remark1Value` 是每一档的 N；
+   *       - “有 N% 几率” = 当档绝对值（龟甲 / 色诱 / 暴击 / 皮糙 / 野球）；
+   *       - “将再提高 N” = 逐真级累加（力王~武器好手、移形、小宇宙、通灵、
+   *         绝对防御、松果、吸铁、致命反击）。
+   *   这比旧版“只取真5端点 + 线性插值”更贴近原表；原表每一档都有明确值。 */
   const TRUE_SKILL_MAX = 5;
-
+  /* 每项：[mode, values]；mode='abs' 当档绝对值，'extra' 逐级累加，'flat' 固定值。 */
   const TRUE_SKILL_TABLE = Object.freeze({
     1:  { mode: 'extra', values: [3, 3, 4, 4, 5],     stat: 'power',   text: '将再提高N点力量' },
     2:  { mode: 'extra', values: [3, 3, 4, 4, 5],     stat: 'agility', text: '将再提高N点敏捷' },
@@ -159,64 +193,57 @@
     23: { mode: 'extra', values: [10, 10, 10, 10, 10], key: 'luckyBase', text: '将再提高10点基础伤害' },
     24: { mode: 'extra', values: [8, 8, 10, 10, 12],   key: 'counter', text: '将再提高N%反击伤害' },
   });
-  const TRUE_SKILL_SUMS = Object.freeze(Object.keys(TRUE_SKILL_TABLE).reduce((m, k) => {
-    const row = TRUE_SKILL_TABLE[k];
-    if (row.mode === 'extra') {
+  // extra 是逐档增量。战斗读累计值，说明页仍从原表取当档增量。
+  const TRUE_SKILL_VALUES = Object.freeze(Object.keys(TRUE_SKILL_TABLE).reduce((out, key) => {
+    const row = TRUE_SKILL_TABLE[key];
+    if (row.mode === 'abs') out[key] = row.values;
+    else if (row.mode === 'flat') out[key] = Array(TRUE_SKILL_MAX).fill(row.value);
+    else {
       let sum = 0;
-      m[k] = Object.freeze(row.values.map((value) => (sum += value)));
+      out[key] = row.values.map((value) => (sum += value));
     }
-    return m;
+    return out;
   }, {}));
-  // 兼容旧读取口：真5端点（绝对项取最后一档，累加项取累计值）。
-  const TRUE_SKILL_5 = Object.freeze(Object.keys(TRUE_SKILL_TABLE).reduce((m, k) => {
-    const row = TRUE_SKILL_TABLE[k];
-    m[k] = { key: row.key, value: row.mode === 'abs' ? row.values[4]
-      : row.mode === 'flat' ? row.value
-      : TRUE_SKILL_SUMS[k][4], src: 'ssfight' };
-    return m;
+  const TRUE_SKILL_5 = Object.freeze(Object.keys(TRUE_SKILL_TABLE).reduce((out, id) => {
+    out[id] = { key: TRUE_SKILL_TABLE[id].key, value: TRUE_SKILL_VALUES[id][TRUE_SKILL_MAX - 1], src: 'ssfight' };
+    return out;
   }, {}));
-  // 真·武器的追加效果：数值取自原词典 weaponsMap[id].remark1
-  // 固定一次，只在武器等级 > 10（真形态）时生效；不要乘真级。
+
+  // 真武器表里是每升一档追加的数值，实际效果按真等级叠加。
   const TRUE_WEAPON_BONUS = Object.freeze({
     4: { combo: 5 }, 10: { triple: 3 }, 11: { crit: 3 },
     12: { dot: 6 }, 13: { stun: 3 }, 14: { lifesteal: 2 }, 16: { silence: 4 },
   });
-
   function trueWeaponBonus(weapon, key) {
     const lv = trueLevel(weapon && weapon.level);
     if (!weapon || lv <= 0) return 0;
     const row = TRUE_WEAPON_BONUS[Number(weapon.id)];
     return (row && row[key] ? row[key] : 0) * lv;
   }
-
-  // 武器伤害半乘半加的加数锚点：各武器等级 17 把武器白值（(下限+上限)/2）的中位数。
-  // 数据随 gamedict.js 的武器表变化；改武器白值后必须重新计算这张表，否则中位武器伤害会漂。
+  /* 真武器出手时的辉光颜色（用户 2026-11 口径，顺序固定）：
+   *   真1 无 / 真2 白 / 真3 浅蓝 / 真4 黄 / 真5 红。
+   * 经典战斗用它给型号帧补一层轻量外发光（真2 的型号帧本身没有彩色辉光，
+   * 白档只能靠这一层看出来）；现代 canvas 战斗用它给武器贴图加同色阴影。 */
   const WEAPON_MEDIAN_BASE = Object.freeze([0, 10, 16.5, 22, 28, 34, 40, 46, 52, 58, 64, 76, 90, 106, 124, 144]);
   function weaponMedianBase(level) {
     const lv = Math.max(1, Math.min(15, Math.round(Number(level) || 1)));
     return WEAPON_MEDIAN_BASE[lv];
   }
-
   const TRUE_WEAPON_GLOW = Object.freeze(['', '', '#ffffff', '#9fe8ff', '#ffe14a', '#ff5a4f']);
   function trueWeaponGlow(level) {
     return TRUE_WEAPON_GLOW[trueLevel(level)] || '';
   }
 
-
+  /** 真等级：11 级 = 真1 … 15 级 = 真5；10 级及以下为 0。 */
   function trueLevel(level) {
     return Math.max(0, Math.min(TRUE_SKILL_MAX, Math.round(Number(level) || 0) - 10));
   }
-
+  /** 真技能在真N 的效果：abs/flat 返回当档值；extra 返回前 N 档累计值。 */
   function trueSkillValue(id, level) {
-    const row = TRUE_SKILL_TABLE[Number(id)];
+    const values = TRUE_SKILL_VALUES[Number(id)];
     const n = trueLevel(level);
-    if (!row || n <= 0) return 0;
-    if (row.mode === 'flat') return row.value;
-    if (row.mode === 'abs') return row.values[n - 1];
-    const sums = TRUE_SKILL_SUMS[Number(id)];
-    return sums ? sums[n - 1] : row.values.slice(0, n).reduce((a, b) => a + b, 0);
+    return values && n > 0 ? values[n - 1] : 0;
   }
-
   function trueSkillStep(id, level) {
     const row = TRUE_SKILL_TABLE[Number(id)];
     const n = trueLevel(level);
@@ -237,26 +264,30 @@
     return (type && STAGE_TYPE_SCALE[type.anim]) || 1;
   }
   const stageRoleIndex = (npcIndex) => Math.max(1, Math.min(3, Math.round(Number(npcIndex) || 1))) - 1;
-
+  /** 超级大关只有一个敌人，按「大侠」档位算血/三维（普通关按 1/2/3 号位）。 */
   const stageRoleOf = (stageId, npcIndex) => isSuperStage(stageId) ? 2 : stageRoleIndex(npcIndex);
 
-  // 同一关当天每通关一整次，该关敌人全属性（力/敏/速/血）再 +10%，叠加无上限；
-  // 只作用于这一关，其它关卡不受影响（次数按关卡各记一份，见 State.challengeDailyCount）。
+  // 只影响常驻挑战，塔内的敌人由各自的战斗规则构建。
   const CHALLENGE_DAILY_STAT_STEP = 0.10;
   function challengeDailyMul(count) {
     const n = Math.max(0, Math.floor(Number(count) || 0));
     return 1 + CHALLENGE_DAILY_STAT_STEP * n;
   }
-
+  /** 把乘区套到一项数值上（至少 1，四舍五入）。 */
   function challengeDailyScale(value, count) {
     return Math.max(1, Math.round((Number(value) || 0) * challengeDailyMul(count)));
   }
-
-  // dailyCount = 本关当天已通关整轮的次数（不是全服/全关卡累计）。
+  /** 关卡模式（常驻挑战）的敌人对象：三维走 stageNpcStats，血走 npc.hp（npcOf 已填攻略表），
+   *  最后统一套上「当日重复惩罚」乘区。两个 UI（classic-ui / 遗留 ui.js）共用这一份，
+   *  避免两边算法漂移。 */
   function stageFoe(npc, stageId, anim, dailyCount) {
     const st = stageNpcStats(npc);
     const n = Math.max(0, Math.floor(Number(dailyCount) || 0));
-
+    /* 超级三侠（19~36 关）= 原版 `loadPlayer` 的 `chooseWz` 4/5/6，本来走
+     * `Mantis_boss.swf` / `Crane_boss.swf` / `Panda_boss.swf`。参考资料里这三个
+     * 外部 SWF 全是 404（viewer 里只有 Panda3 的占位副本），所以没有原版变异战斗
+     * 图集可挂；把 `mutant` 传给播放器，由 `Engine` 按经典精英立绘的配色做换色皮。
+     * 普通三侠不带这个标记，继续用原版 `tl/xh/xm` 图集与动作。 */
     const mutant = isSuperStage(stageId);
     return {
       name: npc && npc.name, level: stageTargetLevel(stageId) + 5,
@@ -273,9 +304,11 @@
   }
 
   const STAGE_HP_MUL = 1.18;
-
+  /* 「常驻三侠」额外增强：1~18 关的徒弟先上阵等于多一条命，这里把普通关的
+   * 三侠三维/血量再抬 12%，超级大关（19~36 变异三侠）不受这条影响。 */
   const STAGE_REGULAR_MUL = 1.06;
   const stageRegularMul = (stageId) => isSuperStage(stageId) ? 1 : STAGE_REGULAR_MUL;
+
   function stageNpcHp(stageId, npcIndex) {
     const role = stageRoleOf(stageId, npcIndex);
     const regular = stageRegularMul(stageId);
@@ -304,12 +337,15 @@
     return { power, agility: Math.max(1, Math.round(power * shape('agility'))), speed: Math.max(1, Math.round(power * shape('speed'))) };
   }
 
+  // 随机玩家名字池（怀旧风）
   const AI_NAMES = ['松鼠小弟', '无敌鼠哥', '萌萌小鼠', '狂战无双', '松果大侠', '飞天小鼠', '松鼠妹妹', '啃果群众',
     '鼠来宝', '尾巴翘翘', '松针小王子', '橡果终结者', '闪电鼠', '吃瓜小鼠', '鼠胆英雄', '森林一霸', '松果收藏家',
     '暴躁小鼠', '快乐松鼠', '鼠大王', '松涛依旧', '坚果猎人', '鼠不尽的快乐', '树梢舞者', '瓜子杀手', '鼠你最棒',
     '老松鼠', '鼠门弄斧', '松间明月', '吱吱喳喳', '鼠来运转', '大尾巴狼', '松果搬运工', '夜行小鼠', '铁尾阿泰', '竹林隐士', '雪原飞狐', '三只松鼠', '爱啃瓜子', '老松树', '闪电小尾', '橡果收藏家', '暴走仓鼠', '月下鼠影', '坚果骑士', '爱笑小鼠', '松塔守卫', '疾风鼠宝', '独眼大鼠', '甜心鼠妹', '山核桃', '冬眠冠军', '铁爪老三', '尾巴打结', '松针刺客', '一口一个', '无敌小胖', '暴躁栗子', '采果小队', '林间跃者', '白肚皮', '鼠界传奇'];
 
-  // 幻兽（原版 `petsInfo`，MainMovie.as:19146）：id / 名字 / 星级 / 等级上限 / 领导力 / 技能。
+  // 新手初始
+  /* 幻兽（原版 `petsInfo`，MainMovie.as:19146）：id / 名字 / 星级 / 等级上限 / 领导力 / 技能。
+   * 数据只做字典；孵化概率、喂养/进化规则在 State 里收口。 */
   const PETS = [
     [1, '蛮犀牛', 1, 10, 5, 1], [2, '小红帽', 1, 10, 5, 2], [3, '冰原狼', 1, 10, 5, 3], [4, '水晶波波', 1, 10, 5, 5],
     [5, '小花仙', 1, 10, 5, 4], [6, '木船河童', 1, 10, 5, 7], [7, '毒蘑菇', 1, 10, 5, 6], [8, '铁桶雪人', 2, 20, 8, 1],
@@ -322,6 +358,7 @@
     [33, '冰融火山', 3, 30, 15, 9], [34, '独角蜥龙', 3, 30, 15, 11], [35, '毒龙蛇', 3, 30, 15, 12],
     [36, '悠拉', 4, 40, 24, 5], [37, '花仙子', 4, 40, 24, 4], [38, '毒炎怪', 4, 40, 24, 12], [39, '巨石怪', 4, 40, 24, 1],
   ].map(([id, name, grade, maxLevel, leadership, skillId]) => ({ id, name, grade, maxLevel, leadership, skillId }));
+
   // 原版 `petsSkills`（MainMovie.as:19148）逐行抄下来的显示字段。
   // 例如奋力一击 24 + 4×（等级−1）、狂暴 12% + 2%×（等级−1）。原版客户端不含服务端结算，
   const PET_SKILL_RULES = {
@@ -339,6 +376,7 @@
     12: { serie: '诅咒', kind: 'petPoison', base: 26, step: 1, percent: false, trigger: 30, maxTimes: 1, onAction: true, duplicateOnce: true },
     11: { serie: '诅咒', kind: 'dotPlus', base: 5.5, step: 0.5, percent: true, trigger: null, maxTimes: 1, onAction: true, duplicateOnce: true },
   };
+
   const PET_SKILLS = {
     1: { name: '奋力一击', remark: '己方行动时30%几率发动，命中后直接减少对手X点血量', levelupRemark: '减少血量提高至X' },
     2: { name: '逆向推倒', remark: '装死后发动，命中后直接减少对手X点血量', levelupRemark: '减少血量提高至X' },
@@ -359,19 +397,19 @@
     // `duplicateOnce`：多只相同幻兽不会让这个效果再次触发；3 / 5 是持续被动，不能补这句话。
     if (rule.duplicateOnce) PET_SKILLS[id].remark += '（携带多只相同幻兽时，单局不会重复触发）';
   }
-
+  /** 幻兽技能在当前等级下的 X（伤害点 / 回血点 / 百分比）。 */
   function petSkillValue(id, level) {
     const rule = PET_SKILL_RULES[Number(id)];
     if (!rule) return 0;
     return rule.base + rule.step * (Math.max(1, Number(level) || 1) - 1);
   }
-  // 这一级「行动时」的触发几率（%）：固定值优先，否则就是 X 本身。
+  /** 这一级「行动时」的触发几率（%）：固定值优先，否则就是 X 本身。 */
   function petSkillTrigger(id, level) {
     const rule = PET_SKILL_RULES[Number(id)];
     if (!rule) return 0;
     return rule.trigger == null ? petSkillValue(id, level) : rule.trigger;
   }
-
+  /** 给界面用的合并视图（名字 / 说明 / 当前 X / 当前触发几率）。 */
   function petSkillInfo(id, level) {
     const info = PET_SKILLS[Number(id)];
     if (!info) return null;
@@ -485,11 +523,12 @@
     return table;
   }
 
-
-  const LEVEL_GIFT_SMALL = [21, 22, 1, 2, 3, 4, 5, 7];
-  const LEVEL_GIFT_BIG = { 23: 2, 21: 3, 22: 3, 2: 2 };
-  const LEVEL_GIFT_RARE = [44, 3, 4, 5, 7];
-
+  /* 升级礼包：以前只有属性成长 + 随机武技，逢 5 级多给一份卷轴/药剂。
+   * 普通等级随机给 1~2 个消耗品，每逢 5 级再给一份大礼包。 */
+  const LEVEL_GIFT_SMALL = [21, 22, 1, 2, 3, 4, 5, 7];              // 卷轴 / 药剂 / 丹药 / 经验丸
+  const LEVEL_GIFT_BIG = { 23: 2, 21: 3, 22: 3, 2: 2 };             // 挑战书 + 卷轴 + 大体力药剂
+  const LEVEL_GIFT_RARE = [44, 3, 4, 5, 7];                          // 大礼包额外再抽一个
+  /** 抽本次升级的礼包，返回 [{id, count}]（同一种会合并计数）。 */
   function levelGift(level) {
     const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
     const merged = Object.create(null);
@@ -510,19 +549,18 @@
     31: [[32, 1], [8, 150], [23, 3], [1, 3], [2, 2], [21, 3], [7, 1]],
     32: [[8, 200], [23, 3], [26, 30], [1, 3], [2, 2], [21, 5], [22, 5], [7, 2], [44, 1]],
   });
-
+  /** 加强后的礼包清单；不是这几个礼包时返回 null（调用方回退到原表）。 */
   function giftPackPrize(id) {
     const rows = GIFT_PACK_BOOST[Number(id)];
     return rows ? rows.map(([pid, count]) => ({ id: pid, count })) : null;
   }
 
-  // 属性碎片（原版 id 66；复刻沿用 id 51 这个已占用的存档槽，避免旧档迁移）。
-  // 明确不要属性永久增加，改为随机合成 10/11/12 的力量/敏捷/速度转化丸
+  // 属性碎片沿用存档 id 51；合成的是转化丸而非永久属性丸。
   const CONVERT_SHARD_ID = 51;
   const CONVERT_SHARD_NAME = '属性碎片';
   const CONVERT_SHARD_COST = 10;
-  const CONVERT_FRUIT_ID = 46;
-  const CONVERT_PILLS = [10, 11, 12];
+  const CONVERT_FRUIT_ID = 46;         // 恶魔果实种子：天梯同样能掉
+  const CONVERT_PILLS = [10, 11, 12];  // 力量/敏捷/速度转化丸（不是永久丸）
   function registerLadderShard() {
     const map = window.propMap;
     if (!map || typeof map.put !== 'function' || map.getValue(CONVERT_SHARD_ID)) return false;
@@ -776,8 +814,8 @@
   }
   applyWsRemarkFixes();
 
-
-
+  // MainMovie.as 的 equipsArray 每行依次是装备 ID、套装 ID、品质、部位、名称与主属性基础值。
+  // 实际属性由 State.rollGearAttr 随机浮动。
   const GEAR_BASE = [
     [1, 1, 0, 0, '斗斗头巾', 1],
     [2, 1, 0, 1, '斗斗手套', 1],
@@ -1071,7 +1109,13 @@
   const GEAR_BASE_ATTR = {};
   for (const row of GEAR_BASE) GEAR_BASE_ATTR[row[0]] = row[5];
 
-
+  /* 黑装：`GEAR_BASE` 里 46/47/67~72 共 8 套、32 件的数据是全的，但 APK 的
+   * `gearMap` 只有 128 件（1~124 / 201~204）、`gearSetMap` 只有 32 套 —— 所以
+   * `addGear(281)` 现在会返回 null。这里在运行期补行，**不改已提交的 gamedict.js**：
+   *   · gearSetMap：品质 5、使用等级 60（原版 `showFusion` 写「橙装50，黑装60级」）、
+   *     组号/序号取原版 equipsArray（46=21 / 47=22 / 67=19 / 68=20 / 69=23 / 70=24 / 71=25 / 72=26）；
+   *   · gearMap：abilities 按部位填（头=敏 / 手=力 / 衣=血 / 鞋=速），与 GEAR_BASE 逐值一致。
+   * quality=5 的黑装在这里补；quality=4 的橙装由下面 registerOrangeGear() 按原版 288 行补齐。 */
   const BLACK_GEAR_SETS = Object.freeze([
     Object.freeze({ id: 46, group: 21, index: 33 }),
     Object.freeze({ id: 47, group: 22, index: 34 }),
@@ -1108,7 +1152,11 @@
   }
   registerBlackGear();
 
-
+  /* 橙装 q4：APK 的 gearMap/gearSetMap 同样只有紫装档，原版 equipsArray 里的 125~180 /
+   * 197~212 / 205~208 这 64 件 q4 数据没有进 map。以前用「紫装 id + orange 标记」模拟，
+   * 结果橙装实际吃的是紫装基础值（狂战 25/175，而原版橙装是 45/315）。这里按原版表补齐
+   * q4 的 set/gear 行，让 `addGear(205)` / 融合产物都拿到原版 q4 属性。
+   * set.index 沿用同家族紫装的原画索引（狂战橙=32，黑=33），保证立绘仍走原版橙稿。 */
   const ORANGE_GEAR_SET_INDEX = Object.freeze({
     32: 6, 33: 7, 34: 8, 35: 9, 36: 10, 37: 11, 38: 12,
     39: 20, 40: 21, 41: 22, 42: 23, 43: 24, 44: 25,
@@ -1136,10 +1184,8 @@
   }
   registerOrangeGear();
 
-  // 原版 288 件里有两组只进了外观池、运行时字典一直没登记的装备：
-  // · 深海 / 机器猫 q3（189~196，套装 48/49）：q4 由 registerOrangeGear 注册，q3 缺；
-  // · 普通套装的黑装上位 q5（213~264，套装 54~66）：只有专门黑套 46/47/67~72 被注册。
-  // 不补进 gearMap / gearSetMap，融合池 `gearIdsOf` 永远产不出它们，装备实例也会判成 -1。
+  /* 原版 288 件里还有 60 件没进 gearMap / gearSetMap：深海·机器猫 q3（189~196，套装 48/49）
+   * 与普通套装的黑装上位 q5（213~264，套装 54~66）。运行期补行，融合池 / 实例 / 售价才能读到。 */
   const RARE_GEAR_SET_IDS = Object.freeze([48, 49]);
   const REGULAR_BLACK_SET_IDS = Object.freeze([54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66]);
   function registerHiddenGear() {
@@ -1168,9 +1214,15 @@
   }
   registerHiddenGear();
 
-
-  // H5 版 `GameDict.js` 的 gearSetMap 与 Flash 版 `MainMovie.as` 的 equipsArray
-  // 必须在 gamedict 之后、State 第一次读取之前执行（本文件在 state.js 之前加载）。
+  /* H5 版 `GameDict.js` 的 gearSetMap 与 Flash 版 `MainMovie.as` 的 equipsArray
+   * 有三处使用等级不一致；用户 2026-11 口径：**以 Flash 为准**。
+   *   · set 1/2（斗斗/挑斗白装）：H5 10 级 → Flash **5 级**；
+   *     `gearInst` 对白装本来就按 5 级兜底，这里把表也改掉，AI 装备池才跟着对齐；
+   *   · set 51（紫狂战）：H5 50 级 → Flash **30 级**
+   *     （`MainMovie.as:19142` 的 set 51 行是 30，获得提示 `:1377` 也写"30级可用"）。
+   * 橙狂战 set 52 仍是 50、黑装仍是 60，不受影响。
+   * 只改 level 一列（raw[3]），其它列（售价/贴图序号/权重）保持 H5 原值。
+   * 必须在 gamedict 之后、State 第一次读取之前执行（本文件在 state.js 之前加载）。 */
   const FLASH_SET_LEVEL = Object.freeze({ 1: 5, 2: 5, 51: 30 });
   function alignFlashGearLevels() {
     const smap = window.gearSetMap;
@@ -1187,7 +1239,6 @@
     return n;
   }
   alignFlashGearLevels();
-
 
   // 原版《松鼠数据表》§商店 有这一条，但 APK 的 `propMap` 里没有 id 87。
   // 联机版的村庄「征战」报名要扣 1 个征战令，所以必须补进字典 —— 不补的话

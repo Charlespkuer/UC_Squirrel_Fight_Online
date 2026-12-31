@@ -41,6 +41,9 @@ module.exports = async function checkAudio({ send, evaluate, waitFor }) {
   })()`);
   assert.deepEqual(counts, [19, true, 0, 'buffer', true, false], '全部已解码，静音不应启动声源');
 
+  const cards = await evaluate("SfSfx.prepare('landlord')");
+  assert.deepEqual(cards, Array(5).fill(true), '独立预载五种斗地主音效');
+
   await evaluate(`window.replay = async function (mode) {
     window.done = false;
     const fighter = name => ({

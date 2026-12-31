@@ -198,9 +198,7 @@
   function resetHits(svg) {
     const t = T();
     if (!t || !svg) return;
-    const r = t.routerOf(svg);
-    r.list.length = 0;
-    r.hovered = null;
+    t.routerOf(svg).reset();
   }
 
   // 右侧那块「对手展示」（`rightBg` = 7232）
@@ -638,32 +636,24 @@
   function setTabs(view, active) {
     for (const row of TABS) stopAt(tabClip(view, row[0]), row[1] === active ? 2 : 1);
   }
-  function wireChrome(view, host) {
-    const t = T();
+  function wireChrome(view) {
     // 返回（`showRandomFriends` 的 mc.back.onFire / `showMyFriends` 的 _loc2.back.onFire）：
     // ⚠ 竞技场那几帧（f4/f6/f7/f8）的「返回」是回上一级竞技页，所以由各自的分支
     wireClickable(clipOf(view, 'back'), { hover: 2, onFire: () => { destroy(); if (window.UI && UI.runAction) UI.runAction('home'); } });
     for (const row of TABS) {
       const key = row[1];
       wireClickable(tabClip(view, row[0]), {
-
         hover: 3, press: 0,
         idle: () => (current && current.tab === key ? 2 : 1),
         onFire: () => showTab(key),
       });
     }
-    void t;
   }
 
 
-  // 把一个元件从"可点"摘掉（换页之后空槽位不该还接着上一次的对手）。
-  // ⚠ 不动 `__chListeners`：监听器留着（只是什么都不做），否则之后再 `wireClickable`
+  // 随机页第四行会在空槽和刷新按钮之间复用。
   function unwire(clip) {
-    const t = T();
-    if (!t || !clip) return;
     SfUiFeedback.unwireSvg(clip);
-    if (clip.g && clip.g.style) clip.g.style.cursor = 'default';
-    t.unregisterHit(clip);
   }
 
   function setRowTexts(row, item, idx) {
@@ -1761,7 +1751,7 @@
     resetHits(view.g.ownerSVGElement);
 
     stopAt(view, PAGE[key] || PAGE.random);
-    wireChrome(view, current.host);
+    wireChrome(view);
     if (key === 'gates') showGates();
     else if (key === 'arena') showArena();
     else if (key === 'friends') showFriends();

@@ -116,6 +116,13 @@ function housekeeping() {
   try { if (S.syncLotteryDay) S.syncLotteryDay(); } catch (_) {}
 }
 
+function revisionConflict(current) {
+  const e = new Error('存档版本不一致，请重新同步');
+  e.code = 'CONFLICT';
+  if (current) e.extra = { rev: Number(current.revision) };
+  return e;
+}
+
 // 在权威存档上执行同步回调并写回。
 // 回调签名 `({ api, save })`：`api` 是 State 模块，`save` 是当前存档对象。
 function runOnSave(accountId, fn, opts) {
@@ -129,10 +136,7 @@ function runOnSave(accountId, fn, opts) {
     throw e;
   }
   if (o.expectRev != null && Number(o.expectRev) > 0 && Number(o.expectRev) !== Number(row.revision)) {
-    const e = new Error('存档版本不一致，请重新同步');
-    e.code = 'CONFLICT';
-    e.extra = { rev: Number(row.revision) };
-    throw e;
+    throw revisionConflict(row);
   }
   const before = decode(row.payload);
   if (!runtime.validSlotPayload(before)) throw runtime.badSave('已有存档结构不合法，本次未修改');
@@ -165,13 +169,17 @@ function commit(accountId, mode, row, before, after, value, o) {
     const patch = diffPayload(before, after);
     rev = Number(row.revision) + 1;
     db.tx(() => {
-      db.run(
+      // 存档可能在事务外读入。写入前若有其他进程提交，不能覆盖其奖励或回退版本。
+      const written = db.run(
         `UPDATE saves SET revision = ?, payload = ?, level = ?, name = ?, power = ?, agility = ?, speed = ?, hp = ?,
-          gold = ?, gold_cup = ?, integral = ?, vip_level = ?, vip_until = ?, updated_at = ? WHERE account_id = ? AND mode = ?`,
+          gold = ?, gold_cup = ?, integral = ?, vip_level = ?, vip_until = ?, updated_at = ? WHERE account_id = ? AND mode = ? AND revision = ?`,
         rev, afterBuf, summary.level, summary.name, summary.power, summary.agility, summary.speed, summary.hp,
         summary.gold, summary.goldCup, summary.integral, summary.vipLevel, summary.vipUntil, Date.now(),
-        Number(accountId), mode
+        Number(accountId), mode, row.revision
       );
+      if (Number(written.changes) !== 1) {
+        throw revisionConflict(db.get('SELECT revision FROM saves WHERE account_id = ? AND mode = ?', Number(accountId), mode));
+      }
       if (o.snapshotSource) snapshots.ensureCurrent(accountId, mode, o.snapshotSource);
     });
     return { value, patch, rev, payload: after, summary, changed: true };

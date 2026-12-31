@@ -1,4 +1,4 @@
-// tower-rewards.js — 联机版无尽塔的累计奖励账本（浏览器与服务端共用）
+// tower-rewards.js — 无尽塔累计积分与兑换额度
 (function () {
   'use strict';
 
@@ -9,7 +9,7 @@
   const POINTS_PER_TICKET = 1000;
   const MINT_BONUS_THRESHOLD = 10;
   const MAX_RUNS = 32;
-  // 结算数据合理性：塔内对局只在本机，服务端拿不到过程，只能挡住明显不可能的组合。
+  // 联机时塔内对局也在本机，服务器只校验结算数据的合理范围。
   // 真实铸币上限约「每 10 层 1 枚 + 每 5 层最多 1 家商店」；这里给到每 2 层 1 枚再留 4 枚缓冲，
   // 宁可放过也不误伤正常长局。层数上限同样只是防脏数据的硬边界。
   const MAX_LAYER = 100000;

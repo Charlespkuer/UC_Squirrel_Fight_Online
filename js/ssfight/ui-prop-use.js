@@ -225,38 +225,16 @@
   }
   // 接一颗原版按钮：默认第 1 帧常态（奶油灰）/ 第 2 帧悬停（绿）。
   // `opts.idle` / `opts.hover` 可覆盖（合成页等也复用同一套约定）。
+  const roleAttrs = { use: 'data-prop-use', buy: 'data-prop-buy', cancel: 'data-prop-cancel' };
   function wireButton(clip, onFire, role, opts) {
     if (!clip || !clip.g) return;
     const idle = opts && opts.idle != null ? opts.idle : 1;
     const hover = opts && opts.hover != null ? opts.hover : 2;
-    clip.g.style.cursor = 'pointer';
-    clip.g.style.pointerEvents = 'auto';
-    if (role === 'use') {
-      clip.g.classList.add('sf-prop-use-btn');
-      clip.g.setAttribute('data-prop-use', '1');
-    } else if (role === 'buy') {
-      clip.g.classList.add('sf-prop-buy-btn');
-      clip.g.setAttribute('data-prop-buy', '1');
-    } else if (role === 'cancel') {
-      clip.g.classList.add('sf-prop-cancel-btn');
-      clip.g.setAttribute('data-prop-cancel', '1');
+    if (roleAttrs[role]) {
+      clip.g.classList.add('sf-prop-' + role + '-btn');
+      clip.g.setAttribute(roleAttrs[role], '1');
     }
-    stopAt(clip, idle);
-    const t = T();
-    if (t) {
-      try { t.measureHitBox(clip); t.popWrap(clip); } catch (e) {}
-      const shell = clip.g.querySelector(':scope > g.uc-pop');
-      if (shell) { try { t.wirePopPress(shell); } catch (e) {} }
-    }
-    clip.g.addEventListener('mouseenter', () => stopAt(clip, hover));
-    clip.g.addEventListener('mouseleave', () => stopAt(clip, idle));
-    clip.g.addEventListener('click', (e) => {
-      if (e && e.preventDefault) e.preventDefault();
-      if (e && e.stopPropagation) e.stopPropagation();
-
-      stopAt(clip, hover);
-      onFire();
-    });
+    SfUiFeedback.wireSvg(clip, { idle, hover, clickFrame: hover, freeze: false, onFire });
   }
 
   // 道具说明：背包使用窗 / 不可使用道具的详情窗 / 商店购买窗共用同一套排版
@@ -353,7 +331,10 @@
             try { t.registerHit(buy, false); rec.buyUnregistered = false; } catch (e) {}
           }
         }
-        if (buy.g) buy.g.style.opacity = '';
+        if (buy.g) {
+          buy.g.style.opacity = '';
+          buy.g.setAttribute('aria-disabled', String(off));
+        }
         if (off) {
           // 路由一撤，mouseleave 不会再回来；把购买键拨回常态帧，
           // 否则点完最后一件时它会停在点击那一刻的悬停绿色。

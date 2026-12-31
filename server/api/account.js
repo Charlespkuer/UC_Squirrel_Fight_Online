@@ -208,6 +208,7 @@ module.exports = {
       season: settlement.weekKey(),
       serverTime: Date.now(),
       timezone: config.timezone,
+      landlordEvent: require('../game/landlord').event,
       season_id: settlement.weekKey(),
       limits: {
         rankDaily: config.rankDailyLimit,

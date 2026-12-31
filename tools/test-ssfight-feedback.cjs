@@ -152,8 +152,10 @@ function makeClip() {
   let fired = 0;
   F.wireSvg(c.clip, { idle: () => 1, hover: 2, onFire: () => { fired++; } });
   const measure0 = hits.measure;
+  F.wireSvg(c.clip, { hover: 2, onHover: () => { fired++; }, after: () => { fired++; } });
+  fired = 0;
   F.unwireSvg(c.clip);
-  c.emit('click');
+  c.emit('mouseenter'); c.emit('mouseleave'); c.emit('click');
   assert.equal(fired, 0, 'unwire 后点击不触发');
   F.wireSvg(c.clip, { idle: () => 1, hover: 2, onFire: () => { fired++; } });
   assert.equal(hits.measure, measure0 + 1, 'unwire 后下一次 wire 重新装壳');

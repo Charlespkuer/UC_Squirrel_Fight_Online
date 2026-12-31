@@ -1,38 +1,28 @@
-// tower.js — 无尽挑战塔 · 主塔 + 无尽模式状态机
+// 由 src-game/tower/ 生成，改源文件后运行 node tools/build-game.cjs
 (function () {
   'use strict';
 
-  // 联机版状态存 TowerLocal，战斗走本机 Sim；奖励由服务端 claimEndlessTower 发。
-  const ONLINE = typeof window !== 'undefined' && !!window.__SSDZ_ONLINE__;
-  const S = () => (ONLINE && window.TowerLocal ? window.TowerLocal.state() : State.state());
   const D = () => window.TowerData;
-  const save = () => {
-    if (ONLINE && window.TowerLocal) { window.TowerLocal.save(); return; }
-    State.save();
-  };
   const isHeroRun = (run) => !!(run && run.ruleset === 'hero' && run.hero && window.TowerHero);
   const heroBaseHp = (run) => isHeroRun(run) ? TowerHero.fighter(run.hero).maxHp : State.totalStats({ useProps: false }).hp;
+
   function runWeapons(run) { return isHeroRun(run) ? run.hero.weapons.map(State.weaponInst).filter(Boolean) : (State.myWeapons ? State.myWeapons() : []); }
+
   function runSkills(run) { return isHeroRun(run) ? run.hero.skills.map(State.skillInst).filter(Boolean) : (State.mySkills ? State.mySkills() : []); }
   const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
   let attemptSeq = 0;
-
   const HERO_NAME = { tl: '螳螂大侠', xh: '仙鹤大侠', xm: '熊猫大侠' };
   const HERO_SKILL = { tl: 19, xh: 20, xm: 22 };
   const HERO_REGION = { tl: 3, xh: 4, xm: 1 };
-  const UNLOCK_STAGES = 18;
-
-  const ENDLESS_UNLOCK_LEVEL = 20;
   const TICKET_PROP = 50, BOOK_PROP = 23;
+
   // 即时削弱「敌人生命上限 −N%」的唯一上限（E07 挫锐 / E08 卸甲）。
   const ENEMY_MAXHP_DOWN_CAP = 0.6;
-
   const HERO_EARLY_FOE_MUL = 0.90;
   const HERO_EARLY_FOE_LAST_LAYER = 5;
 
   // 铸币修炼收益：必定 +1~3 级，升 1/2/3 级权重 3/2/1（均匀表即等价概率）。
   const COIN_TRAIN_LEVEL_TABLE = Object.freeze([1, 1, 1, 2, 2, 3]);
-
   const ENDLESS_EARLY_FOE_MUL = 0.95;
   const ENDLESS_EARLY_FOE_LAST_LAYER = 5;
 
@@ -40,7 +30,49 @@
 
   function freeCoinSpend() { return debug('noCoinCost'); }
 
+  // 联机版状态存 TowerLocal，战斗走本机 Sim；奖励由服务端 claimEndlessTower 发。
+  const ONLINE = typeof window !== 'undefined' && !!window.__SSDZ_ONLINE__;
+  const S = () => (ONLINE && window.TowerLocal ? window.TowerLocal.state() : State.state());
+  const save = () => {
+    if (ONLINE && window.TowerLocal) { window.TowerLocal.save(); return; }
+    State.save();
+  };
+  const UNLOCK_STAGES = 18;
+  const ENDLESS_UNLOCK_LEVEL = 20;
 
+  // 奖励由服务端 claimEndlessTower 发放，本机只计算累计额度预览。
+  function onlineWeekState() {
+    const tr = (typeof window !== 'undefined' && window.TowerRewards) || null;
+    const week = mondayKey();
+    const cap = tr && typeof tr.capForWeek === 'function'
+      ? tr.capForWeek(week)
+      : Math.max(1, Math.floor(Number(tr && tr.WEEK_CAP) || 10));
+    const s = S();
+    const box = (s && s.towerWeek && typeof s.towerWeek === 'object') ? s.towerWeek : {};
+    const start = String((tr && tr.START_WEEK) || '');
+    const counted = !start || String(box.week || '') >= start;
+    const used = counted ? Math.max(0, Math.min(cap, Math.floor(Number(box.tickets) || 0))) : 0;
+    return { week, used, cap, left: Math.max(0, cap - used) };
+  }
+
+  function unlocked() {
+    for (let id = 1; id <= UNLOCK_STAGES; id++) {
+      if (!State.stageProgress(id).passed) return { ok: false, msg: '通关前 ' + UNLOCK_STAGES + ' 关后解锁挑战塔。' };
+    }
+    return { ok: true };
+  }
+
+  // 联机版村庄无尽塔的等级门槛：20 级。只读，不写存档。
+  function endlessUnlocked() {
+    const level = Math.max(1, Math.floor(Number(State.state() && State.state().level) || 1));
+    if (level < ENDLESS_UNLOCK_LEVEL) {
+      return {
+        ok: false, level, need: ENDLESS_UNLOCK_LEVEL,
+        msg: '无尽塔 ' + ENDLESS_UNLOCK_LEVEL + ' 级解锁（当前 ' + level + ' 级）。',
+      };
+    }
+    return { ok: true, level, need: ENDLESS_UNLOCK_LEVEL };
+  }
 
   function tower() {
     const s = S();
@@ -49,6 +81,7 @@
     if (s.tower.run) s.tower.run = normalizeRunCached(s.tower.run, 'tower');
     return s.tower;
   }
+
   function endless() {
     const s = S();
     if (!s.endless || typeof s.endless !== 'object') s.endless = {
@@ -70,7 +103,457 @@
     if (e.run) e.run = normalizeRunCached(e.run, 'endless');
     return e;
   }
-  // · 给某一局挂一段「待播放的剧情 id」（`run.story`，随存档走，重载也还在）；
+
+  function mondayKey() { return State.rankWeekKey(); }
+
+  // 同名增益可以并排占多个背包栏位，于是「同名」≠「同一条」：
+  // · 成长进度记在行上（`row.grow`），run 上的旧字段只是「各栏求和」的镜像；
+  // 所有「针对某一条」的操作（附魔 / 卖出 / 交换 / 移除 / 替换 / 取消）都必须传 uid。
+  const GROW_FIELDS = ['killPower', 'winMaxHp', 'winHpFlat', 'winStatPower', 'winStatAgility', 'winStatSpeed', 'winTakenMul', 'sellBonus'];
+  const GROW_SPEND_FIELDS = ['power', 'agility', 'speed', 'hp'];
+
+  // 逐栏成长对象：只保留已知字段与正数（坏档兜底）。
+  function cleanGrowObj(g) {
+    if (!g || typeof g !== 'object') return null;
+    const out = {};
+    for (const k of GROW_FIELDS) { const v = Math.max(0, Number(g[k]) || 0); if (v > 0) out[k] = v; }
+    if (g.spend && typeof g.spend === 'object') {
+      const sp = {};
+      for (const k of GROW_SPEND_FIELDS) { const v = Math.max(0, Number(g.spend[k]) || 0); if (v > 0) sp[k] = v; }
+      if (GROW_SPEND_FIELDS.some((k) => sp[k] > 0)) out.spend = sp;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function growAdd(row, key, val) {
+    const v = Number(val) || 0;
+    if (!row || !(v > 0) || GROW_FIELDS.indexOf(key) < 0) return;
+    row.grow = row.grow || {};
+    row.grow[key] = Math.max(0, Number(row.grow[key]) || 0) + v;
+  }
+
+  function growOf(row, key) { return Math.max(0, Number(row && row.grow && row.grow[key]) || 0); }
+
+  // 这样：① 旧调用方直接读写 run 字段仍然有效；② 卖出 / 交换某一栏时能精确扣掉它那一份。
+  function addGrow(run, row, key, val) {
+    const v = Number(val) || 0;
+    if (!(v > 0) || GROW_FIELDS.indexOf(key) < 0) return;
+    growAdd(row, key, v);
+    if (run) run[key] = Math.max(0, Number(run[key]) || 0) + v;
+  }
+
+  function subGrow(run, row, key) {
+    const v = growOf(row, key);
+    if (!(v > 0) || !run) return v;
+    run[key] = Math.max(0, (Number(run[key]) || 0) - v);
+    return v;
+  }
+
+  // C25「战利品账本」这一栏自己的累计加价。
+  // 那个数是其它栏位的合计。否则同店卖掉一本、再买一本时，新账本会继承
+  // 只有真正还没迁移到逐栏账本的旧档（`run.growByRow` 未置位）才退回 run 级合计。
+  function sellBonusOf(run, row) {
+    if (row) {
+      const own = growOf(row, 'sellBonus');
+      if (own > 0) return own;
+      if (run && run.growByRow) return 0;
+    }
+    return Math.max(0, Number(run && run.sellBonus) || 0);
+  }
+
+  function normalizeEndlessProgress(run) {
+    run.coins = savedCount(run.coins);
+    run.grantedSkills = (Array.isArray(run.grantedSkills) ? run.grantedSkills : [])
+      .map((id) => Number(String(id).split(':')[0]))
+      .filter((id, i, arr) => id > 0 && arr.indexOf(id) === i && skillsMap.getValue(id));
+    run.score = savedCount(run.score);
+    run.bestLayer = savedCount(run.bestLayer);
+    run.killPower = Math.max(0, Number(run.killPower) || 0);
+    run.winMaxHp = Math.max(0, Number(run.winMaxHp) || 0);
+    run.achievements = Array.isArray(run.achievements) ? run.achievements.slice(0, 40) : [];
+    run.scoreLog = Array.isArray(run.scoreLog) ? run.scoreLog.slice(-60) : [];
+    run.statPeaks = Object.assign({}, run.statPeaks || {});
+    const pending = Array.isArray(run.pendingToasts) ? run.pendingToasts.slice(0, 12) : [];
+    run.pendingToasts = pending.filter((item) => !(item && typeof item === 'object'));
+    run.pendingAchievements = (Array.isArray(run.pendingAchievements) ? run.pendingAchievements.slice(0, 12) : [])
+      .concat(pending.filter((item) => item && typeof item === 'object'));
+    if (run.pendingAchievements.length > 12) run.pendingAchievements.splice(0, run.pendingAchievements.length - 12);
+    run.deathSaves = savedCount(run.deathSaves);
+    run.reviveCount = savedCount(run.reviveCount);
+    run.reviveTierPaid = Math.max(0, Number(run.reviveTierPaid) || 0);
+    run.bonusPower = Math.max(0, Number(run.bonusPower) || 0);
+    run.winStatPower = Math.max(0, Number(run.winStatPower) || 0);
+    run.winStatAgility = Math.max(0, Number(run.winStatAgility) || 0);
+    run.winStatSpeed = Math.max(0, Number(run.winStatSpeed) || 0);
+    run.winTakenMul = Math.max(0, Number(run.winTakenMul) || 0);
+    run.rarityBoost = savedCount(run.rarityBoost);
+    run.lostMarks = Array.isArray(run.lostMarks) ? run.lostMarks.slice(-20) : [];
+    run.noEnvRoll = run.noEnvRoll === true;
+    run.noEnvGain = run.noEnvGain === true;
+    run.lastSacrifice = run.lastSacrifice && typeof run.lastSacrifice === 'object' ? run.lastSacrifice : null;
+    run.instantIds = Array.isArray(run.instantIds)
+      ? run.instantIds.filter((x) => x && typeof x.id === 'string').map((x) => ({ id: x.id, count: Math.max(1, Math.floor(Number(x.count) || 1)) }))
+      : [];
+    run.hpAbs = Math.max(0, Math.round(Number(run.hpAbs) || 0));
+    run.repeatAt = Number(run.repeatAt) >= 0 ? Number(run.repeatAt) : -1;
+    run.refMaxHp = Math.max(0, Math.round(Number(run.refMaxHp) || 0));
+    // 同一大侠多次命中的削弱可以并存，跨层由 advanceLayer 清空。
+    run.debuffs = Array.isArray(run.debuffs) ? run.debuffs.filter(d => d && typeof d === 'object') : [];
+  }
+
+  // 深校验一份读档出来的 run：坏档直接作废（不收费、不掉层）。
+  function normalizeRun(run, mode) {
+    const layer = Math.floor(Number(run.layer));
+    if (!Number.isFinite(layer) || layer < 1 || !Array.isArray(run.plan) || !run.plan.length) return null;
+    delete run.__normVer;
+    delete run.postBattleShop;
+    run.mode = mode;
+    run.layer = layer;
+    run.idx = Math.min(run.plan.length - 1, savedCount(run.idx));
+    run.carry = Math.max(0.01, clamp01(run.carry == null ? 1 : run.carry));
+    if (mode === 'endless' && run.ruleset === 'hero') {
+      if (!normalizeHeroRun(run)) return null;
+    } else run.ruleset = 'default';
+
+    // 两种旧档布局共用这一次映射。新 T04 与旧 T04 含义不同，不能对已迁移的行再次查表。
+    const data = D();
+    const legacy = run.buffVer !== data.BUFF_VER;
+    const savedBuff = (id) => {
+      if (typeof id !== 'string') return null;
+      const key = (legacy && data.LEGACY_BUFF_IDS[id]) || id;
+      const def = data.BUFF_BY_ID[key];
+      return def && def.id === key ? def : null;
+    };
+    normalizeBuffRows(run, savedBuff);
+    normalizeBattleChoices(run, savedBuff);
+    run.buffVer = data.BUFF_VER;
+    normalizeLayerProgress(run);
+
+    if (mode === 'tower') run.pot = savedCount(run.pot);
+    else {
+      normalizeEndlessProgress(run);
+      normalizeFragileMarks(run);
+      normalizeRunShop(run);
+      // 待选目标依赖整理后的增益栏、勇者装备和商店，必须最后检查。
+      parkStalePendingPick(run);
+      ensureRunStats(run);
+    }
+    return run;
+  }
+
+  function savedCount(value) {
+    const n = Math.floor(Number(value));
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  }
+
+  function normalizeHeroRun(run) {
+    run.hero = window.TowerHero && TowerHero.normalize(run.hero);
+    if (!run.hero) return false;
+    const seenMentor = !!(run.hero.events && run.hero.events.mentor);
+    run.heroMentorMintDone = run.heroMentorMintDone === true || seenMentor;
+    run.heroMentorPending = run.heroMentorPending === true && !seenMentor;
+    run.eventRegen = (Array.isArray(run.eventRegen) ? run.eventRegen : [])
+      .map((e) => ({
+        id: String((e && e.id) || 'event'),
+        pct: clamp01(e && e.pct),
+        left: savedCount(e && e.left),
+      }))
+      .filter((e) => e.pct > 0 && e.left > 0);
+    return true;
+  }
+
+  function normalizeLayerProgress(run) {
+    run.mechs = [];
+    run.enemyPowerDown = Math.max(0, Math.min(0.8, Number(run.enemyPowerDown) || 0));
+    run.storyQueue = (Array.isArray(run.storyQueue) ? run.storyQueue : [])
+      .map((id) => String(id || '')).filter(Boolean).slice(-4);
+    if (run.pillSlots) delete run.pillSlots;
+    run.enemyMaxHpDown = Math.max(0, Math.min(ENEMY_MAXHP_DOWN_CAP, Number(run.enemyMaxHpDown) || 0));
+    run.legendPity = savedCount(run.legendPity);
+    run.patrolMeetNo = savedCount(run.patrolMeetNo);
+    const patrolStoryAt = Math.floor(Number(run.patrolStoryAt) || 0);
+    if (patrolStoryAt > 0) run.patrolStoryAt = patrolStoryAt;
+    else delete run.patrolStoryAt;
+    run.patrolDoneBlock = savedCount(run.patrolDoneBlock);
+    run.patrolDoneWins = savedCount(run.patrolDoneWins);
+    const mirrorTaken = Math.floor(Number(run.mirrorTaken) || 0);
+    if (mirrorTaken > 0) run.mirrorTaken = mirrorTaken;
+    else delete run.mirrorTaken;
+    const cleanMirror = cleanMirrorSnapshot(run.mirrorSnapshot);
+    if (cleanMirror) run.mirrorSnapshot = cleanMirror;
+    else delete run.mirrorSnapshot;
+    run.x00PreNo = Math.max(0, Math.min(2, Math.floor(Number(run.x00PreNo) || 0)));
+    run.x00stage = Math.max(0, Math.min(4, Math.floor(Number(run.x00stage) || 0)));
+    run.skippedBattles = Math.min(run.plan.length, savedCount(run.skippedBattles));
+  }
+
+  function normalizeBattleChoices(run, savedBuff) {
+    const cleanChoiceList = (list) => (Array.isArray(list) ? list.map((c) => {
+      const def = savedBuff(typeof c === 'string' ? c : (c && c.id));
+      return def ? { type: 'buff', id: def.id } : null;
+    }).filter(Boolean).slice(0, 8) : []);
+    run.choices = cleanChoiceList(run.choices);
+    run.choiceQueue = (Array.isArray(run.choiceQueue) ? run.choiceQueue : [])
+      .map((q) => ({ choices: cleanChoiceList(q && q.choices),
+        kind: (q && q.kind === 'patrolLegendary') ? 'patrolLegendary' : 'normal' }))
+      .filter((q) => q.choices.length);
+    if (!run.choices.length) { run.choices = null; run.choicesKind = null; }
+    else run.choicesKind = run.choicesKind === 'patrolLegendary' ? 'patrolLegendary' : 'normal';
+    if (!run.choices) advanceChoiceQueue(run);
+    const pendingRetry = run.pendingRetry;
+    if (pendingRetry && typeof pendingRetry === 'object'
+        && Number(pendingRetry.layer) === run.layer && Number(pendingRetry.idx) === run.idx) {
+      run.pendingRetry = { layer: run.layer, idx: run.idx, battleNo: run.idx + 1,
+        battleCount: run.plan.length, score: Math.max(0, Number(run.score) || 0) };
+    } else delete run.pendingRetry;
+    run.battleSerial = savedCount(run.battleSerial);
+    const battleSeed = Math.floor(Number(run.battleChoiceSeed));
+    if (Number.isFinite(battleSeed) && battleSeed > 0) run.battleChoiceSeed = battleSeed >>> 0;
+    else delete run.battleChoiceSeed;
+  }
+
+  function cleanBuffRow(b, def) {
+    // 新 C21 每次独占一栏，旧档已叠加的暴击率仍要留到本局结束。
+    const cap = def.id === 'C21' ? Math.max(3, D().stackCap(def)) : D().stackCap(def);
+    const row = { id: def.id, stacks: Math.max(1, Math.min(cap, savedCount(b.stacks))) };
+    for (const key of ['at', 'uid', 'fragileSeed']) {
+      const n = savedCount(b[key]);
+      if (n) row[key] = n;
+    }
+    if (b.spend != null) row.spend = Math.max(0, Number(b.spend) || 0);
+    if (b.procs != null) row.procs = savedCount(b.procs);
+    if (b.limitedSpend != null) row.limitedSpend = Math.max(0, Number(b.limitedSpend) || 0);
+    const grow = cleanGrowObj(b.grow);
+    if (grow) row.grow = grow;
+    if (b.slotFree === true) row.slotFree = true;
+    const ench = rowEnchantsOf(b).filter(Boolean);
+    if (ench.length) row.enchants = Array.from(new Set(ench.map(String)));
+    const mul = rowEnchMulOf(b);
+    if (mul !== 1) row.enchMul = mul;
+    return row;
+  }
+
+  function normalizeBuffRows(run, savedBuff) {
+    const data = D();
+    const list = (v) => Array.isArray(v) ? v : [];
+    const legacyPerm = !Array.isArray(run.permanent);
+    const legacyLim = !Array.isArray(run.limited);
+    const permanent = legacyPerm ? list(run.buffs).concat(list(run.layerBuffs)) : run.permanent;
+    const limited = legacyLim ? list(run.battleBuffs).concat(list(run.layerBuffs)) : run.limited;
+    run.permanent = permanent.map((b) => {
+      const def = savedBuff(b && b.id);
+      if (!def || data.isBladeId(def.id) || (legacyPerm && def.kind !== 'permanent')) return null;
+      return cleanBuffRow(b, def);
+    }).filter(Boolean);
+    run.limited = limited.map((b) => {
+      const def = savedBuff(b && b.id);
+      if (!def || def.kind !== 'limited' || data.isBladeId(def.id)) return null;
+      const uses = legacyLim && b.uses == null ? savedCount(def.uses) || 1 : savedCount(b.uses);
+      if (!uses) return null;
+      const row = cleanBuffRow(b, def);
+      row.uses = uses;
+      row.on = b.on !== false;
+      return row;
+    }).filter(Boolean);
+    normalizeBlade(run, limited.find(data.isBladeBuff) || permanent.find(data.isBladeBuff));
+    if (run.mode === 'tower') {
+      for (const row of run.limited) { row.uses = 1; row.on = true; }
+    }
+    if (!Array.isArray(run.buffs)) run.buffs = [];
+    normalizeBuffIdentity(run);
+    normalizeBuffSlots(run);
+    migrateSpendProgress(run);
+    if (!run.growByRow) migrateRowGrowth(run);
+  }
+
+  function normalizeBlade(run, blade) {
+    run.bladeEventDone = savedCount(run.bladeEventDone);
+    if (!blade) {
+      delete run.bladeSacrificePending;
+      delete run.bladeEventPending;
+      return;
+    }
+    // 剑只有一把，保留活性、献祭等专有状态。王者与涸血的 -1 代表永续。
+    const def = D().BUFF_BY_ID[blade.id];
+    blade.id = def.id;
+    blade.stacks = Math.max(1, Math.min(D().BLADE.maxStacks, savedCount(blade.stacks)));
+    blade.uses = def.uses < 0 ? -1 : savedCount(blade.uses) || def.uses;
+    blade.on = blade.on !== false;
+    blade.idleBattles = savedCount(blade.idleBattles);
+    blade.forced = blade.forced === true;
+    blade.suppressStreak = Math.min(2, savedCount(blade.suppressStreak));
+    run.limited.push(blade);
+    if (run.bladeSacrificePending !== true) delete run.bladeSacrificePending;
+    const evt = run.bladeEventPending;
+    if (evt && Number(evt.layer) === run.layer) run.bladeEventPending = { layer: run.layer, id: 'bladeEvent' };
+    else delete run.bladeEventPending;
+  }
+
+  function normalizeBuffIdentity(run) {
+    // 先为已有编号留位。前一条缺编号时，不能抢走后面同名栏的 uid 或获得顺序。
+    const rows = run.permanent.concat(run.limited);
+    run.rowUidSeq = savedCount(run.rowUidSeq);
+    run.acqSeq = savedCount(run.acqSeq);
+    for (const row of rows) {
+      run.rowUidSeq = Math.max(run.rowUidSeq, savedCount(row.uid));
+      run.acqSeq = Math.max(run.acqSeq, savedCount(row.at));
+    }
+    const seen = new Set();
+    for (const row of rows) {
+      const uid = savedCount(row.uid);
+      row.uid = !uid || seen.has(uid) ? nextUid(run) : uid;
+      seen.add(row.uid);
+      if (run.mode === 'endless') row.at = savedCount(row.at) || nextAcqSeq(run);
+    }
+  }
+
+  function normalizeBuffSlots(run) {
+    const cleanIds = (v) => (Array.isArray(v) ? v.filter((id) => typeof id === 'string' && id) : []);
+    run.permSlotIds = cleanIds(run.permSlotIds);
+    const slotFromIds = run.permSlotIds.reduce((sum, id) => {
+      const def = D().BUFF_BY_ID[id];
+      return sum + Math.max(0, Number(def && def.mods && def.mods.permSlot) || 0);
+    }, 0);
+    run.permSlots = Math.max(slotFromIds, Math.max(0, Number(run.permSlots) || 0));
+    run.pickBuffIds = cleanIds(run.pickBuffIds);
+    // 旧档按 id 记录免占位，迁到首个同名栏即可。不能按数组长度截断含免占位的列表。
+    for (const id of cleanIds(run.slotFreeIds)) {
+      const rows = run.permanent.filter(b => b.id === id);
+      if (rows.length && !rows.some(rowFreeOf)) rows[0].slotFree = true;
+    }
+    syncSlotFree(run);
+    repairPermanentSlots(run, run.permanent);
+  }
+
+  function migrateSpendProgress(run) {
+    if (run.pickGot && typeof run.pickGot === 'object') {
+      const cleanGot = {};
+      for (const k of Object.keys(run.pickGot)) {
+        const v = savedCount(run.pickGot[k]);
+        if (v > 0) cleanGot[k] = v;
+      }
+      run.pickGot = cleanGot;
+    }
+    const legacy = Math.max(0, Number(run.shopSpend) || 0);
+    const legacyProcs = savedCount(run.shopSpendProcs);
+    const legacy58 = Math.max(0, Number(run.shopSpendLimited) || 0);
+    const row36 = (run.permanent || []).find((b) => b && b.id === 'C36');
+    const row58 = (run.permanent || []).find((b) => b && b.id === 'C58');
+    if (row36) {
+      if (row36.spend == null && row36.procs == null && (legacy > 0 || legacyProcs > 0)) {
+        row36.spend = legacy; row36.procs = legacyProcs;
+      }
+      row36.spend = Math.max(0, Number(row36.spend) || 0);
+      row36.procs = savedCount(row36.procs);
+    }
+    if (row58) {
+      if (row58.limitedSpend == null && legacy58 > 0) row58.limitedSpend = legacy58;
+      row58.limitedSpend = Math.max(0, Number(row58.limitedSpend) || 0);
+    }
+    syncSpendMirrors(run);
+  }
+
+  function migrateRowGrowth(run) {
+    // 旧档只有整局合计，分配给首个同名栏，移除这条时才能精确扣回。
+    const rows = run.permanent.concat(run.limited);
+    const assign = (id, key) => growAdd(rows.find(row => row.id === id), key, run[key]);
+    assign('C06', 'killPower');
+    assign('C07', 'winMaxHp');
+    assign('C11', 'winHpFlat');
+    assign('C12', 'winStatPower');
+    assign('C12', 'winStatAgility');
+    assign('C12', 'winStatSpeed');
+    assign('C25', 'sellBonus');
+    assign('C48', 'winTakenMul');
+    run.growByRow = 1;
+  }
+
+  function normalizeFragileMarks(run) {
+    run.fragileBase = Object.assign({ power: 0, agility: 0, speed: 0 }, run.fragileBase || {});
+    run.fragileBurned = Object.assign({ power: 0, agility: 0, speed: 0 }, run.fragileBurned || {});
+    if (!run.fragileAliveFull) {
+      for (const k of ['power', 'agility', 'speed']) {
+        run.fragileBase[k] = Math.max(0, Number(run.fragileBase[k]) || 0) / 2;
+      }
+      run.fragileAliveFull = 1;
+    }
+    run.fragileGot = Object.assign({}, run.fragileGot || {});
+    run.fragileCoinBase = savedCount(run.fragileCoinBase);
+    run.fragileCoinBurned = Array.isArray(run.fragileCoinBurned)
+      ? run.fragileCoinBurned.map((v) => Math.max(0, Number(v) || 0)).filter((v) => v > 0) : [];
+    run.fragileHealBurned = Array.isArray(run.fragileHealBurned)
+      ? run.fragileHealBurned.map((v) => Math.max(0, Number(v) || 0)).filter((v) => v > 0) : [];
+    // C52 的治疗层数与 C49 共用过计数器，只能拆分一次。
+    if (run.fragileHealBase === undefined) {
+      const c52 = (run.limited || []).reduce((n, b) => n + (b && b.id === 'C52' ? Math.max(0, Math.floor(Number(b.stacks) || 1)) : 0), 0);
+      run.fragileHealBase = c52;
+      if (c52 > 0) run.fragileMulBase = Math.max(0, Math.floor(Number(run.fragileMulBase) || 0) - c52);
+    }
+    run.fragileHealBase = savedCount(run.fragileHealBase);
+    run.brokenMarks = Array.isArray(run.brokenMarks)
+      ? run.brokenMarks.filter((m) => m && typeof m.kind === 'string')
+        .map((m) => ({
+          kind: m.kind,
+          legacy: m.legacy === true,
+          stat: typeof m.stat === 'string' ? m.stat : undefined,
+          pct: Math.max(0, Number(m.pct) || 0),
+          alive: Math.max(0, Number(m.alive) || 0),
+          burned: Math.max(0, Number(m.burned) || 0),
+        })) : [];
+    run.fragileMulBase = savedCount(run.fragileMulBase);
+    run.fragileMulBurned = savedCount(run.fragileMulBurned);
+    if (run.fragileMulBurned > 0 &&
+        !run.brokenMarks.some((m) => m.kind === 'final')) {
+      run.brokenMarks.push({ kind: 'final', alive: 0.25, burned: 0.5, legacy: true });
+    }
+    for (const k of ['power', 'agility', 'speed']) {
+      run.fragileBase[k] = Math.max(0, Number(run.fragileBase[k]) || 0);
+      run.fragileBurned[k] = Math.max(0, Number(run.fragileBurned[k]) || 0);
+      if (run.fragileBurned[k] > 0 &&
+          !run.brokenMarks.some((m) => m.kind === 'stat' && m.stat === k)) {
+        run.brokenMarks.push({ kind: 'stat', stat: k, pct: run.fragileBurned[k], legacy: true });
+      }
+    }
+    if (run.stickyStat) {
+      for (const k of ['power', 'agility', 'speed']) {
+        const oldv = Math.max(0, Number(run.stickyStat[k]) || 0);
+        if (oldv > run.fragileBurned[k]) run.fragileBurned[k] = oldv;
+      }
+      delete run.stickyStat;
+    }
+    run.fragileSeeds = Object.assign({}, run.fragileSeeds || {});
+  }
+
+  function normalizeRunShop(run) {
+    run.mintGroup = Number.isFinite(Number(run.mintGroup)) && Number(run.mintGroup) >= 0
+      ? Math.floor(Number(run.mintGroup)) : -1;
+    run.shopHalfPending = savedCount(run.shopHalfPending);
+    if (run.shop && (typeof run.shop !== 'object' || Array.isArray(run.shop))) run.shop = null;
+    if (run.shop && !Array.isArray(run.shop.slots)) run.shop.slots = [];
+    if (run.shop) run.shop.halfPerPage = savedCount(run.shop.halfPerPage);
+    if (run.shop && run.shop.mint) {
+      run.shop.mint = true;
+      run.shop.rerollCount = savedCount(run.shop.rerollCount);
+      run.shop.rerollFree = (Number(run.shop.rerollCount) || 0) === 0;
+      run.shop.swapped = run.shop.swapped === true;
+      run.shop.swapOpen = run.shop.swapOpen === true;
+      run.shop.layer = Math.max(1, Math.floor(Number(run.shop.layer) || Number(run.layer) || 1));
+    }
+    if (['shop', 'checkpoint', 'sacrifice', 'patrolToll', 'patrolDiscard', 'mirror'].indexOf(run.phase) < 0) run.phase = null;
+  }
+
+  // 只缓存当前内存里的对局。读档和铸币回滚都会换对象，必须重新校验。
+  const normalizedRuns = new WeakMap();
+
+  function normalizeRunCached(run, mode) {
+    if (!run || typeof run !== 'object') return null;
+    if (window.State && window.State.testMode) return normalizeRun(run, mode);
+    if (normalizedRuns.get(run) === mode) return run;
+    const out = normalizeRun(run, mode);
+    if (out) normalizedRuns.set(out, mode);
+    return out;
+  }
+
 
   function setRunStory(mode, id) {
     const box = mode === 'tower' ? tower() : endless();
@@ -104,8 +587,8 @@
     save();
     return true;
   }
-  // 「延迟一步」那一段播完了：把待播槽（`pendingStory` / `pendingStoryHold`）清掉，
-  // ⚠ 这是「第一次失烙印」那条链的收尾：漏掉它，待播槽在界面判定里会一直排在 `run.story`
+
+  // 待播槽优先于 run.story。播放完成后必须同时清除两项，避免反复拦截。
   function clearRunStoryPending(mode) {
     const box = mode === 'tower' ? tower() : endless();
     const run = box.run;
@@ -117,12 +600,12 @@
     return had;
   }
 
-
   function storySeenKey(id) {
     const key = String(id || '');
     if (!key) return '';
     return isHeroRun(endless().run) ? 'hero:' + key : key;
   }
+
   function storySeen(id) { return !!(endless().storySeen || {})[storySeenKey(id)]; }
 
   function markStorySeen(id) {
@@ -132,6 +615,7 @@
     save();
     return true;
   }
+
   // 剧情模式开着吗（无尽首页左下角那颗按钮；挑战模式 = 关）。
   // 存档里存的是 `endless().storyOn`，默认 true（剧情模式）。
   function storyEnabled() { return endless().storyOn !== false; }
@@ -158,584 +642,6 @@
     save();
     return true;
   }
-  function mondayKey() { return State.rankWeekKey(); }
-  // 联机版无尽塔累计奖励的只读账本（服务端 `claimEndlessTower` 是权威写入口）。
-  // 本机只做预览：起始周之前的旧周账不计入；额度按 `TowerRewards.capForWeek` 随周增长，不重置。
-  function onlineWeekState() {
-    const tr = (typeof window !== 'undefined' && window.TowerRewards) || null;
-    const week = mondayKey();
-    const cap = tr && typeof tr.capForWeek === 'function'
-      ? tr.capForWeek(week)
-      : Math.max(1, Math.floor(Number(tr && tr.WEEK_CAP) || 10));
-    const s = S();
-    const box = (s && s.towerWeek && typeof s.towerWeek === 'object') ? s.towerWeek : {};
-    const start = String((tr && tr.START_WEEK) || '');
-    const counted = !start || String(box.week || '') >= start;
-    const used = counted ? Math.max(0, Math.min(cap, Math.floor(Number(box.tickets) || 0))) : 0;
-    return { week, used, cap, left: Math.max(0, cap - used) };
-  }
-  // 同名增益可以并排占多个背包栏位，于是「同名」≠「同一条」：
-  // · 成长进度记在行上（`row.grow`），run 上的旧字段只是「各栏求和」的镜像；
-  // 所有「针对某一条」的操作（附魔 / 卖出 / 交换 / 移除 / 替换 / 取消）都必须传 uid。
-  const GROW_FIELDS = ['killPower', 'winMaxHp', 'winHpFlat', 'winStatPower', 'winStatAgility', 'winStatSpeed', 'winTakenMul', 'sellBonus'];
-  const GROW_SPEND_FIELDS = ['power', 'agility', 'speed', 'hp'];
-  // 逐栏成长对象：只保留已知字段与正数（坏档兜底）。
-  function cleanGrowObj(g) {
-    if (!g || typeof g !== 'object') return null;
-    const out = {};
-    for (const k of GROW_FIELDS) { const v = Math.max(0, Number(g[k]) || 0); if (v > 0) out[k] = v; }
-    if (g.spend && typeof g.spend === 'object') {
-      const sp = {};
-      for (const k of GROW_SPEND_FIELDS) { const v = Math.max(0, Number(g.spend[k]) || 0); if (v > 0) sp[k] = v; }
-      if (GROW_SPEND_FIELDS.some((k) => sp[k] > 0)) out.spend = sp;
-    }
-    return Object.keys(out).length ? out : null;
-  }
-  function growAdd(row, key, val) {
-    const v = Number(val) || 0;
-    if (!row || !(v > 0) || GROW_FIELDS.indexOf(key) < 0) return;
-    row.grow = row.grow || {};
-    row.grow[key] = Math.max(0, Number(row.grow[key]) || 0) + v;
-  }
-
-  function growOf(row, key) { return Math.max(0, Number(row && row.grow && row.grow[key]) || 0); }
-  // 这样：① 旧调用方直接读写 run 字段仍然有效；② 卖出 / 交换某一栏时能精确扣掉它那一份。
-  function addGrow(run, row, key, val) {
-    const v = Number(val) || 0;
-    if (!(v > 0) || GROW_FIELDS.indexOf(key) < 0) return;
-    growAdd(row, key, v);
-    if (run) run[key] = Math.max(0, Number(run[key]) || 0) + v;
-  }
-
-  function subGrow(run, row, key) {
-    const v = growOf(row, key);
-    if (!(v > 0) || !run) return v;
-    run[key] = Math.max(0, (Number(run[key]) || 0) - v);
-    return v;
-  }
-  // C25「战利品账本」这一栏自己的累计加价。
-  // 那个数是其它栏位的合计。否则同店卖掉一本、再买一本时，新账本会继承
-  // 只有真正还没迁移到逐栏账本的旧档（`run.growByRow` 未置位）才退回 run 级合计。
-  function sellBonusOf(run, row) {
-    if (row) {
-      const own = growOf(row, 'sellBonus');
-      if (own > 0) return own;
-      if (run && run.growByRow) return 0;
-    }
-    return Math.max(0, Number(run && run.sellBonus) || 0);
-  }
-  // 深校验一份读档出来的 run：坏档直接作废（不收费、不掉层）。
-  function normalizeRun(run, mode) {
-    if (!run || typeof run !== 'object') return null;
-    // 旧档里存着 E01 的 run.postBattleShop 缓存：这套缓存已经废弃
-    if ('postBattleShop' in run) delete run.postBattleShop;
-    if (mode === 'endless' && run.ruleset === 'hero') {
-      run.hero = window.TowerHero && TowerHero.normalize(run.hero);
-      if (!run.hero) return null;
-      const seenMentor = !!(run.hero.events && run.hero.events.mentor);
-      run.heroMentorMintDone = run.heroMentorMintDone === true || seenMentor;
-      run.heroMentorPending = run.heroMentorPending === true && !seenMentor;
-      run.eventRegen = (Array.isArray(run.eventRegen) ? run.eventRegen : [])
-        .map((e) => ({
-          id: String((e && e.id) || 'event'),
-          pct: clamp01(e && e.pct),
-          left: Math.max(0, Math.floor(Number(e && e.left) || 0)),
-        }))
-        .filter((e) => e.pct > 0 && e.left > 0);
-    } else run.ruleset = 'default';
-    const layer = Math.floor(Number(run.layer));
-    if (!Number.isFinite(layer) || layer < 1 || !Array.isArray(run.plan) || !run.plan.length) return null;
-    // 旧档 id 迁移：G/T 两组重排过序号（见 tower-data.js 的 LEGACY_BUFF_IDS）。
-    // 只按 buffVer 判断一次：旧档没有这个字段才搬，搬完打上新版本号。
-    // 新档（buffVer 已是最新）绝不走这张表 —— 否则新代码里合法的 T04（见血封喉）
-    const legacyIds = run.buffVer !== D().BUFF_VER;
-    const remapId = (id) => ((legacyIds && D().LEGACY_BUFF_IDS[id]) || id);
-    run.buffVer = D().BUFF_VER;
-    const buffDef = (b) => ((b && typeof b === 'object') ? D().BUFF_BY_ID[remapId(b.id)] : null);
-    const buffOk = (b) => !!buffDef(b);
-    // 暴击精通（C21）改成「每次拾取占一个新栏位」：stackCap 现在是 1，
-    // 但旧存档里同一栏可能已经叠到 3 层 —— 归一化时保留旧层数（最多 3），
-    const clampStacks = (def, v) => {
-      const cap = def && def.id === 'C21' ? Math.max(3, D().stackCap(def)) : D().stackCap(def);
-      return Math.max(1, Math.min(cap, Math.floor(Number(v) || 1)));
-    };
-    // 归一化只保留「有效字段」：注意 `at`（获得顺序号）必须留着 ——
-    // 商店的出售 / 交换列表按它正序排，抹掉再补号会把顺序按「永久表在前、限次表在后」重排，
-    const cleanBuffs = (list) => (Array.isArray(list) ? list.filter(buffOk)
-      .map((b) => {
-        const def = buffDef(b);
-        const out = { id: def.id, stacks: clampStacks(def, b.stacks) };
-        const at = Math.max(0, Math.floor(Number(b && b.at) || 0));
-        if (at > 0) out.at = at;
-
-        if (b && b.spend != null) out.spend = Math.max(0, Number(b.spend) || 0);
-        if (b && b.procs != null) out.procs = Math.max(0, Math.floor(Number(b.procs) || 0));
-        if (b && b.limitedSpend != null) out.limitedSpend = Math.max(0, Number(b.limitedSpend) || 0);
-        // 每栏自己的成长进度与破碎随机数种子必须留在白名单里。
-        const grow = cleanGrowObj(b && b.grow);
-        if (grow) out.grow = grow;
-        const fseed = Math.max(0, Math.floor(Number(b && b.fragileSeed) || 0));
-        if (fseed > 0) out.fragileSeed = fseed;
-        // 栏位身份与「附魔免占位」都是逐条的，必须留在白名单里。
-        const uid = Math.max(0, Math.floor(Number(b && b.uid) || 0));
-        if (uid > 0) out.uid = uid;
-        if (b && b.slotFree === true) out.slotFree = true;
-
-        const ench = (b && Array.isArray(b.enchants)) ? b.enchants.filter((v, i, a) => v && a.indexOf(v) === i) : [];
-        if (ench.length) out.enchants = ench.map(String);
-        const emul = Number(b && b.enchMul);
-        if (Number.isFinite(emul) && emul > 0 && emul !== 1) out.enchMul = emul;
-        return out;
-      }) : []);
-    run.layer = layer;
-    run.idx = Math.max(0, Math.min(run.plan.length - 1, Math.floor(Number(run.idx) || 0)));
-    run.carry = Math.max(0.01, clamp01(run.carry == null ? 1 : run.carry));
-    if (!Array.isArray(run.permanent) || !Array.isArray(run.limited)) {
-      const oldBattle = cleanBuffs(run.battleBuffs), oldLayer = cleanBuffs(run.layerBuffs), oldRun = cleanBuffs(run.buffs);
-      run.permanent = oldRun.filter((b) => D().BUFF_BY_ID[b.id] && D().BUFF_BY_ID[b.id].kind === 'permanent')
-        .concat(oldLayer.filter((b) => D().BUFF_BY_ID[b.id] && D().BUFF_BY_ID[b.id].kind === 'permanent'));
-      run.limited = oldBattle.concat(oldLayer).filter((b) => D().BUFF_BY_ID[b.id] && D().BUFF_BY_ID[b.id].kind === 'limited')
-        .map((b) => ({ id: b.id, stacks: b.stacks, uses: Number(b.uses) || D().BUFF_BY_ID[b.id].uses || 1, on: b.on !== false }));
-    }    /* 段位机制已并入环境词缀：run.mechs 只作历史兼容，永远为空。 */
-    run.mechs = [];
-    // 旧档的「勇者之剑」HB01 是 permanent 的；新数据里 HB01 是限次件的初始阶段。
-    // 这里把它搬到 limited、补 uses / 献祭层数 / 闲置计数等字段，并且只保留一把。
-    (function normalizeBlade() {
-      const ids = D().BLADE.ids;
-      const isBlade = (row) => !!(row && ids.indexOf(String(row.id)) >= 0);
-      const oldPerm = (run.permanent || []).filter(isBlade);
-      run.permanent = (run.permanent || []).filter((row) => !isBlade(row));
-      const existing = (run.limited || []).find(isBlade) || null;
-      const blade = existing || oldPerm[0] || null;
-      run.limited = (run.limited || []).filter((row) => row && !isBlade(row));
-      if (!blade) return;
-      const def = D().BUFF_BY_ID[blade.id] || D().BUFF_BY_ID[D().BLADE.initialId];
-      blade.id = def && isBlade(def) ? def.id : D().BLADE.initialId;
-      const max = Math.max(1, Number(D().BLADE.maxStacks) || 5);
-      blade.stacks = Math.max(1, Math.min(max, Math.floor(Number(blade.stacks) || 1)));
-      const deftUses = Number(def && def.uses);
-      const rowUses = Math.floor(Number(blade.uses));
-      blade.uses = (deftUses < 0) ? -1
-        : (Number.isFinite(rowUses) && rowUses > 0 ? rowUses : Math.max(1, deftUses || 1));
-      blade.on = blade.on !== false;
-      blade.idleBattles = Math.max(0, Math.floor(Number(blade.idleBattles) || 0));
-      blade.forced = blade.forced === true;
-      blade.suppressStreak = Math.max(0, Math.min(2, Math.floor(Number(blade.suppressStreak) || 0)));
-      run.limited.push(blade);
-    })();
-    // 渴血之剑的两类「还没处理」标记：都必须跟存档走，下一场才不会被绕过。
-    run.bladeEventDone = Math.max(0, Math.floor(Number(run.bladeEventDone) || 0));
-    if (!bladeRowOf(run)) { delete run.bladeSacrificePending; delete run.bladeEventPending; }
-    if (run.bladeSacrificePending === true) run.bladeSacrificePending = true;
-    else delete run.bladeSacrificePending;
-    const bladeEvt = run.bladeEventPending;
-    if (bladeEvt && typeof bladeEvt === 'object'
-        && Number(bladeEvt.layer) === run.layer && bladeRowOf(run)) {
-      run.bladeEventPending = { layer: run.layer, id: 'bladeEvent' };
-    } else delete run.bladeEventPending;
-
-    run.storyQueue = (Array.isArray(run.storyQueue) ? run.storyQueue : [])
-      .map((id) => String(id || '')).filter(Boolean).slice(-4);
-    if (run.pillSlots) delete run.pillSlots;
-    // 即时削弱的累计值（E07/E08 生命上限、E11 攻击力）：夹在 0~上限，坏值不许把敌人打成 0。
-    run.enemyMaxHpDown = Math.max(0, Math.min(ENEMY_MAXHP_DOWN_CAP, Number(run.enemyMaxHpDown) || 0));
-
-    run.legendPity = Math.max(0, Math.floor(Number(run.legendPity) || 0));
-    // `patrolStoryAt` = 本层已经讲过巡视剧情（换层即失效），`patrolMeetNo` = 讲到第几段。
-    // 两个都必须是干净的整数 —— 它们是「一次偶遇只讲一段」的唯一依据，
-    run.patrolMeetNo = Math.max(0, Math.floor(Number(run.patrolMeetNo) || 0));
-    const patrolStoryAt = Math.floor(Number(run.patrolStoryAt) || 0);
-    if (patrolStoryAt > 0) run.patrolStoryAt = patrolStoryAt;
-    else delete run.patrolStoryAt;
-    // 巡视魔王每 10 层区块只刷新一次：旧档缺字段按 0 补齐，坏值夹回整数。
-    run.patrolDoneBlock = Math.max(0, Math.floor(Number(run.patrolDoneBlock) || 0));
-    run.patrolDoneWins = Math.max(0, Math.floor(Number(run.patrolDoneWins) || 0));
-
-    const mirrorTaken = Math.floor(Number(run.mirrorTaken) || 0);
-    if (mirrorTaken > 0) run.mirrorTaken = mirrorTaken;
-    else delete run.mirrorTaken;
-    const cleanMirror = cleanMirrorSnapshot(run.mirrorSnapshot);
-    if (cleanMirror) run.mirrorSnapshot = cleanMirror;
-    else delete run.mirrorSnapshot;
-
-    run.x00PreNo = Math.max(0, Math.min(2, Math.floor(Number(run.x00PreNo) || 0)));
-    run.x00stage = Math.max(0, Math.min(4, Math.floor(Number(run.x00stage) || 0)));
-
-    run.skippedBattles = Math.max(0, Math.min(Math.max(0, (Array.isArray(run.plan) ? run.plan.length : 0)),
-      Math.floor(Number(run.skippedBattles) || 0)));
-    // 战斗掉落 / 场间选择的待选增益（`run.choices`）与排队中的下一批（`run.choiceQueue`）：
-    // 玩家退出重进就白丢一次掉落，靠重打同一场还能换一组。这里只做轻校验：
-    const cleanChoiceList = (list) => (Array.isArray(list) ? list.map((c) => {
-      const id = remapId(typeof c === 'string' ? c : (c && c.id));
-      return id && D().BUFF_BY_ID[id] ? { type: 'buff', id: id } : null;
-    }).filter(Boolean).slice(0, 8) : []);
-    run.choices = cleanChoiceList(run.choices);
-    run.choiceQueue = (Array.isArray(run.choiceQueue) ? run.choiceQueue : [])
-      .map((q) => ({ choices: cleanChoiceList(q && q.choices),
-        kind: (q && q.kind === 'patrolLegendary') ? 'patrolLegendary' : 'normal' }))
-      .filter((q) => q.choices.length);
-    if (!run.choices.length) { run.choices = null; run.choicesKind = null; }
-    else run.choicesKind = run.choicesKind === 'patrolLegendary' ? 'patrolLegendary' : 'normal';
-
-    if (!run.choices) advanceChoiceQueue(run);
-    // 上一场失利后的「重新挑战 / 放弃本局」还没选：这个状态必须跟着存档走，
-    // 否则退出重进就能绕过铸币直接白打一场。层号 / 场次对不上就当作废（旧档兜底）。
-    const pendingRetry = run.pendingRetry;
-    if (pendingRetry && typeof pendingRetry === 'object'
-        && Number(pendingRetry.layer) === run.layer && Number(pendingRetry.idx) === run.idx) {
-      run.pendingRetry = { layer: run.layer, idx: run.idx, battleNo: run.idx + 1,
-        battleCount: run.plan.length, score: Math.max(0, Number(run.score) || 0) };
-    } else delete run.pendingRetry;
-    // 战斗掉落种子：同一场战斗（含退出重进 / 铸币回滚）必须落在同一组选项上。
-    // 下一次开战会生成新的种子；它随 `retrySnap` 一起回滚。
-    run.battleSerial = Math.max(0, Math.floor(Number(run.battleSerial) || 0));
-    const battleSeed = Math.floor(Number(run.battleChoiceSeed));
-    if (Number.isFinite(battleSeed) && battleSeed > 0) run.battleChoiceSeed = battleSeed >>> 0;
-    else delete run.battleChoiceSeed;
-    // 之后镜像字段由 syncSpendMirrors 维护（读旧字段的界面 / 探针不受影响）。
-    run.shopSpendProcs = Math.max(0, Math.floor(Number(run.shopSpendProcs) || 0));
-
-    if (run.pickGot && typeof run.pickGot === 'object') {
-      const cleanGot = {};
-      for (const k of Object.keys(run.pickGot)) {
-        const v = Math.max(0, Math.floor(Number(run.pickGot[k]) || 0));
-        if (v > 0) cleanGot[k] = v;
-      }
-      run.pickGot = cleanGot;
-    }
-    (function migrateSpendProgress() {
-      const legacy = Math.max(0, Number(run.shopSpend) || 0);
-      const legacyProcs = Math.max(0, Math.floor(Number(run.shopSpendProcs) || 0));
-      const legacy58 = Math.max(0, Number(run.shopSpendLimited) || 0);
-      const row36 = (run.permanent || []).find((b) => b && b.id === 'C36');
-      const row58 = (run.permanent || []).find((b) => b && b.id === 'C58');
-      if (row36) {
-        if (row36.spend == null && row36.procs == null && (legacy > 0 || legacyProcs > 0)) {
-          row36.spend = legacy; row36.procs = legacyProcs;
-        }
-        row36.spend = Math.max(0, Number(row36.spend) || 0);
-        row36.procs = Math.max(0, Math.floor(Number(row36.procs) || 0));
-      }
-      if (row58) {
-        if (row58.limitedSpend == null && legacy58 > 0) row58.limitedSpend = legacy58;
-        row58.limitedSpend = Math.max(0, Number(row58.limitedSpend) || 0);
-      }
-      // 顺带把镜像字段同步成「各栏求和」（卖 / 替换掉一栏之后镜像不会残留旧值）。
-      syncSpendMirrors(run);
-    })();
-    run.enemyPowerDown = Math.max(0, Math.min(0.8, Number(run.enemyPowerDown) || 0));
-    // 槽位相关字段的防御性规范化（当前存档已经会带上它们，这里是第二道闸）：
-    // permSlotIds 是权威记录、permSlots 由它派生、两者取最大值兼容旧档 ——
-    // 只要有一份字段缺失（旧档 / 同步来的残缺档），下面那行
-    const cleanIds = (v) => (Array.isArray(v) ? v.filter((id) => typeof id === 'string' && id) : []);
-    run.permSlotIds = cleanIds(run.permSlotIds);
-    const slotFromIds = run.permSlotIds.reduce((sum, id) => {
-      const def = D().BUFF_BY_ID[id];
-      return sum + Math.max(0, Number(def && def.mods && def.mods.permSlot) || 0);
-    }, 0);
-    run.permSlots = Math.max(slotFromIds, Math.max(0, Number(run.permSlots) || 0));
-
-    run.slotFreeIds = cleanIds(run.slotFreeIds);
-    (function migrateSlotFree() {
-      const legacy = run.slotFreeIds.slice();
-      for (const id of legacy) {
-        const rows = (run.permanent || []).filter((b) => b && b.id === id);
-        if (!rows.length || rows.some((b) => rowFreeOf(b))) continue;
-        rows[0].slotFree = true;
-      }
-      syncSlotFree(run);
-    })();
-    // 栏位身份：老档没有 uid → 按顺序补一个，并保证唯一。
-    (function ensureUids() {
-      run.rowUidSeq = Math.max(0, Math.floor(Number(run.rowUidSeq) || 0));
-      const seen = Object.create(null);
-      for (const row of (run.permanent || []).concat(run.limited || [])) {
-        let uid = Math.max(0, Math.floor(Number(row && row.uid) || 0));
-        if (!uid || seen[uid]) uid = run.rowUidSeq + 1;
-        seen[uid] = true;
-        row.uid = uid;
-        if (uid > run.rowUidSeq) run.rowUidSeq = uid;
-      }
-    })();
-
-    (function ensureInscriptions() {
-      for (const row of (run.permanent || []).concat(run.limited || [])) {
-        if (!row) continue;
-        row.enchants = rowEnchantsOf(row).filter((v, i, a) => v && a.indexOf(v) === i);
-        const m = Number(row.enchMul);
-        row.enchMul = (Number.isFinite(m) && m > 0) ? m : 1;
-      }
-    })();
-    run.pickBuffIds = cleanIds(run.pickBuffIds);
-    // 绝不在这里丢弃永久增益。
-    // 上限 8、占用 7/8（其中 1 个免占位 → 数组长度 8），
-    // 上限的维护收口在 addBuff（按「加入后占用是否超上限」判定、超了就要求替换），
-    run.permanent = cleanBuffs(run.permanent);
-    run.permanent = repairPermanentSlots(run, run.permanent);
-    run.limited = (Array.isArray(run.limited) ? run.limited : [])
-      .filter((b) => { const d = buffDef(b); return !!d && d.kind === 'limited'; })
-      .map((b) => {
-        const def = buffDef(b);
-        // 渴血之剑的字段是逐行状态机（闲置计数 / 强制苏醒 / 抑制连击 / 永续 uses=-1）：
-        // 不能走下面普通限次件的白名单重建，否则每次归一化都会把它们抹掉。
-        if (D().isBladeId(def.id)) {
-          b.id = def.id;
-          b.stacks = clampStacks(def, b.stacks);
-          const defUses = Number(def.uses);
-          b.uses = defUses < 0 ? -1 : Math.max(0, Math.floor(Number(b.uses) || 0));
-          b.on = b.on !== false;
-          b.idleBattles = Math.max(0, Math.floor(Number(b.idleBattles) || 0));
-          b.forced = b.forced === true;
-          b.suppressStreak = Math.max(0, Math.min(2, Math.floor(Number(b.suppressStreak) || 0)));
-          return b;
-        }
-        const out = { id: def.id, stacks: clampStacks(def, b.stacks),
-          uses: Math.max(0, Math.floor(Number(b.uses) || 0)), on: b.on !== false };
-        if (b && b.spend != null) out.spend = Math.max(0, Number(b.spend) || 0);
-        if (b && b.procs != null) out.procs = Math.max(0, Math.floor(Number(b.procs) || 0));
-        if (b && b.limitedSpend != null) out.limitedSpend = Math.max(0, Number(b.limitedSpend) || 0);
-
-        const grow2 = cleanGrowObj(b && b.grow);
-        if (grow2) out.grow = grow2;
-        const fseed2 = Math.max(0, Math.floor(Number(b && b.fragileSeed) || 0));
-        if (fseed2 > 0) out.fragileSeed = fseed2;
-        const uid = Math.max(0, Math.floor(Number(b && b.uid) || 0));
-        if (uid > 0) out.uid = uid;
-        if (b && b.slotFree === true) out.slotFree = true;
-        const at = Math.max(0, Math.floor(Number(b && b.at) || 0));    // 同上：获得顺序号要留着
-        if (at > 0) out.at = at;
-        return out;
-      })
-      .filter((b) => D().isBladeId(b.id) || b.uses > 0);
-    if (run.mode === 'tower') run.limited = run.limited.map((b) => Object.assign(b, { uses: 1, on: true }));
-    if (!Array.isArray(run.buffs)) run.buffs = [];
-
-    if (!run.growByRow) {
-      const allRows = (run.permanent || []).concat(run.limited || []);
-      const firstRowOf = (id) => allRows.find((b) => b && b.id === id) || null;
-      const hand = (id, key, val) => {
-        const v = Math.max(0, Number(val) || 0);
-        const row = firstRowOf(id);
-        if (row && v > 0) growAdd(row, key, v);
-      };
-      hand('C06', 'killPower', run.killPower);
-      hand('C07', 'winMaxHp', run.winMaxHp);
-      hand('C11', 'winHpFlat', run.winHpFlat);
-      if (run.winStatPower > 0 || run.winStatAgility > 0 || run.winStatSpeed > 0) {
-        const row = firstRowOf('C12');
-        if (row) {
-          growAdd(row, 'winStatPower', run.winStatPower);
-          growAdd(row, 'winStatAgility', run.winStatAgility);
-          growAdd(row, 'winStatSpeed', run.winStatSpeed);
-        }
-      }
-      hand('C25', 'sellBonus', run.sellBonus);
-      hand('C48', 'winTakenMul', run.winTakenMul);
-      run.growByRow = 1;
-    }
-// 注意：attempt/choices 的作废只在读档时做（state.js normalizeSave），
-// 这里是每次访问都会跑的深校验，不能动进行中的战斗令牌。
-    if (mode === 'tower') run.pot = Math.max(0, Math.floor(Number(run.pot) || 0));
-    else {
-      run.coins = Math.max(0, Math.floor(Number(run.coins) || 0));
-
-    run.grantedSkills = (Array.isArray(run.grantedSkills) ? run.grantedSkills : [])
-      .map((id) => Number(String(id).split(':')[0]))
-      .filter((id, i, arr) => id > 0 && arr.indexOf(id) === i && skillsMap.getValue(id));
-      run.score = Math.max(0, Math.floor(Number(run.score) || 0));
-      run.bestLayer = Math.max(0, Math.floor(Number(run.bestLayer) || 0));
-      run.killPower = Math.max(0, Number(run.killPower) || 0);
-      run.winMaxHp = Math.max(0, Number(run.winMaxHp) || 0);
-      run.fragileBase = Object.assign({ power: 0, agility: 0, speed: 0 }, run.fragileBase || {});
-      run.fragileBurned = Object.assign({ power: 0, agility: 0, speed: 0 }, run.fragileBurned || {});
-
-      if (!run.fragileAliveFull) {
-        for (const k of ['power', 'agility', 'speed']) {
-          run.fragileBase[k] = Math.max(0, Number(run.fragileBase[k]) || 0) / 2;
-        }
-        run.fragileAliveFull = 1;
-      }
-      run.fragileGot = Object.assign({}, run.fragileGot || {});
-
-      run.fragileCoinBase = Math.max(0, Math.floor(Number(run.fragileCoinBase) || 0));
-      run.fragileCoinBurned = Array.isArray(run.fragileCoinBurned)
-        ? run.fragileCoinBurned.map((v) => Math.max(0, Number(v) || 0)).filter((v) => v > 0) : [];
-      run.fragileHealBurned = Array.isArray(run.fragileHealBurned)
-        ? run.fragileHealBurned.map((v) => Math.max(0, Number(v) || 0)).filter((v) => v > 0) : [];
-
-      if (run.fragileHealBase === undefined) {
-        const c52 = (run.limited || []).reduce((n, b) => n + (b && b.id === 'C52' ? Math.max(0, Math.floor(Number(b.stacks) || 1)) : 0), 0);
-        run.fragileHealBase = c52;
-        if (c52 > 0) run.fragileMulBase = Math.max(0, Math.floor(Number(run.fragileMulBase) || 0) - c52);
-      }
-      run.fragileHealBase = Math.max(0, Math.floor(Number(run.fragileHealBase) || 0));
-      run.brokenMarks = Array.isArray(run.brokenMarks)
-        ? run.brokenMarks.filter((m) => m && typeof m.kind === 'string')
-          .map((m) => ({
-            kind: m.kind,
-            legacy: m.legacy === true,
-            stat: typeof m.stat === 'string' ? m.stat : undefined,
-            pct: Math.max(0, Number(m.pct) || 0),
-            alive: Math.max(0, Number(m.alive) || 0),
-            burned: Math.max(0, Number(m.burned) || 0),
-          })) : [];
-
-      run.fragileMulBase = Math.max(0, Math.floor(Number(run.fragileMulBase) || 0));
-      run.fragileMulBurned = Math.max(0, Math.floor(Number(run.fragileMulBurned) || 0));
-      if (run.fragileMulBurned > 0 &&
-          !run.brokenMarks.some((m) => m.kind === 'final')) {
-        run.brokenMarks.push({ kind: 'final', alive: 0.25, burned: 0.5, legacy: true });
-      }
-      for (const k of ['power', 'agility', 'speed']) {
-        run.fragileBase[k] = Math.max(0, Number(run.fragileBase[k]) || 0);
-        run.fragileBurned[k] = Math.max(0, Number(run.fragileBurned[k]) || 0);
-
-        if (run.fragileBurned[k] > 0 &&
-            !run.brokenMarks.some((m) => m.kind === 'stat' && m.stat === k)) {
-          run.brokenMarks.push({ kind: 'stat', stat: k, pct: run.fragileBurned[k], legacy: true });
-        }
-      }
-      if (run.stickyStat) {
-        for (const k of ['power', 'agility', 'speed']) {
-          const oldv = Math.max(0, Number(run.stickyStat[k]) || 0);
-          if (oldv > run.fragileBurned[k]) run.fragileBurned[k] = oldv;
-        }
-        delete run.stickyStat;
-      }
-      run.fragileSeeds = Object.assign({}, run.fragileSeeds || {});
-
-      run.achievements = Array.isArray(run.achievements) ? run.achievements.slice(0, 40) : [];
-      run.scoreLog = Array.isArray(run.scoreLog) ? run.scoreLog.slice(-60) : [];
-      run.statPeaks = Object.assign({}, run.statPeaks || {});
-      // 成就提示与过程飘字是两个队列：成就项是对象（name/points），过程飘字是字符串。
-      // 否则界面会把它当字符串贴出去，显示成「[object Object]」。
-      const pending = Array.isArray(run.pendingToasts) ? run.pendingToasts.slice(0, 12) : [];
-      run.pendingToasts = pending.filter((item) => !(item && typeof item === 'object'));
-      run.pendingAchievements = (Array.isArray(run.pendingAchievements) ? run.pendingAchievements.slice(0, 12) : [])
-        .concat(pending.filter((item) => item && typeof item === 'object'));
-      if (run.pendingAchievements.length > 12) run.pendingAchievements.splice(0, run.pendingAchievements.length - 12);
-      run.deathSaves = Math.max(0, Math.floor(Number(run.deathSaves) || 0));
-      run.reviveCount = Math.max(0, Math.floor(Number(run.reviveCount) || 0));
-      run.reviveTierPaid = Math.max(0, Number(run.reviveTierPaid) || 0);
-      run.bonusPower = Math.max(0, Number(run.bonusPower) || 0);
-      run.winStatPower = Math.max(0, Number(run.winStatPower) || 0);
-      run.winStatAgility = Math.max(0, Number(run.winStatAgility) || 0);
-      run.winStatSpeed = Math.max(0, Number(run.winStatSpeed) || 0);
-      run.winTakenMul = Math.max(0, Number(run.winTakenMul) || 0);
-      run.rarityBoost = Math.max(0, Math.floor(Number(run.rarityBoost) || 0));
-      run.lostMarks = Array.isArray(run.lostMarks) ? run.lostMarks.slice(-20) : [];
-      run.noEnvRoll = run.noEnvRoll === true;
-      run.noEnvGain = run.noEnvGain === true;
-      run.lastSacrifice = run.lastSacrifice && typeof run.lastSacrifice === 'object' ? run.lastSacrifice : null;
-      run.instantIds = Array.isArray(run.instantIds)
-        ? run.instantIds.filter((x) => x && typeof x.id === 'string').map((x) => ({ id: x.id, count: Math.max(1, Math.floor(Number(x.count) || 1)) }))
-        : [];
-
-      run.hpAbs = Math.max(0, Math.round(Number(run.hpAbs) || 0));
-      run.repeatAt = Number(run.repeatAt) >= 0 ? Number(run.repeatAt) : -1;
-      run.refMaxHp = Math.max(0, Math.round(Number(run.refMaxHp) || 0));
-      // 铸币商店：最近一次刷出的「连续三层组号」（-1 = 本局还没刷过）。
-      // 老存档没有这个字段 → 视为没刷过，本组还能刷一次。
-      run.mintGroup = Number.isFinite(Number(run.mintGroup)) && Number(run.mintGroup) >= 0
-        ? Math.floor(Number(run.mintGroup)) : -1;
-
-      run.shopHalfPending = Math.max(0, Math.floor(Number(run.shopHalfPending) || 0));
-      if (run.shop && typeof run.shop === 'object' && !Array.isArray(run.shop.slots)) run.shop = null;
-
-      if (run.shop) run.shop.halfPerPage = Math.max(0, Math.floor(Number(run.shop.halfPerPage) || 0));
-      // 铸币商店的账本字段防御性归一化（老档 / 手改档都不该让界面崩）。
-      if (run.shop && run.shop.mint) {
-        run.shop.mint = true;
-        run.shop.rerollCount = Math.max(0, Math.floor(Number(run.shop.rerollCount) || 0));
-        run.shop.rerollFree = (Number(run.shop.rerollCount) || 0) === 0;
-        run.shop.swapped = run.shop.swapped === true;
-        run.shop.swapOpen = run.shop.swapOpen === true;
-        run.shop.layer = Math.max(1, Math.floor(Number(run.shop.layer) || Number(run.layer) || 1));
-      }
-
-      // 无效 pendingPick 转成 deferredPicks，避免空候选弹窗。
-    parkStalePendingPick(run);
-
-    if (['shop', 'checkpoint', 'sacrifice', 'patrolToll', 'patrolDiscard', 'mirror'].indexOf(run.phase) < 0) run.phase = null;
-      if (!Array.isArray(run.debuffs)) run.debuffs = [];
-      // 获得顺序号（`at`）：商店的出售 / 交换列表按它倒序排（最新的在最上）。
-      {
-        let seq = Math.max(0, Math.floor(Number(run.acqSeq) || 0));
-        for (const list of [run.permanent, run.limited]) {
-          for (const e of list || []) {
-            if (!e || typeof e !== 'object') continue;
-            const at = Math.max(0, Math.floor(Number(e.at) || 0));
-            if (at > 0) { seq = Math.max(seq, at); continue; }
-            e.at = ++seq;
-          }
-        }
-        run.acqSeq = seq;
-      }
-      // 三侠削弱按每次大招命中分别记录，不能按来源去重。
-      if (run.debuffs.some((d) => !d || typeof d !== 'object')) {
-        run.debuffs = run.debuffs.filter((d) => d && typeof d === 'object');
-      }
-    }
-    if (mode === 'endless') ensureRunStats(run);
-    return run;
-  }
-  // 归一化缓存：`tower()/endless()` 每次调用都会走一遍整段 normalizeRun（重建 permanent/limited、
-  // 校验每组 buff），开一次塔页要跑 4~6 遍。给 run 打一个版本戳，同一份 run 只归一化一次；
-  // 改档/迁移（读档、写档、切模式）时版本戳不在或不同，仍会完整跑一遍。
-  const NORM_VER = 5;
-  function normalizeRunCached(run, mode) {
-    if (!run || typeof run !== 'object') return null;
-    // 自检 / QA 档不做缓存：用例会直接改 run 再要求重新归一化（和旧行为一致）。
-    if (typeof window !== 'undefined' && window.State && window.State.testMode) return normalizeRun(run, mode);
-    if (run.__normVer === NORM_VER) return run;
-    const out = normalizeRun(run, mode);
-    if (out) out.__normVer = NORM_VER;
-    return out;
-  }
-
-
-
-  function unlocked() {
-    for (let id = 1; id <= UNLOCK_STAGES; id++) {
-      if (!State.stageProgress(id).passed) return { ok: false, msg: '通关前 ' + UNLOCK_STAGES + ' 关后解锁挑战塔。' };
-    }
-    return { ok: true };
-  }
-
-  // 联机版村庄无尽塔的等级门槛：20 级。只读，不写存档。
-  function endlessUnlocked() {
-    const level = Math.max(1, Math.floor(Number(State.state() && State.state().level) || 1));
-    if (level < ENDLESS_UNLOCK_LEVEL) {
-      return {
-        ok: false, level, need: ENDLESS_UNLOCK_LEVEL,
-        msg: '无尽塔 ' + ENDLESS_UNLOCK_LEVEL + ' 级解锁（当前 ' + level + ' 级）。',
-      };
-    }
-    return { ok: true, level, need: ENDLESS_UNLOCK_LEVEL };
-  }
-
-
-
-  function bossEntry(layer, salt, squirrelsOnly) { return D().bossFor(layer, salt, squirrelsOnly); }
-  // 某个「松鼠系」对手在某一层实际穿的套装（`wearsOf` 的键）—— 预告与实战共用这一份。
-  // 狂战套用的是 4 号档，`gearKeyForLayer` 会从「≤ 该层档位上限」的普通套装里按层哈希挑一套，
-  function gearKeyOf(layer, sq) {
-    const L = Math.max(1, Number(layer) || 1);
-    const key = (sq && sq.gear) ? sq.gear : 'ninja1';
-    if (L % 10 === 0) return key;
-    return D().gearKeyForLayer ? D().gearKeyForLayer(L, key) : key;
-  }
-
-  function isEliteEntry(entry, layer, isLast) {
-    if (entry && entry.kind === 'warlord') return true;
-
-    if (entry && entry.kind === 'campaign') return true;
-
-    if (entry && entry.kind === 'patrol') return true;
-    const L = Number(layer) || 0;
-    return !!isLast && L > 0 && L % 5 === 0 && L % 10 !== 0;
-  }
-
   const LAYER_ENTRY_STORY = {
     20: 'gate20',
     30: 'layer30',
@@ -748,7 +654,6 @@
   function layerEntryStory(layer) {
     return LAYER_ENTRY_STORY[Math.floor(Number(layer) || 0)] || null;
   }
-
   const OFFER_STORY_IDS = ['offer1', 'offer2', 'offer3', 'offer4', 'offer5'];
 
   function noteEntryStory(plan, layer) {
@@ -767,14 +672,12 @@
     return plan;
   }
 
-  // 进层那一刻的剧情判定已经搬去 js/tower-plot.js（TowerPlot.due）。
-  // ⚠ 别在这里再写一份「按层号该播什么」的判定 —— 会和 due() 各判各的。
+  // 入层剧情的判定集中在 TowerPlot.due。
   function isX00Plan(plan) {
     return !!(Array.isArray(plan) && plan.length && plan[0] && plan[0].entryStory === 'x00stage');
   }
-  // 整百层：第 1 场开打之前要播的那一段（王庭 → 第一近卫）。
-  // ⚠ 这两段每次到达整百层都讲一遍，判据是这一局这一层的进度
-  // 不看存档里的 `storySeen`：
+
+  // 整百层的两段剧情每次到达都要播，进度只看本局。
   function x00BeforeFirst(run) {
     if (!run) return null;
     const pre = Math.max(0, Math.floor(Number(run.x00PreNo) || 0));
@@ -792,8 +695,8 @@
 
     return stage <= 1 ? x00BeforeFirst(run) : null;
   }
-  // 主动触发：进层（或挪层）之后，把「这一层刚进去就该播的剧情」挂到 `run.story` 上。
-  // ⚠ 判空要严：`run.story` 已经有待播的、正在战斗（attempt）、有待选增益（choices）时都别插队，
+
+  // 战斗、待选牌和待播剧情均优先于新入场剧情。
   function autoPlayStory(run) {
     if (!run) return null;
     if (typeof window === 'undefined' || !window.TowerPlot || !TowerPlot.due) return null;
@@ -802,9 +705,7 @@
     try { id = TowerPlot.due(run); } catch (e) { id = null; }
     if (!id) return null;
     setRunStory('endless', id);
-    // · `patrolStoryAt` = 本层已经讲过巡视剧情（换一层就是新的偶遇）；
-    // `patrolMeet*` 是 `once:false` 的那一类，播完不会写进存档的 seen 表，
-    // 所以段号必须记在 run 上，不能靠 storySeen。
+    // 巡视剧情可重复，进度必须按局记录。
     const patrolMeet = /^patrolMeet(\d*)$/.exec(id);
     if (id === 'patrolGate' || patrolMeet) {
       run.patrolStoryAt = Math.max(1, Math.floor(Number(run.layer) || 1));
@@ -818,8 +719,8 @@
     }
     return id;
   }
-  // 界面「开战前的最后一道闸」用：现在不该开打、该先播剧情吗。
-  // ⚠ 必须是无副作用的纯查询（不建战斗令牌、不改 `run`）——
+
+  // 开战前的查询不得建立战斗令牌或改动 run。
   function storyPendingForBattle(mode) {
     if (mode !== 'endless') return false;
     const run = endless().run;
@@ -829,9 +730,7 @@
     try {
       if (TowerPlot.pending(run) && TowerPlot.script(TowerPlot.pending(run))) return true;
     } catch (e) {  }
-    // pending 里对「延迟一步」那类会先吃掉 hold 标记并返回 null —— 那种情况属于「下一步才播」，
-    // 这里也不能开打，所以下面统一用 due 再问一次。
-    // ⚠ 但已经播过（或认不出来）的那一份不能再拦：旧档里残留的待播槽会把
+    // 延迟剧情仍要阻止开战，已播或未知的旧存档条目例外。
     if (run.pendingStoryId && TowerPlot.script(run.pendingStoryId) && !storySeen(run.pendingStoryId)) return true;
     if (run.pendingStoryHold) return true;
     try { return !!TowerPlot.due(run); } catch (e) { return false; }
@@ -851,8 +750,8 @@
     if (!run || storySeen('gate20c')) return null;
     return setRunStory('endless', 'gate20c');
   }
-  // ⚠ 埋点是「烙印真的碎了」这个事件，不是第 31 层这个层号 —— 所以它不在上面的层号表里。
-  // 顺序也是刻意的：先让「碎掉的烙印失效」那个提示停留，再播剧情。所以这里写的是
+
+  // 首次破碎由实际事件触发，先显示提示，再播剧情。
   function noteFirstMarkLostStory(run) {
     if (!run) return null;
     if (storySeen('layer31')) return null;
@@ -868,11 +767,13 @@
     if (!won) run.patrolFailStoryAt = Math.max(1, Math.floor(Number(run.layer) || 1));
     return setRunStory('endless', won ? 'patrolWin' : 'patrolFailA');
   }
+
   // 只有本局挂过 patrolFailA 才能接 patrolFailB。
   function notePatrolTollDoneStory(run) {
     if (!run || !run.patrolFailStoryAt) return null;
     return setRunStory('endless', 'patrolFailB');
   }
+
   // 整百层段间剧情必须推进 x00stage，避免下一场前重播王庭剧情。
   function noteX00BetweenStory(run) {
     if (!run || !Array.isArray(run.plan)) return null;
@@ -892,6 +793,26 @@
       return setRunStory('endless', 'x00win');
     }
     return null;
+  }
+
+  function bossEntry(layer, salt, squirrelsOnly) { return D().bossFor(layer, salt, squirrelsOnly); }
+
+  // 预告与实战必须使用同一套按层号生成的配装。
+  function gearKeyOf(layer, sq) {
+    const L = Math.max(1, Number(layer) || 1);
+    const key = (sq && sq.gear) ? sq.gear : 'ninja1';
+    if (L % 10 === 0) return key;
+    return D().gearKeyForLayer ? D().gearKeyForLayer(L, key) : key;
+  }
+
+  function isEliteEntry(entry, layer, isLast) {
+    if (entry && entry.kind === 'warlord') return true;
+
+    if (entry && entry.kind === 'campaign') return true;
+
+    if (entry && entry.kind === 'patrol') return true;
+    const L = Number(layer) || 0;
+    return !!isLast && L > 0 && L % 5 === 0 && L % 10 !== 0;
   }
 
   function patrolBlockKey(layer) {
@@ -917,12 +838,13 @@
       run.patrolDoneWins = Math.max(1, Math.floor(Number(run.patrolDoneWins) || 0) + 1);
     }
   }
+
   // 造一层的战斗计划。
   // 'tower' / 省略时保持原样（挑战塔的层结构是另一套，不能动）。
   function buildPlan(layer, salt, squirrelsOnly, mode, options) {
     const endlessMode = mode !== 'tower';
     const opts = options || {};
-    // ⚠ 普通的 x0 层（10/20/30…）不触发这套结构 —— 那些层照旧是「三侠 ×3 + 首领 + 守关」。
+    // 整十层和整百层使用不同的出场顺序。
     if (endlessMode && Math.floor(Number(layer) || 0) % 100 === 0 && Number(layer) > 0 && D().PATROL) {
       const g1 = D().warlordFor(layer, salt);
       // 两名近卫必须是不同的变体（同一位站两道门太敷衍）—— 撞了就换盐重取。
@@ -940,8 +862,7 @@
           replacedKind: 'boss' },
       ], layer);
     }
-    // 三侠顺序按层数随机（`heroOrder`，与日期无关）：同层固定 → 预告 = 实战、重试不变。
-    // 削弱跟着「哪一位大侠」走（HERO_DEBUFF[anim]），所以顺序一变，本层要吃的削弱顺序也变，
+    // 同层的三侠顺序必须固定，避免预告与重试的削弱顺序不一致。
     const plan = D().heroOrder(layer, salt).map((anim) => ({ kind: 'hero', anim }));
 
     const campaign = endlessMode ? D().campaignBossFor(layer) : null;
@@ -968,6 +889,60 @@
     if (!endlessMode) return plan;
     return noteEntryStory(plan, layer);
   }
+
+  // 图鉴只展示无尽塔的候选，同稀有度沿用当天的稳定顺序。
+  function bossPool() {
+    const TD = D();
+    const list = [];
+    for (const pick of (TD.ENDLESS_BOSS_POOL || [])) {
+      if (pick.kind === 'warlord') continue;
+      const entry = { kind: pick.kind, id: pick.id };
+      const tier = TD.bossGearTier ? TD.bossGearTier(pick) : 2;
+      list.push(Object.assign({ kind: pick.kind, tier, rarity: (TD.BOSS_GEAR_RARITY || [])[tier] || '' }, entryInfo(entry)));
+    }
+    for (const w of (TD.WARLORD_POOL || [])) {
+      list.push({
+        kind: 'warlord', id: 'warlord', name: w.name, type: w.type, elite: true, squirrel: true,
+        tier: 4, rarity: (TD.BOSS_GEAR_RARITY || [])[4] || '传说',
+        mechDesc: w.mechDesc, patternDesc: w.patternDesc, mechs: (w.mech || []).slice(),
+      });
+    }
+    const kingName = ((TD.PATROL && TD.PATROL.kingPrefix) || '') + ((TD.PATROL && TD.PATROL.name) || '魔王');
+    list.push({
+      // 魔王卡在 UI 上要显示成「？？？」，但 `hidden` 是增益标签名、已列为禁止的冗余字段
+      kind: 'patrol', id: 'patrol', name: kingName, type: '？？？', tier: null, rarity: '',
+      secret: true, king: true, mechDesc: '？？？', patternDesc: '？？？', mechs: [],
+    });
+    let seed = 0x9e3779b9;
+    const seedText = (typeof State !== 'undefined' && State.localDate) ? State.localDate() : 'endless';
+    for (let i = 0; i < seedText.length; i++) seed = Math.imul(seed ^ seedText.charCodeAt(i), 16777619) >>> 0;
+    for (let i = list.length - 1; i > 0; i--) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const j = seed % (i + 1);
+      const tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+    }
+    // 洗牌之后再按稀有度稳定排序（Array#sort 是稳定排序）：
+    // 档位之间严格递增，档位内部保持上面洗出来的当天顺序；魔王（tier 为 null）永远最后。
+    const tierOf = (b) => (b.tier == null ? Number.MAX_SAFE_INTEGER : Number(b.tier));
+    list.sort((a, b) => tierOf(a) - tierOf(b));
+    return list;
+  }
+
+  // 入口页预告：当前层的全部对手（与 buildPlan 同源，所以预告 = 实战）。
+  function preview(layer, salt, squirrelsOnly, mode) {
+    const plan = buildPlan(layer, salt, squirrelsOnly, mode);
+    return plan.map((entry, i) => Object.assign({ kind: entry.kind }, entryInfo(entry, layer, i === plan.length - 1)));
+  }
+
+  function planInfo(mode) {
+    return describePlan((mode === 'tower' ? tower() : endless()).run);
+  }
+
+  function describePlan(run) {
+    if (!run || !Array.isArray(run.plan) || !run.plan.length) return [];
+    return run.plan.map((entry, i) => Object.assign({ kind: entry.kind }, entryInfo(entry, run.layer, i === run.plan.length - 1)));
+  }
+
   function entryInfo(entry, layer, isLast) {
     const elite = isEliteEntry(entry, layer != null ? layer : entry._layer, isLast);
     if (entry.kind === 'hero') return { name: HERO_NAME[entry.anim], anim: entry.anim, type: '三侠位', mechDesc: '', elite: false };
@@ -1019,787 +994,6 @@
     return { name: sq.name, squirrel: true, gear: sq.gear, elite: elite, type: sq.type,
       mechDesc: sq.mechDesc || '', patternDesc: sq.patternDesc || '', mechs: (sq.mech || []).slice() };
   }
-  // 进塔页的 BOSS 图鉴：无尽塔真正会出现的候选（挑战塔的 NPC 不进来）——
-  // 同一稀有度里保留「当天稳定洗牌」的相对顺序（换一天看起来不重样），
-  function bossPool() {
-    const TD = D();
-    const list = [];
-    for (const pick of (TD.ENDLESS_BOSS_POOL || [])) {
-      if (pick.kind === 'warlord') continue;
-      const entry = { kind: pick.kind, id: pick.id };
-      const tier = TD.bossGearTier ? TD.bossGearTier(pick) : 2;
-      list.push(Object.assign({ kind: pick.kind, tier, rarity: (TD.BOSS_GEAR_RARITY || [])[tier] || '' }, entryInfo(entry)));
-    }
-    for (const w of (TD.WARLORD_POOL || [])) {
-      list.push({
-        kind: 'warlord', id: 'warlord', name: w.name, type: w.type, elite: true, squirrel: true,
-        tier: 4, rarity: (TD.BOSS_GEAR_RARITY || [])[4] || '传说',
-        mechDesc: w.mechDesc, patternDesc: w.patternDesc, mechs: (w.mech || []).slice(),
-      });
-    }
-    const kingName = ((TD.PATROL && TD.PATROL.kingPrefix) || '') + ((TD.PATROL && TD.PATROL.name) || '魔王');
-    list.push({
-      // 魔王卡在 UI 上要显示成「？？？」，但 `hidden` 是增益标签名、已列为禁止的冗余字段
-      kind: 'patrol', id: 'patrol', name: kingName, type: '？？？', tier: null, rarity: '',
-      secret: true, king: true, mechDesc: '？？？', patternDesc: '？？？', mechs: [],
-    });
-    let seed = 0x9e3779b9;
-    const seedText = (typeof State !== 'undefined' && State.localDate) ? State.localDate() : 'endless';
-    for (let i = 0; i < seedText.length; i++) seed = Math.imul(seed ^ seedText.charCodeAt(i), 16777619) >>> 0;
-    for (let i = list.length - 1; i > 0; i--) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const j = seed % (i + 1);
-      const tmp = list[i]; list[i] = list[j]; list[j] = tmp;
-    }
-    // 洗牌之后再按稀有度稳定排序（Array#sort 是稳定排序）：
-    // 档位之间严格递增，档位内部保持上面洗出来的当天顺序；魔王（tier 为 null）永远最后。
-    const tierOf = (b) => (b.tier == null ? Number.MAX_SAFE_INTEGER : Number(b.tier));
-    list.sort((a, b) => tierOf(a) - tierOf(b));
-    return list;
-  }
-  // 入口页预告：当前层的全部对手（与 buildPlan 同源，所以预告 = 实战）。
-  function preview(layer, salt, squirrelsOnly, mode) {
-    const plan = buildPlan(layer, salt, squirrelsOnly, mode);
-    return plan.map((entry, i) => Object.assign({ kind: entry.kind }, entryInfo(entry, layer, i === plan.length - 1)));
-  }
-
-  function planInfo(mode) {
-    const run = (mode === 'tower' ? tower() : endless()).run;
-    if (!run || !Array.isArray(run.plan) || !run.plan.length) return [];
-    return run.plan.map((entry, i) => Object.assign({ kind: entry.kind }, entryInfo(entry, run.layer, i === run.plan.length - 1)));
-  }
-
-  // 结算顺序锁定（见文档 6.5）：基础 → 叠层累积 → C15 全局乘区。
-
-
-  function findRowRef(run, ref) {
-    if (!run) return null;
-    const lists = [run.permanent || [], run.limited || []];
-    const n = Math.floor(Number(ref) || 0);
-    if (n > 0) {
-      for (const L of lists) {
-        const row = (L || []).find((b) => b && Number(b.uid) === n);
-        if (row) return { row: row, list: L };
-      }
-    }
-    for (const L of lists) {
-      for (let i = (L || []).length - 1; i >= 0; i--) {
-        if (L[i] && L[i].id === ref) return { row: L[i], list: L };
-      }
-    }
-    return null;
-  }
-  function ownedEntry(run, id) {
-    const hit = findRowRef(run, id);
-    return hit ? hit.row : null;
-  }
-
-  function stacksOf(run, id) {
-    if (!run) return 0;
-    let n = 0;
-    for (const list of [run.permanent || [], run.limited || []]) {
-      for (const b of list) {
-        if (b && b.id === id) n += Math.max(1, Math.floor(Number(b.stacks) || 1));
-      }
-    }
-    return n;
-  }
-
-  function reviveInfoOf(run) {
-    if (!run) return null;
-    const perLayer = Math.max(0, Math.floor(Number(stacksOf(run, 'C14')) || 0));
-    if (!perLayer) return null;
-    const used = (Number(run.reviveLayer) || 0) === Number(run.layer)
-      ? Math.max(0, Math.floor(Number(run.reviveUsed) || 0)) : 0;
-    return { perLayer: perLayer, used: used, left: Math.max(0, perLayer - used) };
-  }
-  // 永久增益是否「可无限同名拾取」——叠满后另开一个背包栏位继续叠加。
-  // 必须保持「一局只拿一次」，否则会绕过刚做的削弱；
-  function permanentRestackable(buff) {
-    if (!buff || buff.kind !== 'permanent') return false;
-    if (D().hasTag(buff, 'oncePerRun')) return false;
-    // noRestack（任务4）：涅槃 / 后发制人 / 挥金如土这一组拿满上限后移出可获得池，
-    if (D().hasTag(buff, 'noRestack')) return false;
-
-    if (D().hasTag(buff, 'unique')) return false;
-    return occupiesPermSlot(buff);
-  }
-
-  function globalMul(run) {
-    const st = stacksOf(run, 'C15');
-    if (!st) return 1;
-    const per = Number(D().BUFF_BY_ID.C15.mods.globalMul) || 1;
-    const add = Math.round((per - 1) * 10000) / 10000;
-    return Math.round((1 + add * st) * 10000) / 10000;
-  }
-  // 某一条 buff 的最终效果倍率：增幅水晶（全局）+ 水晶铭文（本条）加算。
-  // 注意：`g` 已含 C15 的同名加算；铭文倍率只作用于这一栏。
-  function buffEffectMulOf(row, g) {
-    const base = Number(g) > 0 ? Number(g) : 1;
-    const ench = rowEnchMulOf(row);
-    if (!(ench > 1)) return base;
-    return Math.round((base + ench - 1) * 10000) / 10000;
-  }
-  // 生效中的 buff：永久全部生效；限次只在「开关打开且还有次数」时生效。
-  // 例外：渴血之剑的最终 / 失活形态用 `uses = -1` 表示永续，必须和普通限次区分开
-  function eachBuff(run, fn) {
-    for (const b of run.permanent || []) fn(D().BUFF_BY_ID[b.id], b.stacks, b);
-    for (const b of run.limited || []) {
-      if (b.on === false) continue;
-      const unlimitedBlade = Number(b.uses) === -1 && D().isBladeId(b.id);
-      if (!(b.uses > 0) && !unlimitedBlade) continue;
-      fn(D().BUFF_BY_ID[b.id], b.stacks, b);
-    }
-  }
-  // 一次生效类增益「到底给了什么」——调试台要把效果写清楚，不能只显示个名字。
-  function instantDetail(buff) {
-    const m = (buff && buff.mods) || {};
-    const parts = [];
-    if (m.instantCoins) parts.push('试炼币 +' + m.instantCoins);
-    if (m.enemyMaxHpDown) parts.push('本局敌人生命上限 −' + Math.round(m.enemyMaxHpDown * 100) + '%');
-    if (m.shopDiscount) parts.push('下一家商店 ' + shopDiscountLabel(m.shopDiscount));
-    if (m.postBattleShop) parts.push('下一场战斗后开一次商店');
-    if (m.postBattleMintShop) parts.push('下一场战斗后开一次铸币商店（顶掉普通商店）');
-    if (m.instantRetry) parts.push('铸币 +' + m.instantRetry);
-    if (m.shopHalf) parts.push('下次进店 ' + m.shopHalf + ' 件随机商品对折');
-    if (m.rerollTiltMul) parts.push('商店刷新稀有线提速 ×' + m.rerollTiltMul);
-    return parts.join('、') || (buff && buff.desc) || '立即生效';
-  }
-
-
-  const BUFF_LOG_MAX = 100;
-  function logBuff(run, id, event, extra) {
-    if (!run || !id) return;
-
-    if (run.mode === 'endless' && ['get', 'stack', 'instant'].includes(event) && D().BUFF_BY_ID[id]) {
-      const stats = ensureRunStats(run);
-      stats.buffs[id] = Math.max(0, Number(stats.buffs[id]) || 0) + 1;
-    }
-    const list = Array.isArray(run.buffLog) ? run.buffLog : (run.buffLog = []);
-    list.push(Object.assign({ id: String(id), event: String(event), layer: Math.max(1, Number(run.layer) || 1) }, extra || {}));
-    if (list.length > BUFF_LOG_MAX) list.splice(0, list.length - BUFF_LOG_MAX);
-  }
-  // 本局结算账本随 run 保存，也随已有战前快照一起回滚；不从余额倒算收入。
-  function createRunStats(run, complete) {
-    const stats = { version: 1, id: String(run.salt || ('legacy:' + Date.now())), complete: complete === true,
-      enemiesDefeated: 0, layersCleared: 0, trialCoinsEarned: 0, mintEarned: 0,
-      buffs: {}, achievements: [], victoryLayer: 0 };
-    if (complete) return stats;
-
-    const owned = {}, logged = {};
-    const atLeast = (id, n) => {
-      if (D().BUFF_BY_ID[id]) stats.buffs[id] = Math.max(Number(stats.buffs[id]) || 0, Math.max(0, Number(n) || 0));
-    };
-    for (const row of (run.permanent || []).concat(run.limited || [], run.buffs || [])) {
-      if (row && D().BUFF_BY_ID[row.id]) owned[row.id] = (owned[row.id] || 0) + Math.max(1, Math.floor(Number(row.stacks) || 1));
-    }
-    for (const row of run.buffLog || []) {
-      if (row && ['get', 'stack', 'instant'].includes(row.event)) logged[row.id] = (logged[row.id] || 0) + 1;
-    }
-    for (const id of Object.keys(owned)) atLeast(id, owned[id]);
-    for (const id of Object.keys(logged)) atLeast(id, logged[id]);
-    for (const row of run.instantIds || []) if (row) atLeast(row.id, row.count);
-    for (const key of ['fragileGot', 'pickGot']) {
-      for (const id of Object.keys(run[key] || {})) atLeast(id, run[key][id]);
-    }
-    for (const id of (run.permSlotIds || []).concat(run.pickBuffIds || [])) atLeast(id, 1);
-    stats.achievements = cloneRun(run.achievements || []);
-    return stats;
-  }
-  function ensureRunStats(run) {
-    if (!run.runStats || run.runStats.version !== 1 || !run.runStats.buffs ||
-        !Array.isArray(run.runStats.achievements)) run.runStats = createRunStats(run, false);
-    return run.runStats;
-  }
-  function noteRunIncome(run, currency, amount) {
-    if (!run || run.mode !== 'endless') return;
-    const n = Math.max(0, Number(amount) || 0);
-    if (!n) return;
-    const stats = ensureRunStats(run);
-    stats[currency] = Math.max(0, Number(stats[currency]) || 0) + n;
-  }
-
-  function canSettleEndlessVictory(run) {
-    run = run || endless().run;
-    if (!run || run.attempt || run.phase !== 'mirror' || Number(run.layer) % 100 !== 0 ||
-        !isX00Plan(run.plan) || Number(run.idx) < run.plan.length - 1) return false;
-    const last = run.plan[run.plan.length - 1];
-    return !!(last && last.x00 && last.audience === 'king' && run.finished &&
-      Number(run.finished.layer) === Number(run.layer) && Number(run.finished.count) === run.plan.length && run.runStats &&
-      Number(run.runStats.victoryLayer) === Number(run.layer));
-  }
-  // 单机版通过 >=100 层的额外奖励门槛；联机版已取消这项额外奖励。
-  function endlessBonusMinLayer() {
-    return 100;
-  }
-
-  function buildEndlessSummary(run, outcome, reason) {
-    if (!run) return null;
-    const stats = run.runStats || createRunStats(run, false), pv = previewSettleTickets(run);
-    const complete = stats.complete === true;
-    const buffs = Object.keys(stats.buffs).map((id) => {
-      const def = D().BUFF_BY_ID[id];
-      return def ? { id, name: def.name, rarity: def.rarity, kind: def.kind,
-        count: Math.max(0, Math.floor(Number(stats.buffs[id]) || 0)) } : null;
-    }).filter((b) => b && b.count > 0);
-    const metric = (key) => complete ? Math.max(0, Math.floor(Number(stats[key]) || 0)) : null;
-    return { version: 1, id: stats.id, outcome: outcome === 'win' && canSettleEndlessVictory(run) ? 'win' : 'lose',
-      reason: reason || 'abandon', settled: false, complete, ruleset: isHeroRun(run) ? 'hero' : 'default',
-      incompleteFields: complete ? [] : ['enemiesDefeated', 'layersCleared', 'trialCoinsEarned', 'mintEarned', 'buffs', 'achievements'],
-      score: Math.max(0, Math.floor(Number(run.score) || 0)), layer: pv.layer,
-      coinsSpent: run.coinsSpentComplete === true ? Math.max(0, Math.floor(Number(run.coinsSpent) || 0)) : null,
-      bestLayer: Math.max(0, Math.floor(Number(run.bestLayer) || 0)),
-      enemiesDefeated: metric('enemiesDefeated'), layersCleared: metric('layersCleared'),
-      trialCoinsEarned: metric('trialCoinsEarned'), mintEarned: metric('mintEarned'),
-      trialCoinsLeft: pv.coins, mintLeft: pv.mint, tickets: pv.total, layerTickets: pv.layerTickets,
-      bonusTickets: pv.bonusTickets,
-      mintConverted: pv.mintConverted, mintForfeited: pv.mintForfeited, mintTicketCap: pv.mintCap,
-      rawTickets: pv.rawTickets, weekTickets: pv.weekTickets, weekCap: pv.weekCap,
-      weekLeft: pv.weekLeft, ticketsCapped: pv.capped === true,
-      freeDraws: 0,
-      uiMode: S().settings && S().settings.uiMode === 'modern' ? 'modern' : 'classic',
-      buffs, buffCount: buffs.reduce((sum, b) => sum + b.count, 0),
-      achievements: cloneRun(stats.achievements) };
-  }
-
-  function previewEndlessSummary(outcome) {
-    const run = endless().run;
-    return buildEndlessSummary(run, outcome, outcome === 'win' && canSettleEndlessVictory(run) ? 'victory' : 'abandon');
-  }
-  function finishEndlessSummary(out) {
-    out.summary.settled = true;
-    out.summary.endedAt = Date.now();
-    out.summary.freeDraws = out.shield ? 1 : 0;
-    // 返回给界面的对象与持久快照隔离，界面绘制不能改坏存档。
-    endless().lastSummary = cloneRun(out.summary);
-  }
-  // 联机版：服务端结算 / 补发成功后，把「已领到」的结果补进本机保存的上局战报。
-  // 只认同一局（id 必须一致），避免把别的战报或预览改掉。
-  function updateLastSummary(id, patch) {
-    const summary = endless().lastSummary;
-    if (!summary || String(summary.id) !== String(id)) return false;
-    if (!patch || typeof patch !== 'object') return false;
-    Object.assign(summary, patch);
-    save();
-    return true;
-  }
-  // E01「立即进货」当前实际生效的折扣比例（0 = 没有生效的）。
-  // run.shopDiscount 缓存，玩家把 E01 关掉之后缓存还在 —— 于是关掉了照样每场结束进商店。
-  function activeShopCredit(run) {
-    let pct = 0;
-    for (const e of run.limited || []) {
-      if (e.on === false || !(e.uses > 0)) continue;
-      const def = D().BUFF_BY_ID[e.id];
-      const m = def && def.mods;
-      if (m && m.postBattleShop) pct = Math.max(pct, Number(m.postBattleShopDiscount) || D().SHOP_DISCOUNT_E01);
-    }
-    return pct;
-  }
-
-  function activePostBattleMintShop(run) {
-    for (const e of run.limited || []) {
-      if (e.on === false || !(e.uses > 0)) continue;
-      const m = (D().BUFF_BY_ID[e.id] || {}).mods;
-      if (m && m.postBattleMintShop) return true;
-    }
-    return false;
-  }
-  function consumeLimited(run, out) {
-    for (const b of run.limited || []) {
-
-      if (D().isBladeId(b.id)) continue;
-      if (b.on === false || !(b.uses > 0)) continue;
-      b.uses--;
-      if (b.uses <= 0) logBuff(run, b.id, 'expire', { stacks: b.stacks || 1 });
-    }
-    run.limited = (run.limited || []).filter((b) => D().isBladeId(b.id) || b.uses > 0);
-    bladeAfterBattle(run, out);
-  }
-
-  function isPostBattleShopRow(row) {
-    const m = (D().BUFF_BY_ID[row && row.id] || {}).mods;
-    return !!(m && (m.postBattleShop || m.postBattleMintShop));
-  }
-
-  function snapshotShopCredits(run) {
-    return (run.limited || [])
-      .filter((b) => b && b.on !== false && Number(b.uses) > 0 && isPostBattleShopRow(b))
-      .map((b) => cloneRun(b));
-  }
-  function restoreShopCredits(run, rows) {
-    if (!rows || !rows.length) return 0;
-    run.limited = Array.isArray(run.limited) ? run.limited : [];
-    for (const snap of rows) {
-      let at = -1;
-      if (snap.uid != null) at = run.limited.findIndex((b) => b && b.uid != null && Number(b.uid) === Number(snap.uid));
-      if (at < 0) at = run.limited.findIndex((b) => b && b.id === snap.id);
-      if (at >= 0) run.limited[at] = snap;
-      else run.limited.push(snap);
-
-      const log = Array.isArray(run.buffLog) ? run.buffLog : null;
-      if (log) for (let i = log.length - 1; i >= 0; i--) {
-        if (log[i] && log[i].id === snap.id && log[i].event === 'expire') { log.splice(i, 1); break; }
-      }
-    }
-    return rows.length;
-  }
-
-  // 某个 mod 在本局的合计值（不参与 adjustMe 的「场外」结算用，例如每胜利上限
-  // 注意：「开战回血」类（补给 N08 / 战斗续航 C16·C17）不在这里，它们走 aggregate
-  // 的 startHealPct，必须在 adjustMe 里按本场真实上限结算。
-  function runModTotal(run, key) {
-    const g = globalMul(run);
-    let sum = 0;
-    eachBuff(run, (buff, stacks, row) => { const m = buff.mods; if (m && m[key]) sum += m[key] * stacks * buffEffectMulOf(row, g); });
-    return sum;
-  }
-
-  function combineTakenMul(base, extra) {
-    const a = Number(base) || 0, b = Number(extra) || 0;
-    if (!a) return b;
-    if (!b) return a;
-    return Math.max(-0.99, (1 + a) * (1 + b) - 1);
-  }
-
-  function permanentBuffCountFor(run, selfRow, freeWeight) {
-    const selfId = selfRow && selfRow.id ? String(selfRow.id) : '';
-    const w = Math.max(0, Number(freeWeight) || 0);
-    let count = 0;
-    for (const row of (run.permanent || [])) {
-      if (selfId && row && row !== selfRow && String(row.id) === selfId) continue;
-      count += rowFreeOf(row) ? w : 1;
-    }
-    return Math.round(count * 10) / 10;
-  }
-  // 闪避率的最终上限（与 Sim 的 `RULES.dodgeCap` 同源；面板与聚合都用这一份）。
-  function dodgeCapPct() {
-    const v = Number(window.Sim && window.Sim.rules && window.Sim.rules.dodgeCap);
-    return Number.isFinite(v) && v > 0 ? Math.min(100, v) : 55;
-  }
-
-  function eventRegenPct(run) {
-    let sum = 0;
-    for (const e of (run && Array.isArray(run.eventRegen) ? run.eventRegen : [])) {
-      if (e && Number(e.left) > 0) sum += Math.max(0, Number(e.pct) || 0);
-    }
-    return sum;
-  }
-  function grantEventRegen(run, id, pct, battles) {
-    if (!run) return 0;
-    const value = Math.max(0, Number(pct) || 0);
-    if (!(value > 0)) return 0;
-    run.eventRegen = (Array.isArray(run.eventRegen) ? run.eventRegen : [])
-      .filter((e) => e && Number(e.left) > 0)
-      .concat([{ id: String(id || 'event'), pct: value, left: Math.max(1, Math.floor(Number(battles) || 10)) }]);
-    return value;
-  }
-  function consumeEventRegen(run) {
-    if (!run || !Array.isArray(run.eventRegen) || !run.eventRegen.length) return;
-    for (const e of run.eventRegen) e.left = Math.max(0, Math.floor(Number(e.left) || 0) - 1);
-    run.eventRegen = run.eventRegen.filter((e) => e && e.left > 0);
-  }
-  function aggregate(run, foeCtx) {
-    const g = globalMul(run);
-    const agg = { powerMul: 0, agilityMul: 0, maxHpMul: 0, critBonus: 0, critDmgBonus: 0, dodgeBonus: 0, takenMul: 0,
-      regenPct: 0, lifestealPct: 0, shellPct: 0, openStrikePct: 0, enemyPowerDown: 0, startHealPct: 0,
-      mustHitFirst: 0, firstSkillFree: 0, deathSaves: [], dmgMul: 1, revivePct: 0, reviveStatMul: 0, reviveMax: 0,
-      speedMul: 0, thornsPct: 0, lowHpPowerMul: 0, lowHpAt: 0,
-      lowHpAgilityMul: 0, lowHpSpeedMul: 0,
-      emptyMaxHpMul: 0, lowHpTakenMul: 0, lowHpLifestealPct: 0, lowHpRegenPct: 0, lowHpRegenAt: 0,
-      reflectImmune: 0, winTakenMulPct: 0, winTakenMulCap: 0,
-      winStatAfter10: 0,
-      weaponFreeUses: 0, weaponBoostUses: 0, weaponBoostPowerMul: 0, weaponBoostMustHit: 0,
-      weaponBoostReflectImmune: 0, weaponBoostFatigueMul: 0, lowHpFinalMul: 0,
-      openerPowerMul: 0, openerRounds: 0, fatiguePowerMul: 0, dodgeMul: 0,
-      roundStatPct: 0, catchUpPct: 0, roundMaxHpMul: 0, firstDodge: 0, firstDodgeFreeTurn: 0,
-      firstHitZero: 0, firstHitZeroFreeTurn: 0, firstHitZeroName: '',
-      // 2026-10 新增（N16 战意沸腾 / N17 血蚀印记 / E17 假如我直接赢）：
-      // startMaxHpFlat   战斗开始时生命上限 +N（固定值）
-      startStatFlat: 0, startMaxHpFlat: 0, enemyHpDrainPct: 0, openKill: 0 };
-
-    const dmgMulById = new Map();
-    eachBuff(run, (buff, stacks, row) => {
-
-      const m = buff.mods, k = stacks * buffEffectMulOf(row, g);
-      if (m.powerMul) agg.powerMul += m.powerMul * k;
-      if (m.powerPerEmptySlot) agg.powerMul += m.powerPerEmptySlot * Math.max(0, permSlots(run) - permUsed(run)) * k;
-      if (m.powerPerPermBuff) {
-
-        const w = m.powerPerPermBuffEnchantedWeight != null
-          ? Math.max(0, Number(m.powerPerPermBuffEnchantedWeight))
-          : 1;
-        const count = permanentBuffCountFor(run, row, w);
-        agg.powerMul += m.powerPerPermBuff * count * k;
-      }
-      if (m.winStatAfter10) agg.winStatAfter10 += 1;
-      if (m.maxHpMul) { if (buff.kind === 'limited') agg.maxHpMul += m.maxHpMul * k; }
-      if (m.critBonus) agg.critBonus += m.critBonus * k;
-      if (m.critDmgBonus) agg.critDmgBonus += m.critDmgBonus * k;
-      if (m.dodgeBonus) agg.dodgeBonus += m.dodgeBonus * k;
-      if (m.takenMul) agg.takenMul = combineTakenMul(agg.takenMul, m.takenMul * k);
-      if (m.regenPct) agg.regenPct += m.regenPct * k;
-      if (m.lifestealPct) agg.lifestealPct += m.lifestealPct * k;
-      if (m.shellPct) agg.shellPct += m.shellPct * k;
-      if (m.startHealPct) agg.startHealPct += m.startHealPct * k;
-      if (m.enemyPowerDown) agg.enemyPowerDown += m.enemyPowerDown * k;
-      if (m.openStrikePct) agg.openStrikePct = Math.max(agg.openStrikePct, m.openStrikePct * k);
-      if (m.speedMul) agg.speedMul += m.speedMul * k;
-      if (m.agilityMul) agg.agilityMul += m.agilityMul * k;
-
-      if (m.openerPowerMul) agg.openerPowerMul += m.openerPowerMul * k;
-      if (m.fatiguePowerMul) agg.fatiguePowerMul += m.fatiguePowerMul * k;
-      if (m.openerRounds) agg.openerRounds = Math.max(agg.openerRounds, Number(m.openerRounds) || 5);
-      if (m.dodgeMul) agg.dodgeMul += m.dodgeMul * k;
-
-      if (m.thornsPct) agg.thornsPct += m.thornsPct * k;
-      if (m.mustHitAll) agg.mustHitAll = 1;
-      if (m.firstHitZero) agg.firstHitZero = 1;
-      if (m.firstHitZeroName) agg.firstHitZeroName = String(m.firstHitZeroName);
-      if (m.firstHitZeroFreeTurn) agg.firstHitZeroFreeTurn = 1;
-
-      if (m.roundStatPct) agg.roundStatPct += m.roundStatPct * k;
-      if (m.catchUpPct) agg.catchUpPct = Math.max(agg.catchUpPct, m.catchUpPct * k);
-      if (m.roundMaxHpMul) agg.roundMaxHpMul = agg.roundMaxHpMul > 0
-        ? Math.min(agg.roundMaxHpMul, Number(m.roundMaxHpMul)) : Number(m.roundMaxHpMul);
-      if (m.firstDodge) agg.firstDodge = 1;
-
-      if (m.firstDodgeFreeTurn) agg.firstDodgeFreeTurn = 1;
-      // 2026-10 新增限次类：战意沸腾（固定力/敏/速与血上限）与血蚀印记（按敌人当前血抽血）。
-      if (m.startStatFlat) agg.startStatFlat += m.startStatFlat * k;
-      if (m.startMaxHpFlat) agg.startMaxHpFlat += m.startMaxHpFlat * k;
-      if (m.enemyHpDrainPct) agg.enemyHpDrainPct += m.enemyHpDrainPct * k;
-
-      if (m.openKill) agg.openKill = 1;
-
-
-      if (m.reflectImmune) agg.reflectImmune = Math.max(agg.reflectImmune, Number(m.reflectImmune) || 0);
-
-      if (m.winTakenMulPct) {
-        agg.winTakenMulPct += m.winTakenMulPct * k;
-        agg.winTakenMulCap = Math.max(agg.winTakenMulCap, (Number(m.winTakenMulCap) || 0) * stacks);
-      }
-      // 空血上限：只抬高上限、不回血（与 maxHpMul 那条「回复等量」的语义相反）。
-      if (m.emptyMaxHpMul) agg.emptyMaxHpMul += m.emptyMaxHpMul * k;
-
-      if (m.lowHpTakenMul) agg.lowHpTakenMul = combineTakenMul(agg.lowHpTakenMul, m.lowHpTakenMul * k);
-      if (m.lowHpLifestealPct) agg.lowHpLifestealPct += m.lowHpLifestealPct * k;
-      if (m.lowHpRegenPct) {
-        agg.lowHpRegenPct += m.lowHpRegenPct * k;
-        agg.lowHpRegenAt = Math.max(agg.lowHpRegenAt, Number(m.lowHpRegenAt) || Number(m.lowHpAt) || 0.5);
-      }
-      if (m.lowHpPowerMul || m.lowHpAgilityMul || m.lowHpSpeedMul) {
-        if (m.lowHpPowerMul) agg.lowHpPowerMul += m.lowHpPowerMul * k;
-        if (m.lowHpAgilityMul) agg.lowHpAgilityMul += m.lowHpAgilityMul * k;
-        if (m.lowHpSpeedMul) agg.lowHpSpeedMul += m.lowHpSpeedMul * k;
-        agg.lowHpAt = Math.max(agg.lowHpAt, Number(m.lowHpAt) || 0.35);
-      }
-      if (m.mustHitFirst) agg.mustHitFirst = 1;
-      if (m.firstSkillFree) agg.firstSkillFree = 1;
-
-      if (m.deathSave) agg.deathSaves.push({ name: buff.name });
-      if (m.reviveFirstPct) {
-        agg.deathSaves.push({ healPct: Math.min(0.9, m.reviveFirstPct * g), name: buff.name });
-      }
-
-      if (m.layerFirstHealPct && run.idx === 0) agg.startHealPct += m.layerFirstHealPct * k;
-
-      if (m.weaponFreeUses) agg.weaponFreeUses = Math.max(agg.weaponFreeUses, Math.floor(m.weaponFreeUses));
-      if (m.weaponBoostUses) {
-        agg.weaponBoostUses = Math.max(agg.weaponBoostUses, Math.floor(m.weaponBoostUses));
-        if (m.weaponBoostPowerMul) agg.weaponBoostPowerMul += m.weaponBoostPowerMul * k;
-        if (m.weaponBoostMustHit) agg.weaponBoostMustHit = 1;
-        if (m.weaponBoostReflectImmune) agg.weaponBoostReflectImmune = 1;
-        agg.weaponBoostFatigueMul += Number(m.weaponBoostFatigueMul || 0) * k;
-      }
-      if (m.lowHpFinalMul) { agg.lowHpFinalMul += m.lowHpFinalMul * k; agg.lowHpAt = Math.max(agg.lowHpAt, Number(m.lowHpAt) || 0.5); }
-      if (m.revivePct) {
-
-        const em = rowEnchMulOf(row);
-        agg.revivePct = Math.max(agg.revivePct || 0, Math.min(0.9, m.revivePct * buffEffectMulOf(row, g)));
-        agg.reviveStatMul = Math.max(agg.reviveStatMul || 0, (Number(m.reviveStatMul) || 0) * em);
-        agg.reviveMax = Math.max(agg.reviveMax || 0, Math.max(1, Math.floor(stacks)));
-      }
-      if (foeCtx.hero && m.dmgMulType) dmgMulById.set(buff.id, (dmgMulById.get(buff.id) || 0) + m.dmgMulType * k);
-      if (foeCtx.poolNpc && m.dmgMulMech) dmgMulById.set(buff.id, (dmgMulById.get(buff.id) || 0) + m.dmgMulMech * k);
-      if (foeCtx.elite && m.dmgMulElite) dmgMulById.set(buff.id, (dmgMulById.get(buff.id) || 0) + m.dmgMulElite * k);
-    });
-
-    for (const v of dmgMulById.values()) agg.dmgMul *= 1 + v;
-    for (const [k, field] of [['power', 'powerMul'], ['agility', 'agilityMul'], ['speed', 'speedMul']]) {
-      const v = fragileBonus(run, k).value * g;
-      if (v) agg[field] += v;
-    }
-    if (run.killPower) agg.powerMul += run.killPower;
-    // killMaxHp 是「击杀成长·生命上限」的历史字段，现已没有任何地方写它
-    if (run.bonusPower) agg.powerMul += run.bonusPower;
-    const c09 = (run.permanent || []).find((row) => row && row.id === 'C09');
-    if (c09 && run.layer % 5 === 0) {
-      // 不能只在悬停里写 ×1.5）；与增幅水晶的全局倍率加算。
-      const boost = (D().BUFF_BY_ID.C09.mods.x10Boost || 0.30) * buffEffectMulOf(c09, g);
-      agg.powerMul += boost; agg.maxHpMul += boost;
-    }
-    // 闪避类藏品（C22 闪避精通 / G03 凌波微步 / T02 烟幕）可以靠多栏叠出很高的
-    // 同一个上限，避免面板出现 +100% 以上的假数字，也避免未来有人把终限改掉后
-    agg.dodgeBonus = Math.max(0, Math.min(dodgeCapPct(), Number(agg.dodgeBonus) || 0));
-    // 勇者事件「接下来 N 场每回合回复」：与常驻 regenPct 同一条结算路径。
-    agg.regenPct += eventRegenPct(run);
-    return agg;
-  }
-
-
-  function buffEffectLines(run, foeCtx) {
-    if (!run) return [];
-    const a = aggregate(run, foeCtx || {});
-    const pct = (v) => (v >= 0 ? '+' : '') + (Math.round(v * 1000) / 10) + '%';
-    const num = (v) => (v >= 0 ? '+' : '') + (Math.round(v * 10) / 10);
-    const lines = [];
-    if (a.powerMul) lines.push(['攻击', pct(a.powerMul)]);
-    if (a.agilityMul) lines.push(['敏捷', pct(a.agilityMul)]);
-    if (a.speedMul) lines.push(['速度', pct(a.speedMul)]);
-    // 永久类的生命上限加成不进聚合乘区（拿到时就折算进 run.hpBonus，卖掉也不回落），
-    // 所以这里要把两条并起来算，否则「磐石之躯 +20%」在报告里会整条消失。
-    const hpTotal = (a.maxHpMul || 0) + (run.hpBonus || 0) + winMaxHpOf(run);
-    if (hpTotal) {
-      lines.push(['生命上限', pct(hpTotal) +
-        (run.hpBonus ? '（含已冻结 ' + pct(run.hpBonus) + '）' : '') +
-        (winMaxHpOf(run) ? '（含成长 ' + pct(winMaxHpOf(run)) + '）' : '')]);
-    }
-
-    if (a.critBonus) lines.push(['暴击率', num(a.critBonus) + '%']);
-    if (a.critDmgBonus) lines.push(['暴击伤害', pct(a.critDmgBonus)]);
-    if (a.dodgeBonus) lines.push(['闪避', num(a.dodgeBonus) + '%']);
-    if (a.takenMul) lines.push(['受到伤害', pct(a.takenMul)]);
-    if (a.regenPct) lines.push(['每回合回血', pct(a.regenPct) + ' 最大生命']);
-    if (a.lifestealPct) lines.push(['攻击吸血', pct(a.lifestealPct)]);
-    if (a.thornsPct) lines.push(['荆棘反伤', pct(a.thornsPct)]);
-    if (a.shellPct) lines.push(['护盾', pct(a.shellPct)]);
-    // 「开战回血」= 补给 N08 与战斗续航 C16·C17 共用的那一条：每场战斗第一回合
-    // 按本场真实上限（含空血上限）回复，所以这里只报比例，不报「按上一场上限」的绝对值。
-    if (a.startHealPct) lines.push(['开战回血', pct(a.startHealPct) + ' 最大生命']);
-    if (a.reflectImmune) lines.push(['反噬豁免', '免疫一切反伤']);
-    { const wt = winTakenMulOf(run); if (wt > 0) lines.push(['减伤成长（每胜利 −1%）', pct(wt)]); }
-    if (a.openStrikePct) lines.push(['开局打击', pct(a.openStrikePct) + ' 敌最大生命']);
-    // 2026-10 新增：N16 战意沸腾（固定力/敏/速与血上限）、N17 血蚀印记（每回合按敌人当前血抽血）。
-    if (a.startStatFlat) lines.push(['战意沸腾', '力/敏/速 +' + Math.round(a.startStatFlat)]);
-    if (a.startMaxHpFlat) lines.push(['战意沸腾', '生命上限 +' + Math.round(a.startMaxHpFlat)]);
-    if (a.enemyHpDrainPct) lines.push(['血蚀印记', '每回合抽 ' + pct(Math.min(1, a.enemyHpDrainPct)) + ' 当前生命']);
-    if (a.openKill) lines.push(['假如我直接赢', '开战即让敌方生命归零（本场直接判胜）']);
-    if (a.enemyPowerDown) lines.push(['敌人攻击', pct(-a.enemyPowerDown)]);
-    // 空血上限是乘法叠加的，清单里显示合并后的真实比例：
-    // 空的部分 / 最终上限，这样玩家看到的数字与战斗里的实际占比一致。
-    if (a.emptyMaxHpMul) lines.push(['空生命上限（不回血）', pct(a.emptyMaxHpMul / (1 + a.emptyMaxHpMul))]);
-
-    const lowGate = '低血（≤' + Math.round(Math.max(a.lowHpAt, a.lowHpRegenAt) * 100) + '%）';
-
-    if (a.lowHpFinalMul) lines.push([lowGate + '最终伤害', '×' + (1 + a.lowHpFinalMul).toFixed(2)]);
-    if (a.lowHpPowerMul) lines.push([lowGate + '攻击', pct(a.lowHpPowerMul)]);
-    if (a.lowHpAgilityMul) lines.push([lowGate + '最终敏捷', '×' + (1 + a.lowHpAgilityMul).toFixed(2) + '（终乘）']);
-    if (a.lowHpSpeedMul) lines.push([lowGate + '最终速度', '×' + (1 + a.lowHpSpeedMul).toFixed(2) + '（终乘）']);
-    if (a.lowHpTakenMul) lines.push([lowGate + '减伤', pct(-a.lowHpTakenMul)]);
-    if (a.lowHpLifestealPct) lines.push([lowGate + '吸血', pct(a.lowHpLifestealPct)]);
-    if (a.lowHpRegenPct) lines.push(['低血（≤' + Math.round(a.lowHpRegenAt * 100) + '%）每回合回血',
-      pct(a.lowHpRegenPct) + '，最多回到 ' + Math.round(a.lowHpRegenAt * 100) + '%']);
-    if (a.dmgMul && a.dmgMul !== 1) lines.push(['对本场敌人伤害', pct(a.dmgMul - 1)]);
-    if (a.revivePct) {
-      const rev = reviveInfoOf(run);
-      const perLayer = rev ? rev.perLayer : Math.max(1, Math.floor(a.reviveMax || 1));
-      const usedNow = rev ? rev.used : 0;
-      const leftNow = rev ? rev.left : perLayer;
-      lines.push(['复活（每层 ' + perLayer + ' 次）', pct(a.revivePct) + ' 生命' +
-        (a.reviveStatMul ? '，复活后本场力/敏/速 +' + pct(a.reviveStatMul) : '') +
-        (usedNow > 0 ? '（本层已用 ' + usedNow + '/' + perLayer + '，剩 ' + leftNow + ' 次）' : '')]);
-    }
-
-    { const cn = fragileCoinBonus(run); if (cn > 0) lines.push(['试炼币获取（每场胜利）', pct(cn)]); }
-    if (a.deathSaves && a.deathSaves.length) {
-      const named = a.deathSaves.filter((s) => s.name).map((s) => s.name);
-      const label = named.length ? named.join('/') : '免死';
-      lines.push([label, a.deathSaves.length + ' 次' +
-        (a.deathSaves.some((s) => s.healPct) ? '（按比例复活）' : '（保留 1 血）')]);
-    }
-    if (a.weaponFreeUses) lines.push(['前 ' + a.weaponFreeUses + ' 次使用武器', '不消耗回合']);
-    if (a.weaponBoostUses) {
-      lines.push(['前 ' + a.weaponBoostUses + ' 次使用武器',
-        pct(a.weaponBoostPowerMul) + (a.weaponBoostMustHit ? '、必中' : '') +
-        (a.weaponBoostReflectImmune ? '、免疫反伤' : '') +
-        (a.weaponBoostFatigueMul ? '；之后攻击 ' + pct(-a.weaponBoostFatigueMul) : '')]);
-    }
-    if (a.mustHitFirst) lines.push(['必中', '首次攻击']);
-    if (a.mustHitAll) lines.push(['必中', '全部攻击']);
-    if (a.firstDodge) lines.push(['首次受击', '必定闪避' + (a.firstDodgeFreeTurn ? ' · 我方立刻行动一次' : '')]);
-    if (a.firstHitZero) lines.push(['首次受击', '伤害归零' + (a.firstHitZeroFreeTurn ? ' · 我方立刻行动一次' : '')]);
-    if (a.firstSkillFree) lines.push(['首技能', '不消耗回合']);
-    if (run.winStatPower || run.winStatAgility || run.winStatSpeed) {
-      lines.push(['登顶成长（第 10 层起每胜）', '力 +' + Math.round(Number(run.winStatPower) || 0) +
-        '、敏 +' + Math.round(Number(run.winStatAgility) || 0) + '、速 +' + Math.round(Number(run.winStatSpeed) || 0)]);
-    }
-
-    if (run.killPower) lines.push(['击杀成长（攻击）', pct(run.killPower)]);
-    if (run.bonusPower) lines.push(['加成累积（攻击）', pct(run.bonusPower)]);
-    for (const [k, name] of [['power', '攻击'], ['agility', '敏捷'], ['speed', '速度']]) {
-      const fb = fragileBonus(run, k);
-      if (fb.value) lines.push(['烙印·' + name + (fb.burned ? '（已损毁·永久保留）' : '（存在）'), pct(fb.value)]);
-    }
-    if (run.spendGain && (run.spendGain.power || run.spendGain.agility || run.spendGain.speed || run.spendGain.hp)) {
-      const g = run.spendGain;
-      lines.push(['挥金如土', '攻击 +' + g.power + ' / 敏捷 +' + g.agility + ' / 速度 +' + g.speed + ' / 生命 +' + g.hp]);
-    }
-    if (run.enemyMaxHpDown) lines.push(['敌人生命上限（本局）', pct(-run.enemyMaxHpDown)]);
-    if (run.shopDiscount) lines.push(['下一家商店', shopDiscountLabel(run.shopDiscountPct || 0.5)]);
-
-    if (stacksOf(run, 'C09') && run.layer % 5 === 0) lines.push(['逢五强化（本层）', '已生效']);
-    return lines;
-  }
-
-
-
-  function shopDiscountLabel(pct) {
-    const v = Math.max(0, Number(pct) || 0);
-    const zhe = Math.round((1 - v) * 100) / 10;
-    return (Number.isInteger(zhe) ? zhe : zhe.toFixed(1)) + ' 折';
-  }
-
-  function permSlots(run) { return (D().PERMANENT_SLOTS || 5) + Math.max(0, Number(run && run.permSlots) || 0); }
-  // 下一场把它放进「非战斗期间算出的上限」，所以进场血量不会高于局外上限。
-  // 参考上限：战斗中用本场实际 maxHp；换层等「还没有下一场」的时机用上一场记下的
-  // run.lastMaxHp（就是玩家看到的那条血上限）。
-  function hpAbsOf(run, fallbackMaxHp) {
-    if (!run) return Math.max(1, Math.round(Number(fallbackMaxHp) || 1));
-    const v = Number(run.hpAbs);
-    if (Number.isFinite(v) && v > 0) return Math.max(1, Math.round(v));
-    const ref = Math.max(1, Math.round(Number(run.refMaxHp) || Number(run.lastMaxHp) || Number(fallbackMaxHp) || 0));
-    return Math.max(1, Math.round(ref * clamp01(run.carry == null ? 1 : run.carry)));
-  }
-  // 「涌泉烙印」（C52）的治疗加成倍率：技能 / 持续治疗（sim 的 healOf）乘上它。
-  // 注意不作用于「规则回血」（层间结算回血、自动回血、药丸），
-  function healBonusMul(run) {
-    const saved = run && run.mode === 'endless' && run.mirrorSnapshot && run.mirrorSnapshot.combat;
-    const inherited = saved && Number.isFinite(Number(saved.healMul)) ? Number(saved.healMul) - 1 : 0;
-    return Math.round(Math.max(0, 1 + fragileHealBonus(run) + inherited) * 10000) / 10000;
-  }
-  // 非战斗期间按「最大生命的百分比」回血：换算成绝对值后累加（自动受上限约束）。
-  function healAbs(run, pct, refMaxHp) {
-    const p = Math.max(0, Number(pct) || 0);
-    if (!p) return 0;
-    const ref = Math.max(1, Math.round(Number(refMaxHp) || Number(run && run.refMaxHp) || Number(run && run.lastMaxHp) || 0));
-    const gain = Math.max(1, Math.round(ref * p));
-    run.hpAbs = hpAbsOf(run) + gain;
-    return gain;
-  }
-  function occupiesPermSlot(buff) {
-    if (!buff || buff.kind !== 'permanent') return false;
-    const m = buff.mods || {};
-    if (m.pickWeaponPct || m.pickSkillPct || m.pickPermanentFree || m.pickPermanentMul || m.pickBrandBreak || m.pickLimitedUses || m.permSlot) return false;
-    return true;
-  }
-
-  function winTakenMulOf(run) {
-    if (!run) return 0;
-    const c48 = stacksOf(run, 'C48');
-    if (!c48) return 0;
-    const cap = (Number(D().BUFF_BY_ID.C48.mods.winTakenMulCap) || 0.25) * c48;
-    return Math.min(cap, Math.max(0, Number(run.winTakenMul) || 0));
-  }
-  // 上限按每一栏算：层数 ×（增幅水晶 + 本条水晶铭文，加算）。
-  function winMaxHpOf(run) {
-    if (!run) return 0;
-    const g = globalMul(run);
-    let cap = 0;
-    for (const row of (run.permanent || [])) {
-      if (!row || row.id !== 'C07') continue;
-      const st = Math.max(1, Math.floor(Number(row.stacks) || 1));
-      cap += (D().BUFF_BY_ID.C07.mods.winMaxHpCap || 0.30) * st * buffEffectMulOf(row, g);
-    }
-    return Math.min(cap, Math.max(0, Number(run.winMaxHp) || 0));
-  }
-
-  function bumpInstant(run, id) {
-    if (!run || !id) return;
-    run.instantIds = Array.isArray(run.instantIds) ? run.instantIds : [];
-    const row = run.instantIds.find((x) => x && x.id === id);
-    if (row) row.count = Math.max(1, Math.floor(Number(row.count) || 1)) + 1;
-    else run.instantIds.push({ id: id, count: 1 });
-  }
-
-  function buffCountOf(run, id) {
-    if (!run) return 0;
-    let n = 0;
-    for (const row of run.permanent || []) if (row && row.id === id) n += Math.max(1, Math.floor(Number(row.stacks) || 1));
-    for (const row of run.limited || []) if (row && row.id === id) n += Math.max(1, Math.floor(Number(row.stacks) || 1));
-    return n;
-  }
-  // 碎掉的烙印也要计入累计（否则层数上限与重复降权会因碎掉而回退，
-
-  function pickGotOf(run, id) {
-    const t = run && run.pickGot;
-    return Math.max(0, Math.floor(Number(t && t[id]) || 0));
-  }
-  function notePickGot(run, id) {
-    if (!run || !id) return 0;
-    const n = pickGotOf(run, id) + 1;
-    run.pickGot = Object.assign({}, run.pickGot || {}, { [id]: n });
-    return n;
-  }
-
-  function fragileGotOf(run, id) {
-    const t = run && run.fragileGot;
-    return Math.max(0, Math.floor(Number(t && t[id]) || 0));
-  }
-
-  function obtainedCountOf(run, id) {
-    return Math.max(buffCountOf(run, id), fragileGotOf(run, id), pickGotOf(run, id));
-  }
-
-  function instantOwnedCount(run, id) {
-    return TowerData.instantOwned(run, id);
-  }
-  function permUsed(run) {
-    const list = (run && run.permanent) || [];
-
-    let used = 0;
-    for (const row of list) {
-      const def = D().BUFF_BY_ID[row && row.id];
-      if (def && D().hasTag(def, 'story')) continue;
-      if (!rowFreeOf(row)) used++;
-    }
-    return Math.max(0, used);
-  }
-  function repairPermanentSlots(run, list) {
-    const cap = permSlots(run);
-    const used = permUsed(run);
-    if (used > cap && typeof console !== 'undefined' && console.warn) {
-      console.warn('[tower] 永久增益占用槽位超过上限：' + used + '/' + cap +
-        '（列表 ' + list.length + ' 项，含免占位 ' + (list.length - used) + ' 项）—— 保留不丢弃，请检查 addBuff 的满格判定');
-    }
-    return list;
-  }
-  function currentMaxHp(run) {
-    const base = Number(run && run.baseMaxHp) || 0;
-    if (!(base > 0)) return 0;
-    const stickyHp = Math.max(0, Number(run.hpBonus) || 0);
-    const winMaxHp = winMaxHpOf(run);
-    const flat = Math.max(0, Number(run.winHpFlat) || 0) +
-      (run.spendGain ? Math.max(0, Number(run.spendGain.hp) || 0) : 0);
-    const mirrored = mirrorStatValue(run, 'maxHp', base);
-    return Math.max(1, Math.round(mirrored * (1 + stickyHp + winMaxHp)) + flat);
-  }
-
-  function currentHp(run) {
-    // run.hpAbs 是全局实际血量计数器（已在 reportBattle 里按局外上限裁过），
-    // 所以这里通常只做防御性裁剪（上限因卖增益/吃 debuff 变小时才会真的裁到）。
-    // · 战斗进行中时 run.lastMaxHp 就是本场真实上限（含空血上限等临时加成），
-    const longCap = currentMaxHp(run);
-    const battleCap = Math.max(0, Math.round(Number(run && run.lastMaxHp) || 0));
-    const live = !!(run && run.attempt);
-    const cap = live && battleCap > 0 ? battleCap : (longCap > 0 ? longCap : battleCap);
-    const hp = hpAbsOf(run, cap);
-    // 同步全局计数器：局外上限如果比计数器低（卖掉/失去永久上限增益、
-    // 否则局外显示虽然按上限裁过，计数器里却还留着「多出来的血」，
-    // 下次上限一变高它又会冒出来。
-    if (cap > 0 && Number(run.hpAbs) > cap) run.hpAbs = cap;
-    return { hp: cap > 0 ? Math.min(hp, cap) : hp, maxHp: cap };
-  }
-
 
   function buildFoe(mode, layer, entry, salt, isLast) {
     const TD = D();
@@ -1911,24 +1105,6 @@
     }
     return { foe, elite, poolNpc };
   }
-  function regionOf(entry) {
-    if (entry.kind === 'campaign') {
-      const b = D().CAMPAIGN_BOSS_BY_ID[entry.id];
-      return b && b.region != null ? b.region : 0;
-    }
-    if (entry.kind === 'squirrel' || entry.kind === 'trial' || entry.kind === 'warlord') {
-      const sq = entry.kind === 'warlord' ? D().warlordFor(entry._layer, entry._salt)
-        : entry.kind === 'trial' ? D().TRIAL_BY_ID[entry.id] : D().SQUIRREL_BY_ID[entry.id];
-      return sq && sq.region != null ? sq.region : 0;
-    }
-
-    if (entry.kind === 'patrol') return HERO_REGION[D().heroOrder(entry._layer || 1, entry._salt || 0)[0]] != null
-      ? HERO_REGION[D().heroOrder(entry._layer || 1, entry._salt || 0)[0]] : 0;
-    const anim = entry.kind === 'hero' ? entry.anim : D().NPC_BY_ID[entry.id].anim;
-    return HERO_REGION[anim] != null ? HERO_REGION[anim] : 0;
-  }
-
-
 
   function startTowerRun() {
     // 只开放无尽塔；挑战塔入口不出现，这里也直接拒绝。
@@ -1952,6 +1128,7 @@
     save();
     return { ok: true, layer };
   }
+
   function startEndlessRun(options) {
 
     if (ONLINE) {
@@ -1984,13 +1161,917 @@
       fragileAliveFull: 1 };
     run.runStats = createRunStats(run, true);
 
-    // 第一场之前也要能正常显示血量。
-    // run.baseMaxHp 原本只在第一场的 adjustMe 里才写（那是唯一知道玩家面板的地方），
-    // ⚠️ 只写基准、不写 `run.hpAbs`：绝对血量计数器在「没写过」时按当前上限算满血
+    // 首场前只写基础上限，hpAbs 未设置时才会按当前上限满血进场。
     run.baseMaxHp = Math.max(1, Math.round(Number(heroBaseHp(run)) || 0));
     e.run = run;
     save();
     return { ok: true, layer: 1 };
+  }
+
+  // 结算顺序锁定（见文档 6.5）：基础 → 叠层累积 → C15 全局乘区。
+
+  function findRowRef(run, ref) {
+    if (!run) return null;
+    const lists = [run.permanent || [], run.limited || []];
+    const n = Math.floor(Number(ref) || 0);
+    if (n > 0) {
+      for (const L of lists) {
+        const row = (L || []).find((b) => b && Number(b.uid) === n);
+        if (row) return { row: row, list: L };
+      }
+    }
+    for (const L of lists) {
+      for (let i = (L || []).length - 1; i >= 0; i--) {
+        if (L[i] && L[i].id === ref) return { row: L[i], list: L };
+      }
+    }
+    return null;
+  }
+
+  function ownedEntry(run, id) {
+    const hit = findRowRef(run, id);
+    return hit ? hit.row : null;
+  }
+
+  function stacksOf(run, id) {
+    if (!run) return 0;
+    let n = 0;
+    for (const list of [run.permanent || [], run.limited || []]) {
+      for (const b of list) {
+        if (b && b.id === id) n += Math.max(1, Math.floor(Number(b.stacks) || 1));
+      }
+    }
+    return n;
+  }
+
+  function reviveInfoOf(run) {
+    if (!run) return null;
+    const perLayer = Math.max(0, Math.floor(Number(stacksOf(run, 'C14')) || 0));
+    if (!perLayer) return null;
+    const used = (Number(run.reviveLayer) || 0) === Number(run.layer)
+      ? Math.max(0, Math.floor(Number(run.reviveUsed) || 0)) : 0;
+    return { perLayer: perLayer, used: used, left: Math.max(0, perLayer - used) };
+  }
+
+  // 永久增益是否「可无限同名拾取」——叠满后另开一个背包栏位继续叠加。
+  // 必须保持「一局只拿一次」，否则会绕过刚做的削弱；
+  function permanentRestackable(buff) {
+    if (!buff || buff.kind !== 'permanent') return false;
+    if (D().hasTag(buff, 'oncePerRun')) return false;
+    // noRestack 类增益拿满后移出可获得池。
+    if (D().hasTag(buff, 'noRestack')) return false;
+
+    if (D().hasTag(buff, 'unique')) return false;
+    return occupiesPermSlot(buff);
+  }
+
+  function globalMul(run) {
+    const st = stacksOf(run, 'C15');
+    if (!st) return 1;
+    const per = Number(D().BUFF_BY_ID.C15.mods.globalMul) || 1;
+    const add = Math.round((per - 1) * 10000) / 10000;
+    return Math.round((1 + add * st) * 10000) / 10000;
+  }
+
+  // 某一条 buff 的最终效果倍率：增幅水晶（全局）+ 水晶铭文（本条）加算。
+  // 注意：`g` 已含 C15 的同名加算；铭文倍率只作用于这一栏。
+  function buffEffectMulOf(row, g) {
+    const base = Number(g) > 0 ? Number(g) : 1;
+    const ench = rowEnchMulOf(row);
+    if (!(ench > 1)) return base;
+    return Math.round((base + ench - 1) * 10000) / 10000;
+  }
+
+  // 生效中的 buff：永久全部生效；限次只在「开关打开且还有次数」时生效。
+  // 例外：渴血之剑的最终 / 失活形态用 `uses = -1` 表示永续，必须和普通限次区分开
+  function eachBuff(run, fn) {
+    for (const b of run.permanent || []) fn(D().BUFF_BY_ID[b.id], b.stacks, b);
+    for (const b of run.limited || []) {
+      if (b.on === false) continue;
+      const unlimitedBlade = Number(b.uses) === -1 && D().isBladeId(b.id);
+      if (!(b.uses > 0) && !unlimitedBlade) continue;
+      fn(D().BUFF_BY_ID[b.id], b.stacks, b);
+    }
+  }
+
+  // 一次生效类增益「到底给了什么」——调试台要把效果写清楚，不能只显示个名字。
+  function instantDetail(buff) {
+    const m = (buff && buff.mods) || {};
+    const parts = [];
+    if (m.instantCoins) parts.push('试炼币 +' + m.instantCoins);
+    if (m.enemyMaxHpDown) parts.push('本局敌人生命上限 −' + Math.round(m.enemyMaxHpDown * 100) + '%');
+    if (m.shopDiscount) parts.push('下一家商店 ' + shopDiscountLabel(m.shopDiscount));
+    if (m.postBattleShop) parts.push('下一场战斗后开一次商店');
+    if (m.postBattleMintShop) parts.push('下一场战斗后开一次铸币商店（顶掉普通商店）');
+    if (m.instantRetry) parts.push('铸币 +' + m.instantRetry);
+    if (m.shopHalf) parts.push('下次进店 ' + m.shopHalf + ' 件随机商品对折');
+    if (m.rerollTiltMul) parts.push('商店刷新稀有线提速 ×' + m.rerollTiltMul);
+    return parts.join('、') || (buff && buff.desc) || '立即生效';
+  }
+  const BUFF_LOG_MAX = 100;
+
+  function logBuff(run, id, event, extra) {
+    if (!run || !id) return;
+
+    if (run.mode === 'endless' && ['get', 'stack', 'instant'].includes(event) && D().BUFF_BY_ID[id]) {
+      const stats = ensureRunStats(run);
+      stats.buffs[id] = Math.max(0, Number(stats.buffs[id]) || 0) + 1;
+    }
+    const list = Array.isArray(run.buffLog) ? run.buffLog : (run.buffLog = []);
+    list.push(Object.assign({ id: String(id), event: String(event), layer: Math.max(1, Number(run.layer) || 1) }, extra || {}));
+    if (list.length > BUFF_LOG_MAX) list.splice(0, list.length - BUFF_LOG_MAX);
+  }
+
+  // E01「立即进货」当前实际生效的折扣比例（0 = 没有生效的）。
+  // run.shopDiscount 缓存，玩家把 E01 关掉之后缓存还在 —— 于是关掉了照样每场结束进商店。
+  function activeShopCredit(run) {
+    let pct = 0;
+    for (const e of run.limited || []) {
+      if (e.on === false || !(e.uses > 0)) continue;
+      const def = D().BUFF_BY_ID[e.id];
+      const m = def && def.mods;
+      if (m && m.postBattleShop) pct = Math.max(pct, Number(m.postBattleShopDiscount) || D().SHOP_DISCOUNT_E01);
+    }
+    return pct;
+  }
+
+  function activePostBattleMintShop(run) {
+    for (const e of run.limited || []) {
+      if (e.on === false || !(e.uses > 0)) continue;
+      const m = (D().BUFF_BY_ID[e.id] || {}).mods;
+      if (m && m.postBattleMintShop) return true;
+    }
+    return false;
+  }
+
+  function consumeLimited(run, out) {
+    for (const b of run.limited || []) {
+
+      if (D().isBladeId(b.id)) continue;
+      if (b.on === false || !(b.uses > 0)) continue;
+      b.uses--;
+      if (b.uses <= 0) logBuff(run, b.id, 'expire', { stacks: b.stacks || 1 });
+    }
+    run.limited = (run.limited || []).filter((b) => D().isBladeId(b.id) || b.uses > 0);
+    bladeAfterBattle(run, out);
+  }
+
+  function isPostBattleShopRow(row) {
+    const m = (D().BUFF_BY_ID[row && row.id] || {}).mods;
+    return !!(m && (m.postBattleShop || m.postBattleMintShop));
+  }
+
+  function snapshotShopCredits(run) {
+    return (run.limited || [])
+      .filter((b) => b && b.on !== false && Number(b.uses) > 0 && isPostBattleShopRow(b))
+      .map((b) => cloneRun(b));
+  }
+
+  function restoreShopCredits(run, rows) {
+    if (!rows || !rows.length) return 0;
+    run.limited = Array.isArray(run.limited) ? run.limited : [];
+    for (const snap of rows) {
+      let at = -1;
+      if (snap.uid != null) at = run.limited.findIndex((b) => b && b.uid != null && Number(b.uid) === Number(snap.uid));
+      if (at < 0) at = run.limited.findIndex((b) => b && b.id === snap.id);
+      if (at >= 0) run.limited[at] = snap;
+      else run.limited.push(snap);
+
+      const log = Array.isArray(run.buffLog) ? run.buffLog : null;
+      if (log) for (let i = log.length - 1; i >= 0; i--) {
+        if (log[i] && log[i].id === snap.id && log[i].event === 'expire') { log.splice(i, 1); break; }
+      }
+    }
+    return rows.length;
+  }
+
+  // 某个 mod 在本局的合计值（不参与 adjustMe 的「场外」结算用，例如每胜利上限
+  // 注意：「开战回血」类（补给 N08 / 战斗续航 C16·C17）不在这里，它们走 aggregate
+  // 的 startHealPct，必须在 adjustMe 里按本场真实上限结算。
+  function runModTotal(run, key) {
+    const g = globalMul(run);
+    let sum = 0;
+    eachBuff(run, (buff, stacks, row) => { const m = buff.mods; if (m && m[key]) sum += m[key] * stacks * buffEffectMulOf(row, g); });
+    return sum;
+  }
+
+  function combineTakenMul(base, extra) {
+    const a = Number(base) || 0, b = Number(extra) || 0;
+    if (!a) return b;
+    if (!b) return a;
+    return Math.max(-0.99, (1 + a) * (1 + b) - 1);
+  }
+
+  function permanentBuffCountFor(run, selfRow, freeWeight) {
+    const selfId = selfRow && selfRow.id ? String(selfRow.id) : '';
+    const w = Math.max(0, Number(freeWeight) || 0);
+    let count = 0;
+    for (const row of (run.permanent || [])) {
+      if (selfId && row && row !== selfRow && String(row.id) === selfId) continue;
+      count += rowFreeOf(row) ? w : 1;
+    }
+    return Math.round(count * 10) / 10;
+  }
+
+  // 闪避率的最终上限（与 Sim 的 `RULES.dodgeCap` 同源；面板与聚合都用这一份）。
+  function dodgeCapPct() {
+    const v = Number(window.Sim && window.Sim.rules && window.Sim.rules.dodgeCap);
+    return Number.isFinite(v) && v > 0 ? Math.min(100, v) : 55;
+  }
+
+  function eventRegenPct(run) {
+    let sum = 0;
+    for (const e of (run && Array.isArray(run.eventRegen) ? run.eventRegen : [])) {
+      if (e && Number(e.left) > 0) sum += Math.max(0, Number(e.pct) || 0);
+    }
+    return sum;
+  }
+
+  function grantEventRegen(run, id, pct, battles) {
+    if (!run) return 0;
+    const value = Math.max(0, Number(pct) || 0);
+    if (!(value > 0)) return 0;
+    run.eventRegen = (Array.isArray(run.eventRegen) ? run.eventRegen : [])
+      .filter((e) => e && Number(e.left) > 0)
+      .concat([{ id: String(id || 'event'), pct: value, left: Math.max(1, Math.floor(Number(battles) || 10)) }]);
+    return value;
+  }
+
+  function consumeEventRegen(run) {
+    if (!run || !Array.isArray(run.eventRegen) || !run.eventRegen.length) return;
+    for (const e of run.eventRegen) e.left = Math.max(0, Math.floor(Number(e.left) || 0) - 1);
+    run.eventRegen = run.eventRegen.filter((e) => e && e.left > 0);
+  }
+
+  function aggregate(run, foeCtx) {
+    const g = globalMul(run);
+    const agg = { powerMul: 0, agilityMul: 0, maxHpMul: 0, critBonus: 0, critDmgBonus: 0, dodgeBonus: 0, takenMul: 0,
+      regenPct: 0, lifestealPct: 0, shellPct: 0, openStrikePct: 0, enemyPowerDown: 0, startHealPct: 0,
+      mustHitFirst: 0, firstSkillFree: 0, deathSaves: [], dmgMul: 1, revivePct: 0, reviveStatMul: 0, reviveMax: 0,
+      speedMul: 0, thornsPct: 0, lowHpPowerMul: 0, lowHpAt: 0,
+      lowHpAgilityMul: 0, lowHpSpeedMul: 0,
+      emptyMaxHpMul: 0, lowHpTakenMul: 0, lowHpLifestealPct: 0, lowHpRegenPct: 0, lowHpRegenAt: 0,
+      reflectImmune: 0, winTakenMulPct: 0, winTakenMulCap: 0,
+      winStatAfter10: 0,
+      weaponFreeUses: 0, weaponBoostUses: 0, weaponBoostPowerMul: 0, weaponBoostMustHit: 0,
+      weaponBoostReflectImmune: 0, weaponBoostFatigueMul: 0, lowHpFinalMul: 0,
+      openerPowerMul: 0, openerRounds: 0, fatiguePowerMul: 0, dodgeMul: 0,
+      roundStatPct: 0, catchUpPct: 0, roundMaxHpMul: 0, firstDodge: 0, firstDodgeFreeTurn: 0,
+      firstHitZero: 0, firstHitZeroFreeTurn: 0, firstHitZeroName: '',
+      startStatFlat: 0, startMaxHpFlat: 0, enemyHpDrainPct: 0, openKill: 0 };
+
+    const dmgMulById = new Map();
+    eachBuff(run, (buff, stacks, row) => {
+
+      const m = buff.mods, k = stacks * buffEffectMulOf(row, g);
+      if (m.powerMul) agg.powerMul += m.powerMul * k;
+      if (m.powerPerEmptySlot) agg.powerMul += m.powerPerEmptySlot * Math.max(0, permSlots(run) - permUsed(run)) * k;
+      if (m.powerPerPermBuff) {
+
+        const w = m.powerPerPermBuffEnchantedWeight != null
+          ? Math.max(0, Number(m.powerPerPermBuffEnchantedWeight))
+          : 1;
+        const count = permanentBuffCountFor(run, row, w);
+        agg.powerMul += m.powerPerPermBuff * count * k;
+      }
+      if (m.winStatAfter10) agg.winStatAfter10 += 1;
+      if (m.maxHpMul) { if (buff.kind === 'limited') agg.maxHpMul += m.maxHpMul * k; }
+      if (m.critBonus) agg.critBonus += m.critBonus * k;
+      if (m.critDmgBonus) agg.critDmgBonus += m.critDmgBonus * k;
+      if (m.dodgeBonus) agg.dodgeBonus += m.dodgeBonus * k;
+      if (m.takenMul) agg.takenMul = combineTakenMul(agg.takenMul, m.takenMul * k);
+      if (m.regenPct) agg.regenPct += m.regenPct * k;
+      if (m.lifestealPct) agg.lifestealPct += m.lifestealPct * k;
+      if (m.shellPct) agg.shellPct += m.shellPct * k;
+      if (m.startHealPct) agg.startHealPct += m.startHealPct * k;
+      if (m.enemyPowerDown) agg.enemyPowerDown += m.enemyPowerDown * k;
+      if (m.openStrikePct) agg.openStrikePct = Math.max(agg.openStrikePct, m.openStrikePct * k);
+      if (m.speedMul) agg.speedMul += m.speedMul * k;
+      if (m.agilityMul) agg.agilityMul += m.agilityMul * k;
+
+      if (m.openerPowerMul) agg.openerPowerMul += m.openerPowerMul * k;
+      if (m.fatiguePowerMul) agg.fatiguePowerMul += m.fatiguePowerMul * k;
+      if (m.openerRounds) agg.openerRounds = Math.max(agg.openerRounds, Number(m.openerRounds) || 5);
+      if (m.dodgeMul) agg.dodgeMul += m.dodgeMul * k;
+
+      if (m.thornsPct) agg.thornsPct += m.thornsPct * k;
+      if (m.mustHitAll) agg.mustHitAll = 1;
+      if (m.firstHitZero) agg.firstHitZero = 1;
+      if (m.firstHitZeroName) agg.firstHitZeroName = String(m.firstHitZeroName);
+      if (m.firstHitZeroFreeTurn) agg.firstHitZeroFreeTurn = 1;
+
+      if (m.roundStatPct) agg.roundStatPct += m.roundStatPct * k;
+      if (m.catchUpPct) agg.catchUpPct = Math.max(agg.catchUpPct, m.catchUpPct * k);
+      if (m.roundMaxHpMul) agg.roundMaxHpMul = agg.roundMaxHpMul > 0
+        ? Math.min(agg.roundMaxHpMul, Number(m.roundMaxHpMul)) : Number(m.roundMaxHpMul);
+      if (m.firstDodge) agg.firstDodge = 1;
+
+      if (m.firstDodgeFreeTurn) agg.firstDodgeFreeTurn = 1;
+      if (m.startStatFlat) agg.startStatFlat += m.startStatFlat * k;
+      if (m.startMaxHpFlat) agg.startMaxHpFlat += m.startMaxHpFlat * k;
+      if (m.enemyHpDrainPct) agg.enemyHpDrainPct += m.enemyHpDrainPct * k;
+
+      if (m.openKill) agg.openKill = 1;
+
+      if (m.reflectImmune) agg.reflectImmune = Math.max(agg.reflectImmune, Number(m.reflectImmune) || 0);
+
+      if (m.winTakenMulPct) {
+        agg.winTakenMulPct += m.winTakenMulPct * k;
+        agg.winTakenMulCap = Math.max(agg.winTakenMulCap, (Number(m.winTakenMulCap) || 0) * stacks);
+      }
+      // 空血上限：只抬高上限、不回血（与 maxHpMul 那条「回复等量」的语义相反）。
+      if (m.emptyMaxHpMul) agg.emptyMaxHpMul += m.emptyMaxHpMul * k;
+
+      if (m.lowHpTakenMul) agg.lowHpTakenMul = combineTakenMul(agg.lowHpTakenMul, m.lowHpTakenMul * k);
+      if (m.lowHpLifestealPct) agg.lowHpLifestealPct += m.lowHpLifestealPct * k;
+      if (m.lowHpRegenPct) {
+        agg.lowHpRegenPct += m.lowHpRegenPct * k;
+        agg.lowHpRegenAt = Math.max(agg.lowHpRegenAt, Number(m.lowHpRegenAt) || Number(m.lowHpAt) || 0.5);
+      }
+      if (m.lowHpPowerMul || m.lowHpAgilityMul || m.lowHpSpeedMul) {
+        if (m.lowHpPowerMul) agg.lowHpPowerMul += m.lowHpPowerMul * k;
+        if (m.lowHpAgilityMul) agg.lowHpAgilityMul += m.lowHpAgilityMul * k;
+        if (m.lowHpSpeedMul) agg.lowHpSpeedMul += m.lowHpSpeedMul * k;
+        agg.lowHpAt = Math.max(agg.lowHpAt, Number(m.lowHpAt) || 0.35);
+      }
+      if (m.mustHitFirst) agg.mustHitFirst = 1;
+      if (m.firstSkillFree) agg.firstSkillFree = 1;
+
+      if (m.deathSave) agg.deathSaves.push({ name: buff.name });
+      if (m.reviveFirstPct) {
+        agg.deathSaves.push({ healPct: Math.min(0.9, m.reviveFirstPct * g), name: buff.name });
+      }
+
+      if (m.layerFirstHealPct && run.idx === 0) agg.startHealPct += m.layerFirstHealPct * k;
+
+      if (m.weaponFreeUses) agg.weaponFreeUses = Math.max(agg.weaponFreeUses, Math.floor(m.weaponFreeUses));
+      if (m.weaponBoostUses) {
+        agg.weaponBoostUses = Math.max(agg.weaponBoostUses, Math.floor(m.weaponBoostUses));
+        if (m.weaponBoostPowerMul) agg.weaponBoostPowerMul += m.weaponBoostPowerMul * k;
+        if (m.weaponBoostMustHit) agg.weaponBoostMustHit = 1;
+        if (m.weaponBoostReflectImmune) agg.weaponBoostReflectImmune = 1;
+        agg.weaponBoostFatigueMul += Number(m.weaponBoostFatigueMul || 0) * k;
+      }
+      if (m.lowHpFinalMul) { agg.lowHpFinalMul += m.lowHpFinalMul * k; agg.lowHpAt = Math.max(agg.lowHpAt, Number(m.lowHpAt) || 0.5); }
+      if (m.revivePct) {
+
+        const em = rowEnchMulOf(row);
+        agg.revivePct = Math.max(agg.revivePct || 0, Math.min(0.9, m.revivePct * buffEffectMulOf(row, g)));
+        agg.reviveStatMul = Math.max(agg.reviveStatMul || 0, (Number(m.reviveStatMul) || 0) * em);
+        agg.reviveMax = Math.max(agg.reviveMax || 0, Math.max(1, Math.floor(stacks)));
+      }
+      if (foeCtx.hero && m.dmgMulType) dmgMulById.set(buff.id, (dmgMulById.get(buff.id) || 0) + m.dmgMulType * k);
+      if (foeCtx.poolNpc && m.dmgMulMech) dmgMulById.set(buff.id, (dmgMulById.get(buff.id) || 0) + m.dmgMulMech * k);
+      if (foeCtx.elite && m.dmgMulElite) dmgMulById.set(buff.id, (dmgMulById.get(buff.id) || 0) + m.dmgMulElite * k);
+    });
+
+    for (const v of dmgMulById.values()) agg.dmgMul *= 1 + v;
+    for (const [k, field] of [['power', 'powerMul'], ['agility', 'agilityMul'], ['speed', 'speedMul']]) {
+      const v = fragileBonus(run, k).value * g;
+      if (v) agg[field] += v;
+    }
+    if (run.killPower) agg.powerMul += run.killPower;
+    // killMaxHp 是「击杀成长·生命上限」的历史字段，现已没有任何地方写它
+    if (run.bonusPower) agg.powerMul += run.bonusPower;
+    const c09 = (run.permanent || []).find((row) => row && row.id === 'C09');
+    if (c09 && run.layer % 5 === 0) {
+      // 不能只在悬停里写 ×1.5）；与增幅水晶的全局倍率加算。
+      const boost = (D().BUFF_BY_ID.C09.mods.x10Boost || 0.30) * buffEffectMulOf(c09, g);
+      agg.powerMul += boost; agg.maxHpMul += boost;
+    }
+    // 闪避类藏品（C22 闪避精通 / G03 凌波微步 / T02 烟幕）可以靠多栏叠出很高的
+    // 同一个上限，避免面板出现 +100% 以上的假数字，也避免未来有人把终限改掉后
+    agg.dodgeBonus = Math.max(0, Math.min(dodgeCapPct(), Number(agg.dodgeBonus) || 0));
+    // 勇者事件「接下来 N 场每回合回复」：与常驻 regenPct 同一条结算路径。
+    agg.regenPct += eventRegenPct(run);
+    return agg;
+  }
+
+  function buffEffectLines(run, foeCtx) {
+    if (!run) return [];
+    const a = aggregate(run, foeCtx || {});
+    const pct = (v) => (v >= 0 ? '+' : '') + (Math.round(v * 1000) / 10) + '%';
+    const num = (v) => (v >= 0 ? '+' : '') + (Math.round(v * 10) / 10);
+    const lines = [];
+    if (a.powerMul) lines.push(['攻击', pct(a.powerMul)]);
+    if (a.agilityMul) lines.push(['敏捷', pct(a.agilityMul)]);
+    if (a.speedMul) lines.push(['速度', pct(a.speedMul)]);
+    // 永久类的生命上限加成不进聚合乘区（拿到时就折算进 run.hpBonus，卖掉也不回落），
+    // 所以这里要把两条并起来算，否则「磐石之躯 +20%」在报告里会整条消失。
+    const hpTotal = (a.maxHpMul || 0) + (run.hpBonus || 0) + winMaxHpOf(run);
+    if (hpTotal) {
+      lines.push(['生命上限', pct(hpTotal) +
+        (run.hpBonus ? '（含已冻结 ' + pct(run.hpBonus) + '）' : '') +
+        (winMaxHpOf(run) ? '（含成长 ' + pct(winMaxHpOf(run)) + '）' : '')]);
+    }
+
+    if (a.critBonus) lines.push(['暴击率', num(a.critBonus) + '%']);
+    if (a.critDmgBonus) lines.push(['暴击伤害', pct(a.critDmgBonus)]);
+    if (a.dodgeBonus) lines.push(['闪避', num(a.dodgeBonus) + '%']);
+    if (a.takenMul) lines.push(['受到伤害', pct(a.takenMul)]);
+    if (a.regenPct) lines.push(['每回合回血', pct(a.regenPct) + ' 最大生命']);
+    if (a.lifestealPct) lines.push(['攻击吸血', pct(a.lifestealPct)]);
+    if (a.thornsPct) lines.push(['荆棘反伤', pct(a.thornsPct)]);
+    if (a.shellPct) lines.push(['护盾', pct(a.shellPct)]);
+    // 「开战回血」= 补给 N08 与战斗续航 C16·C17 共用的那一条：每场战斗第一回合
+    // 按本场真实上限（含空血上限）回复，所以这里只报比例，不报「按上一场上限」的绝对值。
+    if (a.startHealPct) lines.push(['开战回血', pct(a.startHealPct) + ' 最大生命']);
+    if (a.reflectImmune) lines.push(['反噬豁免', '免疫一切反伤']);
+    { const wt = winTakenMulOf(run); if (wt > 0) lines.push(['减伤成长（每胜利 −1%）', pct(wt)]); }
+    if (a.openStrikePct) lines.push(['开局打击', pct(a.openStrikePct) + ' 敌最大生命']);
+    if (a.startStatFlat) lines.push(['战意沸腾', '力/敏/速 +' + Math.round(a.startStatFlat)]);
+    if (a.startMaxHpFlat) lines.push(['战意沸腾', '生命上限 +' + Math.round(a.startMaxHpFlat)]);
+    if (a.enemyHpDrainPct) lines.push(['血蚀印记', '每回合抽 ' + pct(Math.min(1, a.enemyHpDrainPct)) + ' 当前生命']);
+    if (a.openKill) lines.push(['假如我直接赢', '开战即让敌方生命归零（本场直接判胜）']);
+    if (a.enemyPowerDown) lines.push(['敌人攻击', pct(-a.enemyPowerDown)]);
+    // 空血上限是乘法叠加的，清单里显示合并后的真实比例：
+    // 空的部分 / 最终上限，这样玩家看到的数字与战斗里的实际占比一致。
+    if (a.emptyMaxHpMul) lines.push(['空生命上限（不回血）', pct(a.emptyMaxHpMul / (1 + a.emptyMaxHpMul))]);
+
+    const lowGate = '低血（≤' + Math.round(Math.max(a.lowHpAt, a.lowHpRegenAt) * 100) + '%）';
+
+    if (a.lowHpFinalMul) lines.push([lowGate + '最终伤害', '×' + (1 + a.lowHpFinalMul).toFixed(2)]);
+    if (a.lowHpPowerMul) lines.push([lowGate + '攻击', pct(a.lowHpPowerMul)]);
+    if (a.lowHpAgilityMul) lines.push([lowGate + '最终敏捷', '×' + (1 + a.lowHpAgilityMul).toFixed(2) + '（终乘）']);
+    if (a.lowHpSpeedMul) lines.push([lowGate + '最终速度', '×' + (1 + a.lowHpSpeedMul).toFixed(2) + '（终乘）']);
+    if (a.lowHpTakenMul) lines.push([lowGate + '减伤', pct(-a.lowHpTakenMul)]);
+    if (a.lowHpLifestealPct) lines.push([lowGate + '吸血', pct(a.lowHpLifestealPct)]);
+    if (a.lowHpRegenPct) lines.push(['低血（≤' + Math.round(a.lowHpRegenAt * 100) + '%）每回合回血',
+      pct(a.lowHpRegenPct) + '，最多回到 ' + Math.round(a.lowHpRegenAt * 100) + '%']);
+    if (a.dmgMul && a.dmgMul !== 1) lines.push(['对本场敌人伤害', pct(a.dmgMul - 1)]);
+    if (a.revivePct) {
+      const rev = reviveInfoOf(run);
+      const perLayer = rev ? rev.perLayer : Math.max(1, Math.floor(a.reviveMax || 1));
+      const usedNow = rev ? rev.used : 0;
+      const leftNow = rev ? rev.left : perLayer;
+      lines.push(['复活（每层 ' + perLayer + ' 次）', pct(a.revivePct) + ' 生命' +
+        (a.reviveStatMul ? '，复活后本场力/敏/速 +' + pct(a.reviveStatMul) : '') +
+        (usedNow > 0 ? '（本层已用 ' + usedNow + '/' + perLayer + '，剩 ' + leftNow + ' 次）' : '')]);
+    }
+
+    { const cn = fragileCoinBonus(run); if (cn > 0) lines.push(['试炼币获取（每场胜利）', pct(cn)]); }
+    if (a.deathSaves && a.deathSaves.length) {
+      const named = a.deathSaves.filter((s) => s.name).map((s) => s.name);
+      const label = named.length ? named.join('/') : '免死';
+      lines.push([label, a.deathSaves.length + ' 次' +
+        (a.deathSaves.some((s) => s.healPct) ? '（按比例复活）' : '（保留 1 血）')]);
+    }
+    if (a.weaponFreeUses) lines.push(['前 ' + a.weaponFreeUses + ' 次使用武器', '不消耗回合']);
+    if (a.weaponBoostUses) {
+      lines.push(['前 ' + a.weaponBoostUses + ' 次使用武器',
+        pct(a.weaponBoostPowerMul) + (a.weaponBoostMustHit ? '、必中' : '') +
+        (a.weaponBoostReflectImmune ? '、免疫反伤' : '') +
+        (a.weaponBoostFatigueMul ? '；之后攻击 ' + pct(-a.weaponBoostFatigueMul) : '')]);
+    }
+    if (a.mustHitFirst) lines.push(['必中', '首次攻击']);
+    if (a.mustHitAll) lines.push(['必中', '全部攻击']);
+    if (a.firstDodge) lines.push(['首次受击', '必定闪避' + (a.firstDodgeFreeTurn ? ' · 我方立刻行动一次' : '')]);
+    if (a.firstHitZero) lines.push(['首次受击', '伤害归零' + (a.firstHitZeroFreeTurn ? ' · 我方立刻行动一次' : '')]);
+    if (a.firstSkillFree) lines.push(['首技能', '不消耗回合']);
+    if (run.winStatPower || run.winStatAgility || run.winStatSpeed) {
+      lines.push(['登顶成长（第 10 层起每胜）', '力 +' + Math.round(Number(run.winStatPower) || 0) +
+        '、敏 +' + Math.round(Number(run.winStatAgility) || 0) + '、速 +' + Math.round(Number(run.winStatSpeed) || 0)]);
+    }
+
+    if (run.killPower) lines.push(['击杀成长（攻击）', pct(run.killPower)]);
+    if (run.bonusPower) lines.push(['加成累积（攻击）', pct(run.bonusPower)]);
+    for (const [k, name] of [['power', '攻击'], ['agility', '敏捷'], ['speed', '速度']]) {
+      const fb = fragileBonus(run, k);
+      if (fb.value) lines.push(['烙印·' + name + (fb.burned ? '（已损毁·永久保留）' : '（存在）'), pct(fb.value)]);
+    }
+    if (run.spendGain && (run.spendGain.power || run.spendGain.agility || run.spendGain.speed || run.spendGain.hp)) {
+      const g = run.spendGain;
+      lines.push(['挥金如土', '攻击 +' + g.power + ' / 敏捷 +' + g.agility + ' / 速度 +' + g.speed + ' / 生命 +' + g.hp]);
+    }
+    if (run.enemyMaxHpDown) lines.push(['敌人生命上限（本局）', pct(-run.enemyMaxHpDown)]);
+    if (run.shopDiscount) lines.push(['下一家商店', shopDiscountLabel(run.shopDiscountPct || 0.5)]);
+
+    if (stacksOf(run, 'C09') && run.layer % 5 === 0) lines.push(['逢五强化（本层）', '已生效']);
+    return lines;
+  }
+
+  function shopDiscountLabel(pct) {
+    const v = Math.max(0, Number(pct) || 0);
+    const zhe = Math.round((1 - v) * 100) / 10;
+    return (Number.isInteger(zhe) ? zhe : zhe.toFixed(1)) + ' 折';
+  }
+
+  function permSlots(run) { return (D().PERMANENT_SLOTS || 5) + Math.max(0, Number(run && run.permSlots) || 0); }
+
+  // 下一场把它放进「非战斗期间算出的上限」，所以进场血量不会高于局外上限。
+  // 参考上限：战斗中用本场实际 maxHp；换层等「还没有下一场」的时机用上一场记下的
+  // run.lastMaxHp（就是玩家看到的那条血上限）。
+  function hpAbsOf(run, fallbackMaxHp) {
+    if (!run) return Math.max(1, Math.round(Number(fallbackMaxHp) || 1));
+    const v = Number(run.hpAbs);
+    if (Number.isFinite(v) && v > 0) return Math.max(1, Math.round(v));
+    const ref = Math.max(1, Math.round(Number(run.refMaxHp) || Number(run.lastMaxHp) || Number(fallbackMaxHp) || 0));
+    return Math.max(1, Math.round(ref * clamp01(run.carry == null ? 1 : run.carry)));
+  }
+
+  // 治疗加成只作用于技能与持续治疗，层间回复和药丸等规则回血另算。
+  function healBonusMul(run) {
+    const saved = run && run.mode === 'endless' && run.mirrorSnapshot && run.mirrorSnapshot.combat;
+    const inherited = saved && Number.isFinite(Number(saved.healMul)) ? Number(saved.healMul) - 1 : 0;
+    return Math.round(Math.max(0, 1 + fragileHealBonus(run) + inherited) * 10000) / 10000;
+  }
+
+  // 非战斗期间按「最大生命的百分比」回血：换算成绝对值后累加（自动受上限约束）。
+  function healAbs(run, pct, refMaxHp) {
+    const p = Math.max(0, Number(pct) || 0);
+    if (!p) return 0;
+    const ref = Math.max(1, Math.round(Number(refMaxHp) || Number(run && run.refMaxHp) || Number(run && run.lastMaxHp) || 0));
+    const gain = Math.max(1, Math.round(ref * p));
+    run.hpAbs = hpAbsOf(run) + gain;
+    return gain;
+  }
+
+  function occupiesPermSlot(buff) {
+    if (!buff || buff.kind !== 'permanent') return false;
+    const m = buff.mods || {};
+    if (m.pickWeaponPct || m.pickSkillPct || m.pickPermanentFree || m.pickPermanentMul || m.pickBrandBreak || m.pickLimitedUses || m.permSlot) return false;
+    return true;
+  }
+
+  function winTakenMulOf(run) {
+    if (!run) return 0;
+    const c48 = stacksOf(run, 'C48');
+    if (!c48) return 0;
+    const cap = (Number(D().BUFF_BY_ID.C48.mods.winTakenMulCap) || 0.25) * c48;
+    return Math.min(cap, Math.max(0, Number(run.winTakenMul) || 0));
+  }
+
+  // 上限按每一栏算：层数 ×（增幅水晶 + 本条水晶铭文，加算）。
+  function winMaxHpOf(run) {
+    if (!run) return 0;
+    const g = globalMul(run);
+    let cap = 0;
+    for (const row of (run.permanent || [])) {
+      if (!row || row.id !== 'C07') continue;
+      const st = Math.max(1, Math.floor(Number(row.stacks) || 1));
+      cap += (D().BUFF_BY_ID.C07.mods.winMaxHpCap || 0.30) * st * buffEffectMulOf(row, g);
+    }
+    return Math.min(cap, Math.max(0, Number(run.winMaxHp) || 0));
+  }
+
+  function bumpInstant(run, id) {
+    if (!run || !id) return;
+    run.instantIds = Array.isArray(run.instantIds) ? run.instantIds : [];
+    const row = run.instantIds.find((x) => x && x.id === id);
+    if (row) row.count = Math.max(1, Math.floor(Number(row.count) || 1)) + 1;
+    else run.instantIds.push({ id: id, count: 1 });
+  }
+
+  function buffCountOf(run, id) {
+    if (!run) return 0;
+    let n = 0;
+    for (const row of run.permanent || []) if (row && row.id === id) n += Math.max(1, Math.floor(Number(row.stacks) || 1));
+    for (const row of run.limited || []) if (row && row.id === id) n += Math.max(1, Math.floor(Number(row.stacks) || 1));
+    return n;
+  }
+
+  // 已破碎的烙印仍算获得过，防止叠层上限和重复降权回退。
+
+  function pickGotOf(run, id) {
+    const t = run && run.pickGot;
+    return Math.max(0, Math.floor(Number(t && t[id]) || 0));
+  }
+
+  function notePickGot(run, id) {
+    if (!run || !id) return 0;
+    const n = pickGotOf(run, id) + 1;
+    run.pickGot = Object.assign({}, run.pickGot || {}, { [id]: n });
+    return n;
+  }
+
+  function fragileGotOf(run, id) {
+    const t = run && run.fragileGot;
+    return Math.max(0, Math.floor(Number(t && t[id]) || 0));
+  }
+
+  function obtainedCountOf(run, id) {
+    return Math.max(buffCountOf(run, id), fragileGotOf(run, id), pickGotOf(run, id));
+  }
+
+  function permUsed(run) {
+    const list = (run && run.permanent) || [];
+
+    let used = 0;
+    for (const row of list) {
+      const def = D().BUFF_BY_ID[row && row.id];
+      if (def && D().hasTag(def, 'story')) continue;
+      if (!rowFreeOf(row)) used++;
+    }
+    return Math.max(0, used);
+  }
+
+  function repairPermanentSlots(run, list) {
+    const cap = permSlots(run);
+    const used = permUsed(run);
+    if (used > cap && typeof console !== 'undefined' && console.warn) {
+      console.warn('[tower] 永久增益占用槽位超过上限：' + used + '/' + cap +
+        '（列表 ' + list.length + ' 项，含免占位 ' + (list.length - used) + ' 项）—— 保留不丢弃，请检查 addBuff 的满格判定');
+    }
+    return list;
+  }
+
+  function currentMaxHp(run) {
+    const base = Number(run && run.baseMaxHp) || 0;
+    if (!(base > 0)) return 0;
+    const stickyHp = Math.max(0, Number(run.hpBonus) || 0);
+    const winMaxHp = winMaxHpOf(run);
+    const flat = Math.max(0, Number(run.winHpFlat) || 0) +
+      (run.spendGain ? Math.max(0, Number(run.spendGain.hp) || 0) : 0);
+    const mirrored = mirrorStatValue(run, 'maxHp', base);
+    return Math.max(1, Math.round(mirrored * (1 + stickyHp + winMaxHp)) + flat);
+  }
+
+  function currentHp(run) {
+    // 战斗中按本场临时上限裁剪。战斗结束后由 reportBattle 按局外上限裁剪。
+    const longCap = currentMaxHp(run);
+    const battleCap = Math.max(0, Math.round(Number(run && run.lastMaxHp) || 0));
+    const live = !!(run && run.attempt);
+    const cap = live && battleCap > 0 ? battleCap : (longCap > 0 ? longCap : battleCap);
+    const hp = hpAbsOf(run, cap);
+    // 同步全局计数器：局外上限如果比计数器低（卖掉/失去永久上限增益、
+    // 否则局外显示虽然按上限裁过，计数器里却还留着「多出来的血」，
+    // 下次上限一变高它又会冒出来。
+    if (cap > 0 && Number(run.hpAbs) > cap) run.hpAbs = cap;
+    return { hp: cap > 0 ? Math.min(hp, cap) : hp, maxHp: cap };
+  }
+
+  // 本局结算账本随 run 保存，也随已有战前快照一起回滚；不从余额倒算收入。
+  function createRunStats(run, complete) {
+    const stats = { version: 1, id: String(run.salt || ('legacy:' + Date.now())), complete: complete === true,
+      enemiesDefeated: 0, layersCleared: 0, trialCoinsEarned: 0, mintEarned: 0,
+      buffs: {}, achievements: [], victoryLayer: 0 };
+    if (complete) return stats;
+
+    const owned = {}, logged = {};
+    const atLeast = (id, n) => {
+      if (D().BUFF_BY_ID[id]) stats.buffs[id] = Math.max(Number(stats.buffs[id]) || 0, Math.max(0, Number(n) || 0));
+    };
+    for (const row of (run.permanent || []).concat(run.limited || [], run.buffs || [])) {
+      if (row && D().BUFF_BY_ID[row.id]) owned[row.id] = (owned[row.id] || 0) + Math.max(1, Math.floor(Number(row.stacks) || 1));
+    }
+    for (const row of run.buffLog || []) {
+      if (row && ['get', 'stack', 'instant'].includes(row.event)) logged[row.id] = (logged[row.id] || 0) + 1;
+    }
+    for (const id of Object.keys(owned)) atLeast(id, owned[id]);
+    for (const id of Object.keys(logged)) atLeast(id, logged[id]);
+    for (const row of run.instantIds || []) if (row) atLeast(row.id, row.count);
+    for (const key of ['fragileGot', 'pickGot']) {
+      for (const id of Object.keys(run[key] || {})) atLeast(id, run[key][id]);
+    }
+    for (const id of (run.permSlotIds || []).concat(run.pickBuffIds || [])) atLeast(id, 1);
+    stats.achievements = cloneRun(run.achievements || []);
+    return stats;
+  }
+
+  function ensureRunStats(run) {
+    if (!run.runStats || run.runStats.version !== 1 || !run.runStats.buffs ||
+        !Array.isArray(run.runStats.achievements)) run.runStats = createRunStats(run, false);
+    return run.runStats;
+  }
+
+  function noteRunIncome(run, currency, amount) {
+    if (!run || run.mode !== 'endless') return;
+    const n = Math.max(0, Number(amount) || 0);
+    if (!n) return;
+    const stats = ensureRunStats(run);
+    stats[currency] = Math.max(0, Number(stats[currency]) || 0) + n;
+  }
+
+  function canSettleEndlessVictory(run) {
+    run = run || endless().run;
+    if (!run || run.attempt || run.phase !== 'mirror' || Number(run.layer) % 100 !== 0 ||
+        !isX00Plan(run.plan) || Number(run.idx) < run.plan.length - 1) return false;
+    const last = run.plan[run.plan.length - 1];
+    return !!(last && last.x00 && last.audience === 'king' && run.finished &&
+      Number(run.finished.layer) === Number(run.layer) && Number(run.finished.count) === run.plan.length && run.runStats &&
+      Number(run.runStats.victoryLayer) === Number(run.layer));
+  }
+
+  function previewEndlessSummary(outcome) {
+    const run = endless().run;
+    return buildEndlessSummary(run, outcome, outcome === 'win' && canSettleEndlessVictory(run) ? 'victory' : 'abandon');
+  }
+
+  function finishEndlessSummary(out) {
+    out.summary.settled = true;
+    out.summary.endedAt = Date.now();
+    out.summary.freeDraws = out.shield ? 1 : 0;
+    // 返回给界面的对象与持久快照隔离，界面绘制不能改坏存档。
+    endless().lastSummary = cloneRun(out.summary);
+  }
+
+  // 单机版通过 >=100 层的额外奖励门槛；联机版已取消这项额外奖励。
+  function endlessBonusMinLayer() {
+    return 100;
+  }
+
+  function buildEndlessSummary(run, outcome, reason) {
+    if (!run) return null;
+    const stats = run.runStats || createRunStats(run, false), pv = previewSettleTickets(run);
+    const complete = stats.complete === true;
+    const buffs = Object.keys(stats.buffs).map((id) => {
+      const def = D().BUFF_BY_ID[id];
+      return def ? { id, name: def.name, rarity: def.rarity, kind: def.kind,
+        count: Math.max(0, Math.floor(Number(stats.buffs[id]) || 0)) } : null;
+    }).filter((b) => b && b.count > 0);
+    const metric = (key) => complete ? Math.max(0, Math.floor(Number(stats[key]) || 0)) : null;
+    return { version: 1, id: stats.id, outcome: outcome === 'win' && canSettleEndlessVictory(run) ? 'win' : 'lose',
+      reason: reason || 'abandon', settled: false, complete, ruleset: isHeroRun(run) ? 'hero' : 'default',
+      incompleteFields: complete ? [] : ['enemiesDefeated', 'layersCleared', 'trialCoinsEarned', 'mintEarned', 'buffs', 'achievements'],
+      score: Math.max(0, Math.floor(Number(run.score) || 0)), layer: pv.layer,
+      coinsSpent: run.coinsSpentComplete === true ? Math.max(0, Math.floor(Number(run.coinsSpent) || 0)) : null,
+      bestLayer: Math.max(0, Math.floor(Number(run.bestLayer) || 0)),
+      enemiesDefeated: metric('enemiesDefeated'), layersCleared: metric('layersCleared'),
+      trialCoinsEarned: metric('trialCoinsEarned'), mintEarned: metric('mintEarned'),
+      trialCoinsLeft: pv.coins, mintLeft: pv.mint, tickets: pv.total, layerTickets: pv.layerTickets,
+      bonusTickets: pv.bonusTickets,
+      mintConverted: pv.mintConverted, mintForfeited: pv.mintForfeited, mintTicketCap: pv.mintCap,
+      rawTickets: pv.rawTickets, weekTickets: pv.weekTickets, weekCap: pv.weekCap,
+      weekLeft: pv.weekLeft, ticketsCapped: pv.capped === true,
+      freeDraws: 0,
+      uiMode: S().settings && S().settings.uiMode === 'modern' ? 'modern' : 'classic',
+      buffs, buffCount: buffs.reduce((sum, b) => sum + b.count, 0),
+      achievements: cloneRun(stats.achievements) };
+  }
+
+  // 联机版：服务端结算 / 补发成功后，把「已领到」的结果补进本机保存的上局战报。
+  // 只认同一局（id 必须一致），避免把别的战报或预览改掉。
+  function updateLastSummary(id, patch) {
+    const summary = endless().lastSummary;
+    if (!summary || String(summary.id) !== String(id)) return false;
+    if (!patch || typeof patch !== 'object') return false;
+    Object.assign(summary, patch);
+    save();
+    return true;
+  }
+
+  function checkpointInfo() {
+    const run = endless().run;
+    if (!run) return null;
+    const s = D().endlessSegment(run.layer);
+    const coins = Math.max(0, Math.floor(Number(run.coins) || 0));
+    const tokens = Math.max(0, Math.floor(Number(run.retryToken) || 0));
+    if (ONLINE) {
+
+      const pv = previewSettleTickets(run);
+      const step = Math.max(1, Number(window.TowerRewards && window.TowerRewards.LAYERS_PER_TICKET) || 10);
+      return { layer: run.layer, score: run.score, coins, retryToken: tokens,
+        ticketsNow: pv.total, ticketsNowTotal: pv.total,
+        ticketsNext: Math.min(pv.rawTickets + 1, pv.weekLeft),
+        nextCheckpoint: (Math.floor(pv.bestLayer / step) + 1) * step,
+        online: true, bestLayer: pv.bestLayer, layerTickets: pv.layerTickets,
+        mintBonus: pv.bonusTickets, rawTickets: pv.rawTickets, total: pv.total,
+        capped: pv.capped, weekTickets: pv.weekTickets, weekCap: pv.weekCap, weekLeft: pv.weekLeft };
+    }
+    const now = D().endlessTickets(run.layer);
+    return { layer: run.layer, score: run.score, coins, retryToken: tokens,
+      ticketsNow: now,
+
+      ticketsNowTotal: now + tokens,
+      ticketsNext: D().endlessTickets((s + 1) * 5),
+      nextCheckpoint: (s + 1) * 5 };
+  }
+
+  function endlessInfo() {
+    const e = endless();
+
+    const victoryBonus = !ONLINE && e.run && Math.max(0, Math.floor(Number(e.run.bestLayer) || 0)) >= endlessBonusMinLayer()
+      ? Math.max(0, Math.floor(Number(D().ENDLESS_X00_BONUS_TICKETS) || 0)) : 0;
+    const onlineWeek = ONLINE ? onlineWeekState() : null;
+    const runTickets = (ONLINE && e.run) ? previewSettleTickets(e.run) : null;
+
+    const plan = describePlan(e.run);
+    const marks = e.run && e.run.lostMarks;
+    const lastMark = marks && marks[marks.length - 1];
+    const allBest = Math.max(e.best, e.heroBest);
+    const allWeekBest = Math.max(e.weekBest, e.heroWeekBest);
+    const allBestLayer = Math.max(e.bestLayer, e.heroBestLayer);
+    return { best: e.best, weekBest: e.weekBest, bestLayer: e.bestLayer, heroBest: e.heroBest, heroWeekBest: e.heroWeekBest, heroBestLayer: e.heroBestLayer,
+      allBest, allWeekBest, allBestLayer,
+      weekTickets: onlineWeek ? onlineWeek.used : 0,
+      weekCap: onlineWeek ? onlineWeek.cap : 0,
+      weekLeft: onlineWeek ? onlineWeek.left : 0,
+      lastSummary: e.lastSummary ? cloneRun(e.lastSummary) : null,
+      tickets: S().props[TICKET_PROP] || 0,
+      run: e.run ? { ruleset: isHeroRun(e.run) ? 'hero' : 'default', hero: isHeroRun(e.run) ? cloneRun(e.run.hero) : null, layer: e.run.layer, score: e.run.score, coins: e.run.coins, carry: e.run.carry,
+        // 待播剧情 id（没有就是 null）—— 界面据此决定要不要进剧情展示模式。
+        story: e.run.story || null,
+        pendingStoryId: e.run.pendingStory || null,
+        pendingStoryHold: e.run.pendingStoryHold === true,
+        lostMarkLabel: lastMark && lastMark.label || '',
+
+        lastCoinsGained: Math.max(0, Math.floor(Number(e.run.lastCoinsGained) || 0)),
+
+        lastMintGained: Math.max(0, Math.floor(Number(e.run.lastMintGained) || 0)),
+        lastCoinBreak: e.run.lastCoinBreak ? Object.assign({}, e.run.lastCoinBreak,
+          { boosts: (e.run.lastCoinBreak.boosts || []).map((b) => Object.assign({}, b)) }) : null,
+
+        coinBase: D().coinBattleBase(e.run.layer),
+        coinBand: D().coinBattleTierLabel(e.run.layer),
+        battleNo: e.run.idx + 1, battleCount: e.run.plan.length, phase: e.run.phase,
+
+        mirrorPending: mirrorPickupPending(e.run),
+        mirrorTaken: Math.floor(Number(e.run.mirrorTaken) || 0) === Math.floor(Number(e.run.layer) || 0),
+        mirrorStacks: mirrorStacks(e.run),
+        mirrorSnapshot: cleanMirrorSnapshot(e.run.mirrorSnapshot),
+      debuffs: (e.run.debuffs || []).slice(),
+        choices: e.run.choices ? e.run.choices.slice() : null,
+
+        choicesKind: e.run.choicesKind || null,
+        choiceQueue: (e.run.choiceQueue || []).map((q) => ({ choices: (q.choices || []).slice(), kind: q.kind })),
+
+        pendingRetry: e.run.pendingRetry ? Object.assign({}, e.run.pendingRetry) : null,
+
+        blade: bladeInfoOf(e.run),
+        bladeSacrificePending: e.run.bladeSacrificePending === true,
+        bladeEventPending: e.run.bladeEventPending ? Object.assign({}, e.run.bladeEventPending) : null,
+        bladePending: bladePendingOf(e.run),
+        next: plan[e.run.idx] ? Object.assign({}, plan[e.run.idx]) : null,
+        bestLayer: e.run.bestLayer, segment: D().endlessSegment(e.run.layer),
+        plan,
+
+        achievements: (e.run.achievements || []).slice(),
+        scoreLog: (e.run.scoreLog || []).slice(-12),
+        deathSaves: Math.max(0, Number(e.run.deathSaves) || 0),
+
+        mechs: [],
+        restShopUsed: !!e.run.restShopUsed,
+
+        mintShop: !!(e.run.shop && e.run.shop.mint),
+
+        shopByBuff: !!(e.run.shop && e.run.shop.byBuff),
+        shopStoryShown: !!(e.run.shop && e.run.shop.storyShown),
+        // 这家店摇到的随机商人文案（同一次相遇里必须一直用这一段，见 setShopStoryPick）。
+        shopStoryPick: (e.run.shop && e.run.shop.storyPick) || null,
+
+        hasShop: !!e.run.shop,
+
+        shopHalfPending: Math.max(0, Math.floor(Number(e.run.shopHalfPending) || 0)),
+        pendingPick: e.run.pendingPick || null,
+
+        env: (e.run.env || []).map((x) => {
+          const def = D().ENDLESS_ENV_BY_ID[x.id] || { id: x.id, name: x.id, desc: '' };
+          const values = envValues(e.run, x);
+          const t = D().envText(def, values);
+          return Object.assign({}, def, {
+            left: x.left, values: values, text: t.text,
+            rangeText: D().envRangeText(def), mech: !!def.mech,
+          });
+        }),
+        permSlots: Math.max(0, Number(e.run.permSlots) || 0),
+        slotFreeIds: (e.run.slotFreeIds || []).slice(),
+        permUsed: permUsed(e.run),
+        lastMaxHp: Math.max(0, Number(e.run.lastMaxHp) || 0),
+        lastHp: Math.max(0, Number(e.run.lastHp) || 0),
+        curMaxHp: currentMaxHp(e.run),
+        curHp: currentHp(e.run).hp,
+        hpAbs: hpAbsOf(e.run),
+        fragileBase: Object.assign({ power: 0, agility: 0, speed: 0 }, e.run.fragileBase || {}),
+        fragileBurned: Object.assign({ power: 0, agility: 0, speed: 0 }, e.run.fragileBurned || {}),
+        enemyMaxHpDown: Math.max(0, Math.min(ENEMY_MAXHP_DOWN_CAP, Number(e.run.enemyMaxHpDown) || 0)),
+        enemyPowerDown: Math.max(0, Number(e.run.enemyPowerDown) || 0),
+        shopSpend: Math.max(0, Number(e.run.shopSpend) || 0),
+        spendGain: Object.assign({ power: 0, agility: 0, speed: 0, hp: 0 }, e.run.spendGain || {}),
+        permCap: permSlots(e.run),
+        finished: e.run.finished || null,
+        victoryReady: canSettleEndlessVictory(e.run),
+        // 联机奖励受服务端累计额度限制，retryToken 沿用旧档字段名。
+        retryToken: Math.max(0, Math.floor(Number(e.run.retryToken) || 0)),
+        ticketsIfSettle: ONLINE ? runTickets.total : (D().endlessTickets(e.run.layer) + victoryBonus),
+        ticketsOnExit: ONLINE ? runTickets.total : (D().endlessTickets(e.run.layer) + victoryBonus
+          + Math.max(0, Math.floor(Number(e.run.retryToken) || 0))),
+        ticketsRaw: ONLINE ? runTickets.rawTickets : 0,
+        ticketsCapped: ONLINE ? runTickets.capped === true : false,
+        layerTickets: ONLINE ? runTickets.layerTickets : D().endlessTickets(e.run.layer),
+        mintBonusTickets: ONLINE ? runTickets.bonusTickets : 0,
+
+        scale: D().endlessScaleParts(e.run.layer),
+        shopSlots: D().endlessShopSlots(e.run.layer),
+        choiceCut: D().choiceCut(e.run.layer),
+        choicesPerBattle: choiceSlotsOf(e.run),
+        noShop: !!D().layerNoShop(e.run.layer) } : null };
+  }
+
+  function regionOf(entry) {
+    if (entry.kind === 'campaign') {
+      const b = D().CAMPAIGN_BOSS_BY_ID[entry.id];
+      return b && b.region != null ? b.region : 0;
+    }
+    if (entry.kind === 'squirrel' || entry.kind === 'trial' || entry.kind === 'warlord') {
+      const sq = entry.kind === 'warlord' ? D().warlordFor(entry._layer, entry._salt)
+        : entry.kind === 'trial' ? D().TRIAL_BY_ID[entry.id] : D().SQUIRREL_BY_ID[entry.id];
+      return sq && sq.region != null ? sq.region : 0;
+    }
+
+    if (entry.kind === 'patrol') return HERO_REGION[D().heroOrder(entry._layer || 1, entry._salt || 0)[0]] != null
+      ? HERO_REGION[D().heroOrder(entry._layer || 1, entry._salt || 0)[0]] : 0;
+    const anim = entry.kind === 'hero' ? entry.anim : D().NPC_BY_ID[entry.id].anim;
+    return HERO_REGION[anim] != null ? HERO_REGION[anim] : 0;
   }
 
   function heroOwned(run) {
@@ -2002,6 +2083,7 @@
     }
     return out;
   }
+
   function heroTraining(run, attempts, guaranteed) {
     const pool = heroOwned(run).filter(it => it.level < 15 && !(it.kind === 'skill' && [6, 13].includes(it.id)));
     if (!pool.length) return { ok: false, msg: '所有可升级武技均已满级。' };
@@ -2024,6 +2106,7 @@
     return { ok: true, results, msg: results.map(it => it.label).join(' '),
       label: results.map(it => it.label).join(' ') };
   }
+
   function noteHero(run, text) {
     run.hero.log = (run.hero.log || []).concat([String(text)]).slice(-20);
     run.baseMaxHp = heroBaseHp(run);
@@ -2053,11 +2136,151 @@
     return Object.assign({}, out, { cost: freeCoinSpend() ? 0 : 1, left: run.retryToken });
   }
 
+  function setHeroAppearance(appearance) {
+    const e = endless();
+    if (!isHeroRun(e.run)) return { ok: false, msg: '当前不是勇者模式。' };
+    const clean = TowerHero.normalize(Object.assign({}, e.run.hero, { appearance: appearance }));
+    if (!clean) return { ok: false, msg: '外观数据无效。' };
+    e.run.hero.appearance = clean.appearance;
+    save();
+    return { ok: true, appearance: clean.appearance.map((g) => Object.assign({}, g)) };
+  }
+
+  // 勇者专属即时货品的落地。`opts.heroChoice` 是界面在购买前收集的自选目标：
+  // 旧调用（调试 / 无界面）不传 choice 时仍退回随机目标，保证 API 不空转。
+  function applyHeroGoods(run, buff, opts) {
+    if (!isHeroRun(run)) return { ok: false, msg: '仅勇者模式可使用。' };
+    const m = buff.mods || {}, choice = (opts && opts.heroChoice) || {};
+    let out;
+    if (m.heroTraining) out = heroTraining(run, m.heroTraining || 1, false);
+    else if (m.heroLevelUp) {
+      const levels = Math.max(1, Math.min(15, Math.floor(Number(m.heroLevelUp) || 5)));
+      const pool = heroOwned(run).filter(it => it.level < 15 && !(it.kind === 'skill' && [6, 13].includes(it.id)));
+      const chosen = choice.ref && pool.find(it => it.ref === String(choice.ref));
+      if (chosen) out = TowerHero.addLevels(run.hero, chosen.ref, levels);
+      else if (pool.length) out = TowerHero.addLevels(run.hero, pool[Math.floor(Math.random() * pool.length)].ref, levels);
+      else out = { ok: false, msg: '没有可升级的武技。' };
+    } else if (m.heroGuaranteed) out = heroTraining(run, 1, true);
+    else if (m.heroSecret) out = TowerHero.learn(run.hero, { special: true, level: 5, uncapped: true });
+    else if (m.heroReplace) {
+      const pool = heroOwned(run);
+      const forget = choice.forgetRef && pool.find(it => it.ref === String(choice.forgetRef));
+      if (forget) {
+        out = choice.learnRef ? TowerHero.replace(run.hero, forget.ref, { learnRef: choice.learnRef })
+          : TowerHero.replace(run.hero, forget.ref);
+      } else if (pool.length) {
+        out = TowerHero.replace(run.hero, pool[Math.floor(Math.random() * pool.length)].ref);
+      } else out = { ok: false, msg: '没有可替换的武技。' };
+    } else return { ok: false, msg: '这份勇者物品不能直接使用。' };
+    if (out.ok) noteHero(run, buff.name + '：' + out.msg);
+    return out;
+  }
+
+  // 首次自然刷出的铸币商店可被勇者授业替换。返回 true 时不得再次开店。
+  function heroMentorReplacesMint(run, layer) {
+    if (!isHeroRun(run) || !run.hero) return false;
+    const seen = run.hero.events || {};
+    if (run.heroMentorMintDone === true || seen.mentor) return false;
+    run.heroMentorMintDone = true;
+    run.heroMentorPending = true;
+
+    run.mintGroup = D().mintGroupOf(layer);
+    return true;
+  }
+
+  function heroEventFor(run) {
+    if (!isHeroRun(run) || run.attempt) return null;
+    const h = run.hero, seen = h.events || {}, wins = Number(h.wins) || 0;
+    const scene = (id, title, lines, choices) => seen[id] ? null : { id, title,
+      lines: lines.slice(), text: lines.join(''),
+      choices: choices.map(c => ({ id: id + ':' + c[0], label: c[1], desc: c[2], effect: c[0] })) };
+
+    if (run.heroMentorPending === true) {
+      const event = scene('mentor', '阶前的盲眼师',
+        ['石阶尽头坐着一位蒙眼老人，膝上横着三枚磨钝的棋子。',
+         '他不看你的脸，只把棋子排成三条路。',
+         '「勇者，旧路走深，还是把新路带上塔？」'],
+        [['training', '复盘旧招', '随机升级4次武技；每次从可升级武技中随机。'],
+          ['learn', '记下陌生一招', '随机学会一个5级武技；遵守普通24项上限。']]);
+      if (event) return event;
+    }
+    if (wins >= 25) {
+      const event = scene('campfire', '倒燃的营火',
+        ['石阶中央有一堆倒着燃烧的营火：火苗向下，灰烬向上。',
+         '火边的砖上刻着一行被烟熏黑的小字：',
+         '「勇者不是不会倒下，是倒下后还记得自己为什么站起来。」',
+         '你把手伸进火里，影子却没有跟着动。'],
+        [['regen5', '借火重整气息', '接下来10次战斗，每回合开始回复5%生命上限。'],
+          ['mint', '带走火中的铸币', '获得1枚铸币。']]);
+      if (event) return event;
+    }
+    if (run.layer >= 41) {
+      const event = scene('reflection', '巡镜者',
+        ['一具与你等高的镜甲挡在阶前。',
+         '它没有脸，胸口却映着你的每一次胜利。',
+         '镜甲抬起手，先你一步摆出了你惯用的起手式。',
+         '「我记住的不是你的招式，是你以为自己不会输的那一瞬。」'],
+        [['coins', '记住破绽，暂避其锋', '获得180试炼币；用运营迎接下一次照影。']]);
+      if (event) return event;
+    }
+    if (run.layer >= 80) {
+      const event = scene('last-lesson', '钟声之前',
+        ['第80层的钟声第一次传到脚边。',
+         '老武师留下的最后一页没有招式，只有一行被水浸开的墨：',
+         '「你无需掌握世间一切，也能决定自己如何挥剑。」',
+         '钟声第二次响起时，你听见自己的呼吸与它重叠。'],
+        [['maximize', '把这一式练到极处', '自选一个武技，直接升到真5满级。'],
+          ['coins', '为最后的补给留余地', '获得300试炼币。']]);
+      if (event) return event;
+    }
+    if (run.layer > 100) return scene('cycle-' + Math.floor((run.layer - 1) / 100), '镜外的新雪',
+      ['你发现自己已经能听见镜外落雪的声音。',
+       '旧日补给不再相随，可剑上的裂痕记得每一次巡逻。',
+       '重新收集，重新选择——登塔的不是旧日的你，而是仍愿出发的勇者。'],
+      [['regen10', '以新一轮旅途为名', '接下来10次战斗，每回合开始回复10%生命上限。']]);
+    return null;
+  }
+
+  function resolveHeroEvent(choiceId, opts) {
+    const run = endless().run, event = heroEventFor(run), choiceOpts = opts || {};
+    const choice = event && event.choices.find(c => c.id === choiceId);
+    if (!choice) return { ok: false, msg: '这个勇者事件已结束或选项已失效。' };
+    let out = { ok: true, msg: '你记住了这一段旅途。' };
+    if (choice.effect === 'sword') {
+      const row = grantBlade(run);
+      out.msg = row ? '获得「渴血之剑」：已放入限次增益，第一次巡视胜利的固定奖励。' : '你已持有渴血之剑。';
+    } else if (choice.effect === 'coins') {
+      const amount = event.id === 'last-lesson' ? 300 : 180;
+      run.coins += amount; noteRunIncome(run, 'trialCoinsEarned', amount); out.msg = '获得' + amount + '试炼币。';
+    } else if (choice.effect === 'mint') {
+      run.retryToken += 1; noteRunIncome(run, 'mintEarned', 1); out.msg = '获得1枚铸币。';
+    } else if (choice.effect === 'regen5' || choice.effect === 'regen10') {
+      const pct = choice.effect === 'regen10' ? 0.10 : 0.05;
+      grantEventRegen(run, event.id, pct, 10);
+      out.msg = '接下来10次战斗，每回合开始回复' + Math.round(pct * 100) + '%生命上限。';
+    } else if (choice.effect === 'maximize') {
+      const pool = heroOwned(run).filter(it => it.level < 15 && !(it.kind === 'skill' && [6, 13].includes(it.id)));
+      const want = choiceOpts.heroChoice && choiceOpts.heroChoice.ref;
+      const chosen = want && pool.find(it => it.ref === String(want));
+      const target = chosen || pool[Math.floor(Math.random() * pool.length)];
+      out = target ? TowerHero.maxOut(run.hero, target.ref) : { ok: false, msg: '没有可升级的武技。' };
+    } else if (choice.effect === 'heal') { healAbs(run, 0.5, currentMaxHp(run)); out.msg = '已回复50%生命上限。'; }
+    else if (choice.effect === 'training') {
+      out = event.id === 'mentor' ? heroTrainingSpread(run, 4) : heroTraining(run, 1, true);
+    }
+    else if (choice.effect === 'learn') out = TowerHero.learn(run.hero);
+    if (event.id === 'mentor') { run.heroMentorPending = false; run.heroMentorMintDone = true; }
+    run.hero.events = Object.assign({}, run.hero.events, { [event.id]: true });
+    noteHero(run, event.title + '：' + out.msg); save();
+    return Object.assign({}, out, { ok: true, eventId: event.id });
+  }
+
   function bladeRowOf(runArg) {
     const run = runArg || endless().run;
     if (!run) return null;
     return (run.limited || []).find((row) => row && D().isBladeId(row.id)) || null;
   }
+
   // 界面 / 状态机共用的剑信息快照。
   function bladeInfoOf(runArg) {
     const run = runArg || endless().run;
@@ -2091,6 +2314,7 @@
       powerCut: powerCut, hpCut: hpCut,
     };
   }
+
   // 兼容旧界面 / 旧回归的出口：返回剑的层数与对镜之魔王的削减幅度。
   function heroBladeOf(run) {
     return bladeInfoOf(run);
@@ -2204,68 +2428,6 @@
     return bladeInfoOf(run);
   }
 
-  function bladeSacrificeCandidates(runArg) {
-    const run = runArg || endless().run;
-    if (!run || !bladeRowOf(run)) return { ok: false, list: [], msg: '当前没有渴血之剑。' };
-    const cfg = D().BLADE;
-    const list = [];
-    for (const row of (run.limited || [])) {
-      if (!row || D().isBladeId(row.id)) continue;
-      const def = D().BUFF_BY_ID[row.id];
-      if (!def || def.kind !== 'limited') continue;
-      if (Number(def.rarity) < cfg.sacrificeRarity) continue;
-      if (D().hasTag(def, 'story') || D().hasTag(def, 'hidden')) continue;
-      // 易碎烙印（C49/C53…）的「层数」与损毁明细是另一套账，不能当作普通限次件拆一层。
-      if (def.mods && def.mods.fragileBreakPct) continue;
-      if (!(Number(row.uses) > 0)) continue;
-      list.push({
-        ref: 'l:' + row.uid, uid: row.uid, id: def.id, name: def.name, rarity: def.rarity,
-        kind: 'limited', stacks: Math.max(1, Math.floor(Number(row.stacks) || 1)),
-        uses: Math.max(0, Math.floor(Number(row.uses) || 0)), inscription: null,
-        meta: '限次 · 剩余 ' + Math.max(0, Math.floor(Number(row.uses) || 0)) + ' 场' +
-          (Math.max(1, Math.floor(Number(row.stacks) || 1)) > 1 ? ' · ×' + Math.max(1, Math.floor(Number(row.stacks) || 1)) + ' 层' : ''),
-      });
-    }
-    for (const row of (run.permanent || [])) {
-      if (!row) continue;
-      const def = D().BUFF_BY_ID[row.id];
-      if (!def || D().hasTag(def, 'hidden') || D().hasTag(def, 'story')) continue;
-      const crystal = rowEnchMulOf(row) > 1;
-      const free = rowFreeOf(row);
-
-      const inscription = crystal ? 'C60' : (free ? 'C37' : null);
-      const stacks = Math.max(1, Math.floor(Number(row.stacks) || 1));
-      list.push({
-        ref: 'p:' + row.uid, uid: row.uid, id: def.id, name: def.name, rarity: def.rarity,
-        kind: 'permanent', stacks: stacks, uses: null, inscription: inscription,
-        meta: inscription
-          ? (inscription === 'C60' ? '消耗水晶铭文 · 增益保留' : '消耗虚空铭文 · 增益保留')
-          : ('永久' + (stacks > 1 ? ' · ×' + stacks + ' 层（消耗 1 层）' : '')),
-      });
-    }
-
-    list.sort((a, b) => (a.kind === b.kind ? (b.rarity - a.rarity) : (a.kind === 'limited' ? -1 : 1)));
-    /* 勇者武技：10 级以上、且不是身上最后一招时可以当祭品。它们只进 `skills`，
-       不进 `list` —— 不能让「有一招 10 级武技」变成剑每次都要吃人的强制条件。 */
-    const skills = [];
-    if (isHeroRun(run)) {
-      const ownedHero = heroOwned(run);
-      if (ownedHero.length > 1) {
-        for (const it of ownedHero) {
-          if (Number(it.level) < 10) continue;
-          skills.push({
-            ref: it.ref, id: Number(it.id), kind: it.kind,
-            name: (it.kind === 'weapon' ? State.weaponInst(it.id) : State.skillInst(it.id)).name,
-            level: Number(it.level), stacks: 1, uses: null, inscription: null,
-            meta: '武技 · ' + heroSkillLevelText(it.level),
-          });
-        }
-      }
-      skills.sort((a, b) => b.level - a.level || a.id - b.id);
-    }
-    return { ok: true, list: list, skills: skills, heroMode: isHeroRun(run), blade: bladeInfoOf(run) };
-  }
-
   function heroSkillLevelText(level) {
     const lv = Math.max(1, Math.round(Number(level) || 1));
     return lv > 10 ? '真' + (lv - 10) + '级' : lv + '级';
@@ -2366,6 +2528,7 @@
     if (!D().bladeEventLayer(run.layer)) return false;
     return Math.floor(Number(run.bladeEventDone) || 0) !== run.layer;
   }
+
   function maybeQueueBladeEvent(run) {
     if (!run || !bladeEventDue(run)) return false;
     run.bladeEventPending = { layer: run.layer, id: 'bladeEvent' };
@@ -2428,161 +2591,66 @@
     return null;
   }
 
-  function setHeroAppearance(appearance) {
-    const e = endless();
-    if (!isHeroRun(e.run)) return { ok: false, msg: '当前不是勇者模式。' };
-    const clean = TowerHero.normalize(Object.assign({}, e.run.hero, { appearance: appearance }));
-    if (!clean) return { ok: false, msg: '外观数据无效。' };
-    e.run.hero.appearance = clean.appearance;
-    save();
-    return { ok: true, appearance: clean.appearance.map((g) => Object.assign({}, g)) };
-  }
-  // 勇者专属即时货品的落地。`opts.heroChoice` 是界面在购买前收集的自选目标：
-  // 旧调用（调试 / 无界面）不传 choice 时仍退回随机目标，保证 API 不空转。
-  function applyHeroGoods(run, buff, opts) {
-    if (!isHeroRun(run)) return { ok: false, msg: '仅勇者模式可使用。' };
-    const m = buff.mods || {}, choice = (opts && opts.heroChoice) || {};
-    let out;
-    if (m.heroTraining) out = heroTraining(run, m.heroTraining || 1, false);
-    else if (m.heroLevelUp) {
-      const levels = Math.max(1, Math.min(15, Math.floor(Number(m.heroLevelUp) || 5)));
-      const pool = heroOwned(run).filter(it => it.level < 15 && !(it.kind === 'skill' && [6, 13].includes(it.id)));
-      const chosen = choice.ref && pool.find(it => it.ref === String(choice.ref));
-      if (chosen) out = TowerHero.addLevels(run.hero, chosen.ref, levels);
-      else if (pool.length) out = TowerHero.addLevels(run.hero, pool[Math.floor(Math.random() * pool.length)].ref, levels);
-      else out = { ok: false, msg: '没有可升级的武技。' };
-    } else if (m.heroGuaranteed) out = heroTraining(run, 1, true);
-    else if (m.heroSecret) out = TowerHero.learn(run.hero, { special: true, level: 5, uncapped: true });
-    else if (m.heroReplace) {
-      const pool = heroOwned(run);
-      const forget = choice.forgetRef && pool.find(it => it.ref === String(choice.forgetRef));
-      if (forget) {
-        out = choice.learnRef ? TowerHero.replace(run.hero, forget.ref, { learnRef: choice.learnRef })
-          : TowerHero.replace(run.hero, forget.ref);
-      } else if (pool.length) {
-        out = TowerHero.replace(run.hero, pool[Math.floor(Math.random() * pool.length)].ref);
-      } else out = { ok: false, msg: '没有可替换的武技。' };
-    } else return { ok: false, msg: '这份勇者物品不能直接使用。' };
-    if (out.ok) noteHero(run, buff.name + '：' + out.msg);
-    return out;
-  }
-  // 勇者授业：第一次自然触发铸币商店时，用 mentor 事件替换这次铸币商店。
-  // 返回 true 表示已消费这次自然刷出，调用方不要再 openMintShop。
-  function heroMentorReplacesMint(run, layer) {
-    if (!isHeroRun(run) || !run.hero) return false;
-    const seen = run.hero.events || {};
-    if (run.heroMentorMintDone === true || seen.mentor) return false;
-    run.heroMentorMintDone = true;
-    run.heroMentorPending = true;
-
-    run.mintGroup = D().mintGroupOf(layer);
-    return true;
-  }
-  function heroEventFor(run) {
-    if (!isHeroRun(run) || run.attempt) return null;
-    const h = run.hero, seen = h.events || {}, wins = Number(h.wins) || 0;
-    const scene = (id, title, lines, choices) => seen[id] ? null : { id, title,
-      lines: lines.slice(), text: lines.join(''),
-      choices: choices.map(c => ({ id: id + ':' + c[0], label: c[1], desc: c[2], effect: c[0] })) };
-
-    if (run.heroMentorPending === true) {
-      const event = scene('mentor', '阶前的盲眼师',
-        ['石阶尽头坐着一位蒙眼老人，膝上横着三枚磨钝的棋子。',
-         '他不看你的脸，只把棋子排成三条路。',
-         '「勇者，旧路走深，还是把新路带上塔？」'],
-        [['training', '复盘旧招', '随机升级4次武技；每次从可升级武技中随机。'],
-          ['learn', '记下陌生一招', '随机学会一个5级武技；遵守普通24项上限。']]);
-      if (event) return event;
+  function bladeSacrificeCandidates(runArg) {
+    const run = runArg || endless().run;
+    if (!run || !bladeRowOf(run)) return { ok: false, list: [], msg: '当前没有渴血之剑。' };
+    const cfg = D().BLADE;
+    const list = [];
+    for (const row of (run.limited || [])) {
+      if (!row || D().isBladeId(row.id)) continue;
+      const def = D().BUFF_BY_ID[row.id];
+      if (!def || def.kind !== 'limited') continue;
+      if (Number(def.rarity) < cfg.sacrificeRarity) continue;
+      if (D().hasTag(def, 'story') || D().hasTag(def, 'hidden')) continue;
+      // 易碎烙印（C49/C53…）的「层数」与损毁明细是另一套账，不能当作普通限次件拆一层。
+      if (def.mods && def.mods.fragileBreakPct) continue;
+      if (!(Number(row.uses) > 0)) continue;
+      list.push({
+        ref: 'l:' + row.uid, uid: row.uid, id: def.id, name: def.name, rarity: def.rarity,
+        kind: 'limited', stacks: Math.max(1, Math.floor(Number(row.stacks) || 1)),
+        uses: Math.max(0, Math.floor(Number(row.uses) || 0)), inscription: null,
+        meta: '限次 · 剩余 ' + Math.max(0, Math.floor(Number(row.uses) || 0)) + ' 场' +
+          (Math.max(1, Math.floor(Number(row.stacks) || 1)) > 1 ? ' · ×' + Math.max(1, Math.floor(Number(row.stacks) || 1)) + ' 层' : ''),
+      });
     }
-    if (wins >= 25) {
-      const event = scene('campfire', '倒燃的营火',
-        ['石阶中央有一堆倒着燃烧的营火：火苗向下，灰烬向上。',
-         '火边的砖上刻着一行被烟熏黑的小字：',
-         '「勇者不是不会倒下，是倒下后还记得自己为什么站起来。」',
-         '你把手伸进火里，影子却没有跟着动。'],
-        [['regen5', '借火重整气息', '接下来10次战斗，每回合开始回复5%生命上限。'],
-          ['mint', '带走火中的铸币', '获得1枚铸币。']]);
-      if (event) return event;
-    }
-    if (run.layer >= 41) {
-      const event = scene('reflection', '巡镜者',
-        ['一具与你等高的镜甲挡在阶前。',
-         '它没有脸，胸口却映着你的每一次胜利。',
-         '镜甲抬起手，先你一步摆出了你惯用的起手式。',
-         '「我记住的不是你的招式，是你以为自己不会输的那一瞬。」'],
-        [['coins', '记住破绽，暂避其锋', '获得180试炼币；用运营迎接下一次照影。']]);
-      if (event) return event;
-    }
-    if (run.layer >= 80) {
-      const event = scene('last-lesson', '钟声之前',
-        ['第80层的钟声第一次传到脚边。',
-         '老武师留下的最后一页没有招式，只有一行被水浸开的墨：',
-         '「你无需掌握世间一切，也能决定自己如何挥剑。」',
-         '钟声第二次响起时，你听见自己的呼吸与它重叠。'],
-        [['maximize', '把这一式练到极处', '自选一个武技，直接升到真5满级。'],
-          ['coins', '为最后的补给留余地', '获得300试炼币。']]);
-      if (event) return event;
-    }
-    if (run.layer > 100) return scene('cycle-' + Math.floor((run.layer - 1) / 100), '镜外的新雪',
-      ['你发现自己已经能听见镜外落雪的声音。',
-       '旧日补给不再相随，可剑上的裂痕记得每一次巡逻。',
-       '重新收集，重新选择——登塔的不是旧日的你，而是仍愿出发的勇者。'],
-      [['regen10', '以新一轮旅途为名', '接下来10次战斗，每回合开始回复10%生命上限。']]);
-    return null;
-  }
-  function resolveHeroEvent(choiceId, opts) {
-    const run = endless().run, event = heroEventFor(run), choiceOpts = opts || {};
-    const choice = event && event.choices.find(c => c.id === choiceId);
-    if (!choice) return { ok: false, msg: '这个勇者事件已结束或选项已失效。' };
-    let out = { ok: true, msg: '你记住了这一段旅途。' };
-    if (choice.effect === 'sword') {
-      const row = grantBlade(run);
-      out.msg = row ? '获得「渴血之剑」：已放入限次增益，第一次巡视胜利的固定奖励。' : '你已持有渴血之剑。';
-    } else if (choice.effect === 'coins') {
-      const amount = event.id === 'last-lesson' ? 300 : 180;
-      run.coins += amount; noteRunIncome(run, 'trialCoinsEarned', amount); out.msg = '获得' + amount + '试炼币。';
-    } else if (choice.effect === 'mint') {
-      run.retryToken += 1; noteRunIncome(run, 'mintEarned', 1); out.msg = '获得1枚铸币。';
-    } else if (choice.effect === 'regen5' || choice.effect === 'regen10') {
-      const pct = choice.effect === 'regen10' ? 0.10 : 0.05;
-      grantEventRegen(run, event.id, pct, 10);
-      out.msg = '接下来10次战斗，每回合开始回复' + Math.round(pct * 100) + '%生命上限。';
-    } else if (choice.effect === 'maximize') {
-      const pool = heroOwned(run).filter(it => it.level < 15 && !(it.kind === 'skill' && [6, 13].includes(it.id)));
-      const want = choiceOpts.heroChoice && choiceOpts.heroChoice.ref;
-      const chosen = want && pool.find(it => it.ref === String(want));
-      const target = chosen || pool[Math.floor(Math.random() * pool.length)];
-      out = target ? TowerHero.maxOut(run.hero, target.ref) : { ok: false, msg: '没有可升级的武技。' };
-    } else if (choice.effect === 'heal') { healAbs(run, 0.5, currentMaxHp(run)); out.msg = '已回复50%生命上限。'; }
-    else if (choice.effect === 'training') {
-      out = event.id === 'mentor' ? heroTrainingSpread(run, 4) : heroTraining(run, 1, true);
-    }
-    else if (choice.effect === 'learn') out = TowerHero.learn(run.hero);
-    if (event.id === 'mentor') { run.heroMentorPending = false; run.heroMentorMintDone = true; }
-    run.hero.events = Object.assign({}, run.hero.events, { [event.id]: true });
-    noteHero(run, event.title + '：' + out.msg); save();
-    return Object.assign({}, out, { ok: true, eventId: event.id });
-  }
+    for (const row of (run.permanent || [])) {
+      if (!row) continue;
+      const def = D().BUFF_BY_ID[row.id];
+      if (!def || D().hasTag(def, 'hidden') || D().hasTag(def, 'story')) continue;
+      const crystal = rowEnchMulOf(row) > 1;
+      const free = rowFreeOf(row);
 
-  function layerStartHeal(run, mode) {
-    const ref = Math.max(1, Number(run.lastMaxHp) || 0);
-    if (mode === 'endless') healAbs(run, D().ENDLESS_LAYER_HEAL_PCT, ref);
-  }
+      const inscription = crystal ? 'C60' : (free ? 'C37' : null);
+      const stacks = Math.max(1, Math.floor(Number(row.stacks) || 1));
+      list.push({
+        ref: 'p:' + row.uid, uid: row.uid, id: def.id, name: def.name, rarity: def.rarity,
+        kind: 'permanent', stacks: stacks, uses: null, inscription: inscription,
+        meta: inscription
+          ? (inscription === 'C60' ? '消耗水晶铭文 · 增益保留' : '消耗虚空铭文 · 增益保留')
+          : ('永久' + (stacks > 1 ? ' · ×' + stacks + ' 层（消耗 1 层）' : '')),
+      });
+    }
 
-
-
-  // 深拷贝一份对局状态（优先用 structuredClone，退回 JSON —— 用 Object.assign 会被 __proto__ 坑到）。
-  function cloneRun(run) {
-    if (typeof structuredClone === 'function') { try { return structuredClone(run); } catch (e) {  } }
-    return JSON.parse(JSON.stringify(run));
-  }
-  function snapshotBattle(run) {
-    if (!run || run.mode !== 'endless') return null;
-    const snap = cloneRun(run);
-    delete snap.retrySnap;
-    delete snap.attempt;          // 令牌不能带回来，否则回滚后就「这场还没结束」了
-    run.retrySnap = snap;
-    return snap;
+    list.sort((a, b) => (a.kind === b.kind ? (b.rarity - a.rarity) : (a.kind === 'limited' ? -1 : 1)));
+    /* 勇者武技：10 级以上、且不是身上最后一招时可以当祭品。它们只进 `skills`，
+       不进 `list` —— 不能让「有一招 10 级武技」变成剑每次都要吃人的强制条件。 */
+    const skills = [];
+    if (isHeroRun(run)) {
+      const ownedHero = heroOwned(run);
+      if (ownedHero.length > 1) {
+        for (const it of ownedHero) {
+          if (Number(it.level) < 10) continue;
+          skills.push({
+            ref: it.ref, id: Number(it.id), kind: it.kind,
+            name: (it.kind === 'weapon' ? State.weaponInst(it.id) : State.skillInst(it.id)).name,
+            level: Number(it.level), stacks: 1, uses: null, inscription: null,
+            meta: '武技 · ' + heroSkillLevelText(it.level),
+          });
+        }
+      }
+      skills.sort((a, b) => b.level - a.level || a.id - b.id);
+    }
+    return { ok: true, list: list, skills: skills, heroMode: isHeroRun(run), blade: bladeInfoOf(run) };
   }
 
   function nextBattle(mode, previewRun) {
@@ -2659,9 +2727,7 @@
       const stickyHp = Math.max(0, Number(run.hpBonus) || 0);
       const winMaxHp = Math.max(0, Number(run.winMaxHp) || 0);
       const spendHp = run.spendGain ? Math.max(0, Number(run.spendGain.hp) || 0) : 0;
-      // 「空血上限」（emptyMaxHpMul）
-      // 而「当前最大生命」是这一场算出来的上限（会随层数、成长、其它增益变化），
-      // 所以每条「空血上限 +E」定义成「把空出来的那份放大 (1+E) 倍」——
+      // 空血上限增益只放大当前未填满的生命上限。
       const emptyPct = Math.max(0, Number(agg.emptyMaxHpMul) || 0);
       const flatHp = Math.max(0, Number(run.winHpFlat) || 0) + spendHp + Math.max(0, Number(agg.startMaxHpFlat) || 0);
       const baseMaxHp = Math.max(1, Math.round(me.maxHp * (1 + maxHpMul + stickyHp + winMaxHp) * dMaxHp) + flatHp);
@@ -2759,7 +2825,7 @@
       if (agg.critDmgBonus) mods.critDmgBonus = agg.critDmgBonus;
       if (agg.dodgeBonus) mods.dodgeBonus = agg.dodgeBonus;
       if (agg.takenMul) mods.takenMul = agg.takenMul;
-      // 挑战塔专属字段必须显式带过去（mods 是逐字段挑的，漏一个 buff 就静默失效）。
+      // 挑战塔专属字段需要显式复制。
       if (agg.openerPowerMul) mods.openerPowerMul = agg.openerPowerMul;
       if (agg.fatiguePowerMul) mods.fatiguePowerMul = agg.fatiguePowerMul;
       if (agg.openerRounds) mods.openerRounds = agg.openerRounds;
@@ -2887,8 +2953,7 @@
     };
     if (previewRun) return { ok: true, foe: built.foe, adjustMe, mirrorFrame };
     const fighter = isHeroRun(run) ? TowerHero.fighter(run.hero) : null;
-    // 这一场战斗的掉落种子：有就沿用（退出重进 / 铸币回滚同一场），没有才新开一份。
-    // 它写在 `snapshotBattle` 之前，所以随快照一起回滚；reportBattle 抽完即清。
+    // 掉落种子必须先于战斗快照保存，重进与回滚才会沿用同一份。
     if (mode === 'endless' && run.battleChoiceSeed == null) {
       run.battleSerial = Math.max(0, Math.floor(Number(run.battleSerial) || 0)) + 1;
 
@@ -2907,6 +2972,26 @@
       battleNo: run.idx + 1, battleCount: run.plan.length, layer: run.layer };
   }
 
+  function layerStartHeal(run, mode) {
+    const ref = Math.max(1, Number(run.lastMaxHp) || 0);
+    if (mode === 'endless') healAbs(run, D().ENDLESS_LAYER_HEAL_PCT, ref);
+  }
+
+  // 深拷贝一份对局状态（优先用 structuredClone，退回 JSON —— 用 Object.assign 会被 __proto__ 坑到）。
+  function cloneRun(run) {
+    if (typeof structuredClone === 'function') { try { return structuredClone(run); } catch (e) {  } }
+    return JSON.parse(JSON.stringify(run));
+  }
+
+  function snapshotBattle(run) {
+    if (!run || run.mode !== 'endless') return null;
+    const snap = cloneRun(run);
+    delete snap.retrySnap;
+    delete snap.attempt;          // 令牌不能带回来，否则回滚后就「这场还没结束」了
+    run.retrySnap = snap;
+    return snap;
+  }
+
   function skipPlaybackAllowed(mode, layer) {
     if (mode !== 'endless') return false;
     const from = Math.max(1, Math.floor(Number(D().ENDLESS_SKIP_LAYER) || 10));
@@ -2917,6 +3002,7 @@
   function canRetry(run) {
     return !!(run && run.mode === 'endless' && Number(run.retryToken) > 0 && run.retrySnap);
   }
+
   function retryBattle() {
     const e = endless(), run = e.run;
     if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
@@ -2939,11 +3025,6 @@
     save();
     return true;
   }
-
-
-
-
-
   const HERO_SOURCE = Object.freeze({
     tl: { hero: '螳螂大侠', short: '螳螂', color: '#2f7a52' },
     xh: { hero: '仙鹤大侠', short: '仙鹤', color: '#2f5f9e' },
@@ -2961,6 +3042,7 @@
     }
     return n;
   }
+
   // 三侠大招留下的「本层削弱」：按实际命中次数逐次累加，数值随机浮动并各有本层上限。
   // · 螳螂「重伤」：每次 −pctRange 的生命上限，本层累计最多 −capPct（多层相乘后不超过这个总量）；
   function applyHeroDebuff(run, entry, result) {
@@ -3058,8 +3140,7 @@
     const wasLastBattle = run.idx === run.plan.length - 1;
     const isElite = isEliteEntry(entry, run.layer, wasLastBattle);
     if (!win) {
-      // 本场也不计叠层与试炼币收益；改为进入「收缴」阶段：玩家必须交出一个
-      // ⚠ x00 层的「觐见魔王」是例外（用户口径 2026-10 第六十六批）：那一场输了照常结算失败 ——
+      // 巡视战败进入收缴，整百层的觐见魔王战败则直接结算。
       if (entry && entry.kind === 'patrol' && !entry.x00) {
         run.phase = 'patrolToll';
         run.patrolTollAt = { layer: run.layer, idx: run.idx };
@@ -3102,8 +3183,7 @@
       out.heroGrowth = TowerHero.grow(run.hero, { layer: battleLayer, elite: isElite, patrol: entry.kind === 'patrol',
         lastBattle: wasLastBattle });
       run.baseMaxHp = heroBaseHp(run);
-      // 勇者每打完一场，按休息期血量上限的 5% 回血。
-      // 结算顺序：先做本场成长（可能抬上限）→ 再用新的上限算休息回血 →
+      // 先记本场成长，再按新的休息期上限计算回复。
       const restMax = currentMaxHp(run);
       out.heroRestHeal = healAbs(run, 0.05, restMax);
       run.carry = clamp01(run.hpAbs / Math.max(1, restMax));
@@ -3247,7 +3327,7 @@
     consumeEventRegen(run);
     const brokenFragile = rollFragileBuffs(run);
     if (brokenFragile.length) out.fragileBroken = brokenFragile;
-    // 环境词缀的「剩余场数」与「战后补抽」必须每场都推进 ——
+    // 每场结束都要推进环境剩余场数和补抽。
     rollEnvAfterBattle(run);
 
     if (layerRestart) {
@@ -3274,11 +3354,8 @@
       save();
       return out;
     }
-    // 打完第 2 场 → 三重王命（x00c）；打完第 3 场 → 终章（x00win，见 noteX00BetweenStory）。
-    // ⚠ 位置：`run.idx++` 之后、回响/商店那些分支之前 ——
-    // 所以绝不能挂在「run.idx >= plan.length」那个「本层已清空」分支里（那样永远进不去）；
+    // 整百层场间剧情必须在 idx 递增后、回响与开店分支前登记。
     if (mode === 'endless' && isX00Plan(run.plan)) noteX00BetweenStory(run);
-
 
     const echoBattleKey = battleLayer * 1000 + battleIdx;
     if (echoP > 0 && run.idx < run.plan.length &&
@@ -3298,7 +3375,7 @@
     const mintRoll = (mode === 'endless' && shopCreditPct <= 0 && !mintCredit && !noMintShop) && rollMintShop(run, battleLayer);
     if (layerCleared) {
 
-      // 必须在 `layerClear` 之前：`layerClear` 里的 `advanceLayer` 会顺手挂新层的入场剧情
+      // 巡视剧情先于 layerClear 登记，避免被下一层的入场剧情抢占。
       const patrolLast = !!(mode === 'endless' && entry && entry.kind === 'patrol' && !entry.x00);
       if (patrolLast) notePatrolResultStory(run, true);
       const cleared = layerClear(mode, run, out, shopCreditPct, mintCredit);
@@ -3331,8 +3408,7 @@
         }
         save();
       }
-      // `layerClear` 里的 `advanceLayer` 会把 `run.choices` 清空，所以必须等它跑完
-      // （剧情那一段见上面 `patrolLast`：那个要在 layerClear 之前挂，否则会被
+      // advanceLayer 会清空候选牌，必须在其执行后再发巡视奖励。
       if (patrolLast) {
         if (!bladeRowOf(run)) {
           grantBlade(run);
@@ -3377,8 +3453,7 @@
     const won = run.idx, len = run.plan.length;
     const choiceAfter = 3;
     const extraChoice = len === 5;
-    // 界面回主界面时先播剧情，播完才轮到传奇三选一的奖励弹窗（顺序见 tower-ui 的 afterBattle）。
-    // ⚠ 第二道门：巡逻是无尽塔专属（见 buildPlan 的 endlessMode 门）。这里的传奇奖励取自
+    // 巡视战先播放剧情，再显示传奇奖励。
     if (mode === 'endless' && entry.kind === 'patrol') {
       if (!entry.x00) notePatrolResultStory(run, true);
 
@@ -3406,6 +3481,7 @@
     save();
     return out;
   }
+
   function towerFail(run) {
     const layer = run.layer, pot = run.pot;
     run.failedAt = run.idx;
@@ -3519,6 +3595,7 @@
       total: layerTickets + mintConverted + bonusTickets,
     };
   }
+
   function settleRunTickets(run, out) {
     out = out || {};
 
@@ -3559,6 +3636,7 @@
     const out = { ok: true, win: false, layer: run.layer, score: run.score, bestLayer: run.bestLayer };
     return doFail(run, out);
   }
+
   function settleScore(run, out) {
     const e = endless();
     if (isHeroRun(run)) {
@@ -3571,7 +3649,6 @@
     }
   }
 
-
   function addScore(run, points, tag) {
     const pts = Math.max(0, Math.round(Number(points) || 0));
     if (!run || !pts) return 0;
@@ -3583,6 +3660,7 @@
     }
     return pts;
   }
+
   // 记录一条隐藏成就。同一 key 只记一次，所以「可重复」是靠调用方给递增的 key
   // 顺带推进「待界面显示」的队列（成就提示在 explore 的所有路径上统一取出）。
   function markAchievement(run, key, name, points, earnedPoints) {
@@ -3601,6 +3679,7 @@
     if (run.pendingAchievements.length > 12) run.pendingAchievements.splice(0, run.pendingAchievements.length - 12);
     return item;
   }
+
   // 取出待显示的成就（对象）并清空队列。与 `takeRunToasts` 的字符串队列分开：
   // 老档兼容：`pendingToasts` 里残留的成就对象也一并收走，字符串留在原队列。
   function takeAchievementToasts(run) {
@@ -3624,6 +3703,7 @@
     if (!run || run.mode !== 'endless' || !buff) return 0;
     return addScore(run, D().buffScore(buff.rarity), '获得增益·' + buff.name);
   }
+
   function checkStatAchievements(run, agg) {
     if (!run || run.mode !== 'endless' || !agg) return [];
     const got = [];
@@ -3644,7 +3724,6 @@
     return got;
   }
 
-
   function envList(run) { return Array.isArray(run.env) ? run.env : (run.env = []); }
 
   function echoRepeatChance(run) {
@@ -3662,17 +3741,16 @@
   }
 
   function echoDef() { return D().ENDLESS_ENV_BY_ID.echo; }
+
   function rollEnvAfterBattle(run) {
     const TD = D(), list = envList(run);
 
     if (run.noEnvRoll === true) { list.length = 0; return; }
-    // 情况与第 1 层一样 —— 不再抽新的，手上的也一并清掉。
-    // 清理必须放在「扣剩余场数」之前，否则旧档里挂着的一条会继续掉场数、继续生效。
+    // 禁用环境的层必须先清掉残留词缀，避免旧存档继续生效。
     if (!TD.envAllowed(run.layer)) { list.length = 0; return; }
     if (run.noEnvGain === true) { if (list.length) return; }
     for (let i = list.length - 1; i >= 0; i--) { list[i].left -= 1; if (list[i].left <= 0) list.splice(i, 1); }
-    // 第 101~104 层与第 1~4 层一样不给环境、105 层照旧抽。
-    // ⚠ 别再写成 `run.layer < TD.ENV_START_LAYER`（绝对层号）：那样 101 层会被当成「早过了第 5 层」，
+    // 抽取资格按轮内层号判断，下一轮前四层同样禁用。
     if (!TD.canHaveEnv(run.layer)) return;
     const cap = Math.max(1, Number(TD.ENV_MAX) || 2);
     // 兜底：旧档 / 调试注入可能已经超过上限，先裁到上限（保留剩余场数多的那几条）。
@@ -3713,7 +3791,6 @@
     return out;
   }
 
-
   function envModTotal(run, key, opts) {
     const mineOnly = !!(opts && opts.mineOnly);
     const fx = mineOnly ? envEffective(run) : null;
@@ -3726,8 +3803,6 @@
     }
     return sum;
   }
-
-
   const ENV_MOD_MAP = {
 
     thornsPct: ['thornsPct', 'foe'],
@@ -3784,7 +3859,9 @@
     run.envCoinMul = 1 + Math.max(0, coin);
     return fighter;
   }
+
   function applyEnvToFoe(run, foe) { return applyEnvTo(run, foe, 1); }
+
   function applyEnvToMe(run, me) { return applyEnvTo(run, me, 0); }
 
   function envShield(run) {
@@ -3815,9 +3892,6 @@
     }
     return { mine, enemy, sh };
   }
-
-
-
 
   function towerBlackCards(layer) {
     layer = Math.max(1, Math.floor(Number(layer) || 1));
@@ -3941,7 +4015,6 @@
     // 勇者每通过 5 层：+50 生命上限 / 回复 50 / 力敏速 +5（真实胜利才发）。
     if (out.win === true) grantHeroLayerBonus(run, out);
 
-
     if (!ONLINE && run.layer % D().MILESTONE_EVERY === 0) {
       const rollLucky = () => {
         const cands = [D().rollMilestone(), D().rollMilestone(), D().rollMilestone()].filter(Boolean);
@@ -3977,7 +4050,7 @@
         save();
         return out;
       }
-      // E16「铸币商队」：顶掉这次的结算商店 —— 位置与去向都不变（`boundary` 一样要打），
+      // E16 替换本次结算商店，离店时仍须走原边界流程。
       if (mintShop) {
         openMintShop(run, run.layer, { noGroup: true, byBuff: true, boundary: true });
         out.mintShop = true;
@@ -4011,6 +4084,7 @@
     if (lost.length) out.lost = lost;
     return out;
   }
+
   function advanceLayer(run, mode) {
     run.layer++;
     run.plan = buildPlan(run.layer, run.salt, true, mode);
@@ -4024,9 +4098,7 @@
       run.x00PreNo = 0;
       run.x00stage = 0;
     }
-    // 三侠大招留下的削弱是「贯穿本层」的（见 TowerData.HERO_DEBUFF、界面上的
-    // 「本层已被削弱（贯穿本层）」）：进新的一层必须清掉。
-    // 注意清理放在 layerStartHeal 之前：新层的回血不该按被压低的上限算。
+    // 三侠削弱只影响本层，换层时先清除再算回血。
     run.debuffs = [];
     layerStartHeal(run, mode);
     const lost = applyBrokenMarkLoss(run);
@@ -4052,14 +4124,14 @@
         '。这一层不开商店。';
       run.pendingToasts = (run.pendingToasts || []).concat([line]).slice(-12);
     }
-    // 不需要玩家先点一次「继续战斗」）。放在最后：层号、plan、环境、toast 都就位了再判。
-    // ⚠ 它不会为空手而归的状态乱挂：`run.story / attempt / choices` 有任何一个非空都不插队，
+    // 计划与环境就绪后再判断入场剧情。
     if (mode === 'endless') {
       maybeQueueBladeEvent(run);
       autoPlayStory(run);
     }
   }
-  // 手上有没有「开着的」时间回廊（E15，限次 1）—— 必须在 consumeLimited 之前取。
+
+  // E15 可能在 consumeLimited 中耗尽，必须提前记录开关。
   function hasActiveLayerRestart(run) {
     for (const b of run.limited || []) {
       if (b.on === false || !(b.uses > 0)) continue;
@@ -4068,7 +4140,8 @@
     }
     return false;
   }
-  // （后者按「层号×1000 + 层内序号」记账，重开同一层会撞上旧 key，必须清）。
+
+  // 重开时清掉层内战斗标识，避免与同层之前的战斗重复。
   function restartLayer(run) {
     const layer = Math.max(1, Math.floor(Number(run.layer) || 1));
     // 本 10 层区块的巡视魔王已经击败过 → 重建 plan 时跳过巡逻替换，让它不再刷新。
@@ -4082,8 +4155,6 @@
     run.repeatAt = -1;
     return { layer, patrolSkipped };
   }
-
-
 
   function poolFilter(run, buff) {
 
@@ -4128,17 +4199,21 @@
     return !(run.permanent || []).some((b) => b.id === buff.id);
   }
   const CHOICE_TILT_PAID = 10;
+
   // 调试/测试开关：把「会改变层内流程」的增益从场间选择里排除
   // 模块级、不进存档；正式玩法永远为 false。
   let noFlowBuffs = false;
+
   // 调试/测试开关 2：关掉「铸币商店」的自动刷出（模块级、不进存档）。
   // 注意只掐自动那一次掷骰（reportBattle 里的调用），`mintRollOf`（测试/探针读概率）
   let noMintShop = false;
   const FLOW_BUFF_MODS = ['postBattleShop', 'postBattleMintShop', 'layerRestart'];
+
   function isFlowBuff(b) {
     const m = (b && b.mods) || {};
     return FLOW_BUFF_MODS.some((k) => m[k]);
   }
+
   // 「同名再获得 = 直接叠加场次」的限次件。
   // `ownable`（能不能继续刷出来）与 `addBuff`（再获得怎么算）共用这一个判据，别各写一份。
   function usesStackable(b) {
@@ -4148,8 +4223,8 @@
     if (isFlowBuff(b)) return false;
     return true;
   }
-  // 战斗获得的选项目数：基础 3，由「抉择扩充」(C50) 每层 +1，上限 6。
-  // ⚠ 那个按层扣减是无尽塔专属（100 层循环那一套）：挑战塔的层结构是另一套，
+
+  // 按层扣减只在无尽塔中生效。
   function choiceSlotsOf(run, mode) {
     const base = 3, cap = 6;
     const extra = Math.max(0, Math.floor(runModTotal(run, 'choiceCount') || 0));
@@ -4170,6 +4245,7 @@
     run.choicesKind = stamp;
     return true;
   }
+
   function advanceChoiceQueue(run) {
     if (!run || (Array.isArray(run.choices) && run.choices.length)) return false;
     const queue = Array.isArray(run.choiceQueue) ? run.choiceQueue : [];
@@ -4187,12 +4263,14 @@
     run.choicesKind = null;
     return false;
   }
+
   function clearRunChoices(run) {
     if (!run) return;
     run.choices = null;
     run.choicesKind = null;
     if (Array.isArray(run.choiceQueue)) run.choiceQueue.length = 0;
   }
+
   // 同一场战斗反复重打（退出重进 / 铸币回滚）时，抽卡必须落在同一组：
   // 种子在 nextBattle 里算好并存进 run（随快照回滚），reportBattle 抽完即清。
   function hashSeedText(text) {
@@ -4211,6 +4289,7 @@
     };
     try { return fn(); } finally { Math.random = original; }
   }
+
   // 这一场战斗的掉落种子：优先用 nextBattle 存在 run 上的那份（随快照回滚）。
   function battleChoiceSeedOf(run) {
     const v = Math.floor(Number(run && run.battleChoiceSeed));
@@ -4218,6 +4297,7 @@
     return (hashSeedText(['battle', run && run.salt, run && run.layer, run && run.idx,
       run && run.battleSerial].join('|')) % 0xFFFFFFFE) + 1;
   }
+
   function rollChoices(mode, run) {
     const TD = D();
 
@@ -4290,8 +4370,7 @@
 
   function hasPickTargets(run, kind, inscriptionIdArg) {
     if (!run) return false;
-    // （技能那一路还会补上「绝对防御 / 龟甲术 / 小宇宙爆发」这三个可选取项）——
-    // 一把武器都没有时必须判「没有目标」，否则弹窗无限重开（软锁）。
+    // 判定可选目标时必须和候选池一致，否则空弹窗会反复打开。
     if (kind === 'weapon') return runWeapons(run).length > 0;
     if (kind === 'skill') {
       const list = runSkills(run).filter((sk) => sk && pickableSkillId(sk.id));
@@ -4303,7 +4382,7 @@
         const def = D().BUFF_BY_ID[row && row.id];
         if (!row || !def || Math.max(0, Math.floor(Number(row.stacks) || 0)) <= 0) return false;
         if (isBrandBuff(def) !== wantBrand) return false;
-        // ⚠ 与 `pickCandidates` 的候选口径必须一致：`noExtend`（E01 立即进货 / E15 时间回廊 / E16 铸币商队）
+        // 延长次数的候选必须和 pickCandidates 一样排除 noExtend。
         if (!wantBrand && def.noExtend) return false;
         return true;
       });
@@ -4369,6 +4448,7 @@
     }
     return null;
   }
+
   // 把「已经没有可选目标」的 pendingPick 收进 deferredPicks（软锁第二道防线）：
   // 返回是否真的收走了（界面据此决定要不要提示「先留着」）。
   function parkStalePendingPick(runArg) {
@@ -4391,6 +4471,7 @@
     save();
     return true;
   }
+
   function ownable(run, buff) {
     // 即时类不进 permanent / limited，ownedEntry 永远查不到 —— 必须先单独判上限，
     // 否则会在第一行被 `if (!owned) return true` 直接放行
@@ -4408,7 +4489,6 @@
     // 再获得 = 直接叠加场次（见 addBuff 的同名分支），所以这里不能因为「已经有一条」就
     // 把它踢出池子 —— 否则商店 / 场间三选一 里再也刷不到它，「持有时还能刷新」就成了空话。
     if (usesStackable(buff)) return true;
-    // 可叠层类的上限：优先用该增益自己的 maxStacks（例如 C50 只到 2 层），
     if (!D().hasTag(buff, 'stackable')) {
       // 既没有 stackable 也没有 maxStacks 的才是「同名唯一」；
       // 带 maxStacks 的烙印类（C49 等）可以叠到上限 —— 上限在前置判断里已把过关。
@@ -4426,6 +4506,7 @@
     for (let i = 0; i < w.length; i++) { if (r < w[i]) return i; r -= w[i]; }
     return 0;
   }
+
   function pickChoice(mode, index, replaceId) {
     const run = mode === 'tower' ? tower().run : endless().run;
     if (!run || !run.choices) return { ok: false };
@@ -4443,7 +4524,6 @@
     return Object.assign({}, res, pts ? { score: pts } : null,
       { achievements: takeAchievementToasts(run), nextChoices: run.choices, choicesKind: run.choicesKind });
   }
-
 
   function fragileBonus(run, key) {
     const base = Math.max(0, Number((run.fragileBase || {})[key]) || 0);
@@ -4472,6 +4552,7 @@
     // 每层 0.1 / 0.2 反复相加会得到 4.800000000000001；照影快照与面板都显示这个尾巴。
     return Math.round(sum * 10000) / 10000;
   }
+
   // 淘金烙印（C53「淘金烙印」）的战斗代币加成：按层加算（存在 +15%/层、损毁 +30%/层）。
   // 注意它不复用 run.fragileMulBase —— 那个字段是「终乘烙印」的倍率层数
   function fragileCoinBonus(run) {
@@ -4483,6 +4564,7 @@
     for (const v of list) sum += Math.max(0, Number(v) || 0);
     return sum;
   }
+
   // 把明细重新汇总成「合计值」（移除明细后必须重算）。
   function rebuildFragileTotals(run) {
     if (!run) return;
@@ -4501,6 +4583,7 @@
       }
     }
   }
+
   function loseRandomBrokenMark(run) {
     const pool = (run.brokenMarks || []).filter((m) => !m.legacy);
     if (!pool.length) return null;
@@ -4523,8 +4606,8 @@
     rebuildFragileTotals(run);
     return { label: label, kind: m.kind, stat: m.stat };
   }
-  // 逐栏（逐条）的破碎随机数：种子存在行上（`row.fragileSeed`），
-  // 向后兼容：老档 / 测试仍可用 `run.fragileSeeds[id]` 注入「下一步必碎」的初始状态 ——
+
+  // 破碎随机状态按栏保存，旧档可从 run.fragileSeeds[id] 初始化。
   function fragileRoll(run, row, pct) {
     if (!row) return false;
     run.fragileSeeds = Object.assign({}, run.fragileSeeds || {});
@@ -4550,6 +4633,7 @@
     row.fragileSeed = st;
     return (st / 4294967296) * 100 < pct;
   }
+
   // 烙印碎裂时飘一条过程提示：「XX烙印已融入身躯」。
   // 三条碎裂路径（易碎判定 / 碎裂铭文 C61 / 烙印升华 E20）都走 breakOneFragileCopy，这里只排一次。
   function queueBrandBreakToast(run, def) {
@@ -4611,6 +4695,7 @@
   }
 
   function isBrandBuff(def) { return !!(def && def.mods && def.mods.fragileBreakPct); }
+
   function unbrokenBrandCount(run) {
     let n = 0;
     for (const row of (run && run.limited) || []) {
@@ -4631,10 +4716,9 @@
     row.stacks = 0;
     return copies;
   }
+
   // 巡逻失败不结算失败，而是让玩家交出一个本局最高稀有度的增益：
   // 交接记录留在 `run.patrolTolls`（x0 层的魔王会按快照吃这些加成）。
-
-
 
   function markSpecOf(def) {
     const m = (def && def.mods) || {};
@@ -4670,8 +4754,8 @@
     }
     return n;
   }
-  // 收回一层已损毁（巡逻收缴：把这个烙印交出去）—— 与 loseRandomBrokenMark 同一套记账：
-  // ⚠ 合计是从明细重算出来的：只改 run.fragileBurned 而不动明细，下一次重建就会把收回的那层加回来。
+
+  // 收回一层时必须同时改动明细，合计重算不能恢复已交出的层数。
   function loseOneBrokenCopy(run, def) {
     const spec = markSpecOf(def);
     if (!spec || !run) return false;
@@ -4710,6 +4794,25 @@
     refund('fragileGot');
     refund('pickGot');
     return changed;
+  }
+
+  function rollFragileBuffs(run) {    const broken = [];
+    run.limited = (run.limited || []).filter((b) => {
+      const def = D().BUFF_BY_ID[b.id];
+      const pct = def && def.mods && def.mods.fragileBreakPct;
+      if (!pct || b.on === false) return true;
+
+      const copies = Math.max(1, Math.floor(Number(b.stacks) || 1));
+      for (let i = 0; i < copies; i++) {
+        if (!fragileRoll(run, b, Number(pct))) continue;
+        broken.push(def.name);
+        breakOneFragileCopy(run, def, b);
+        b.stacks = Math.max(0, Math.floor(Number(b.stacks) || 1) - 1);
+        logBuff(run, b.id, 'break', { uid: b.uid, detail: '易碎损毁（这一份升级为全额并永久保留）' });
+      }
+      return (Math.floor(Number(b.stacks) || 0)) > 0;
+    });
+    return broken;
   }
 
   function patrolTollRows(run) {
@@ -4752,8 +4855,7 @@
     }
     for (const id of Object.keys(insc)) {
       const def = D().BUFF_BY_ID[id];
-      // ⚠ 铭文一律可交：它们本来就带 `hidden` 标签（那只是「不进本局构筑面板、不可出售」的意思），
-      // 不能照抄上面那条 hasTag(hidden) 过滤 —— 否则用户要的「交出虚空铭文」根本进不了候选。
+      // 隐藏的铭文仍可交给巡视魔王。
       if (!def || def.kind !== 'inscription') continue;
       out.push({ ref: 'insc:' + id, id: id, name: def.name, rarity: Number(def.rarity) || 0, cat: 'insc',
         def: def, row: null, alive: insc[id], broken: 0, stacks: insc[id], slotFree: false, enchMul: 1 });
@@ -4857,9 +4959,7 @@
     save();
     return { ok: true, id: row.id, name: def.name, left: Math.max(0, row.stacks || 0), removed: removed };
   }
-  // 收缴结束（界面点「继续」）：清掉阶段，并推进到下一场。
-  // 现在与胜利路径同一套推进：`run.idx + 1`；本层打完就 `layerClear()` —— 它自己会按
-  // 刻意不做胜利路径的另外几件事：不扣限次（输了不给收益，也就不存在「白扣一次」）、
+
   function finishPatrolToll() {
     const run = endless().run;
     if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
@@ -4918,6 +5018,7 @@
     foe.tollBuffs = names;
     return n;
   }
+
   // 魔王额外命数 + x00 固定持有。
   // 死亡时回满血（100% 生命上限），并当场生命上限 +20%、受到伤害 −15%；
   // 第二件触发时这两项叠加（上限 +40%、减伤 30%）。于是它一共 3 条命。
@@ -4959,16 +5060,17 @@
     foe.demonLives = lives + 1;
     return foe;
   }
-
   const PATROL_PURE_OPS_MODS = ['instantCoins', 'coinBoostPct', 'shopDiscount', 'sellValue',
     'sellGrowthPerWin', 'shopEnterCoins', 'instantRetry', 'rerollTiltMul', 'shopHalf',
     'postBattleShop', 'postBattleMintShop', 'postBattleShopDiscount', 'shopSpendLimited',
     'limitedDefaultRerollPaid', 'layerRestart', 'coinFragilePct'];
+
   function isPureOpsBuff(def) {
     const keys = Object.keys((def && def.mods) || {});
     if (!keys.length) return false;
     return keys.every((k) => PATROL_PURE_OPS_MODS.indexOf(k) >= 0);
   }
+
     function breakAllBrands(run) {
     const names = [];
     let total = 0;
@@ -4980,26 +5082,8 @@
     if (run && run.limited) run.limited = run.limited.filter((b) => Math.max(0, Math.floor(Number(b.stacks) || 0)) > 0);
     return { copies: total, names: names };
   }
-  function rollFragileBuffs(run) {    const broken = [];
-    run.limited = (run.limited || []).filter((b) => {
-      const def = D().BUFF_BY_ID[b.id];
-      const pct = def && def.mods && def.mods.fragileBreakPct;
-      if (!pct || b.on === false) return true;
 
-      const copies = Math.max(1, Math.floor(Number(b.stacks) || 1));
-      for (let i = 0; i < copies; i++) {
-        if (!fragileRoll(run, b, Number(pct))) continue;
-        broken.push(def.name);
-        breakOneFragileCopy(run, def, b);
-        b.stacks = Math.max(0, Math.floor(Number(b.stacks) || 1) - 1);
-        logBuff(run, b.id, 'break', { uid: b.uid, detail: '易碎损毁（这一份升级为全额并永久保留）' });
-      }
-      return (Math.floor(Number(b.stacks) || 0)) > 0;
-    });
-    return broken;
-  }
-  // 选取型强化（C32 神兵淬炼 / C33 秘技通神）被移除时，把它们的加成一起清掉。
-  // 所有「失去这条增益」的路径都必须经过这里 —— 否则会出现
+  // 移除 C32 或 C33 的所有路径必须一起撤销相应强化。
   function dropPickBoost(run, id) {
     if (!run) return false;
     if (id === 'C32') { run.weaponBoost = {}; return true; }
@@ -5010,9 +5094,7 @@
   function resetGrowth(run, id, stacks, row) {
     if (!run) return false;
     const n = Math.max(1, Math.floor(Number(stacks) || 1));
-    // · 有 → 只扣它那一份（同名其它栏不受影响）；
-    // （`run.growByRow`），也必须按逐栏处理 —— 它自己的成长是 0，卖掉时只扣 0，
-    // 不能把 run 级合计清零（否则另一本账本的累计会被一起抹掉）。
+    // 逐栏记账后，即使本栏没有成长也不能回退到整局合计。
     const hasLedger = !!(row && row.grow && Object.keys(row.grow).length);
     const perRow = !!row && (hasLedger || (!!run.growByRow && id === 'C25'));
     const rowGrow = (key) => (perRow ? growOf(row, key) : 0);
@@ -5034,8 +5116,6 @@
       if (perRow) { subGrow(run, row, 'winStatPower'); subGrow(run, row, 'winStatAgility'); subGrow(run, row, 'winStatSpeed'); }
       else { run.winStatPower = 0; run.winStatAgility = 0; run.winStatSpeed = 0; }
     }
-    // 选取型强化（C32 神兵淬炼 / C33 秘技通神）：加成是绑在这条增益身上的，
-    // 卖出/被替换时必须一起清掉，否则「加成还在、增益已经没了」——
     else if (id === 'C32' || id === 'C33') dropPickBoost(run, id);
 
     else if (id === 'C25') { if (perRow) subGrow(run, row, 'sellBonus'); else run.sellBonus = 0; }
@@ -5128,21 +5208,27 @@
       healAbs(run, Number(buff.mods.healOnGainPct) * globalMul(run) * healBonusMul(run), currentMaxHp(run));
     }
   }
-  // 获得顺序号：商店的「出售增益 / 免费交换」列表要按获得先后倒序排，
+
+  // 出售和交换列表按获得顺序倒排。
   function nextAcqSeq(run) {
     run.acqSeq = Math.max(0, Math.floor(Number(run.acqSeq) || 0)) + 1;
     return run.acqSeq;
   }
+
   // 同名增益按 uid 分别记录层数与附魔。
   function nextUid(run) {
     run.rowUidSeq = Math.max(0, Math.floor(Number(run.rowUidSeq) || 0)) + 1;
     return run.rowUidSeq;
   }
+
   function rowFreeOf(row) { return !!(row && row.slotFree === true); }
+
   // 一条永久增益可以吃多个不同铭文，但同一张铭文不能重复附在同一条上：
   // · 虚空铭文 C37（`pickPermanentFree`）→ 该条不占永久槽位（沿用旧的 slotFree 字段）；
   function rowEnchantsOf(row) { return (row && Array.isArray(row.enchants)) ? row.enchants : []; }
+
   function rowEnchMulOf(row) { const m = Number(row && row.enchMul); return Number.isFinite(m) && m > 0 ? m : 1; }
+
   // 某张铭文能不能附在这一条上（同一条上同一张铭文只能附一次）。
   function rowInscriptionFree(row, inscriptionId) {
     if (!row) return false;
@@ -5159,6 +5245,7 @@
     if (Number.isFinite(m) && m > 0) row.enchMul = rowEnchMulOf(row) * m;
     return row;
   }
+
   // 把镜像字段同步成「被附魔行的 id 去重」。
   function syncSlotFree(run) {
     if (!run) return;
@@ -5181,8 +5268,8 @@
     if (rowFreeOf(row)) return true;
     return !(run.permanent || []).some((b) => b && b.id === row.id && rowFreeOf(b));
   }
-  // 一次附魔选取（pendingPick.kind === 'permBuff'）的合法候选判据 —— 按铭文种类分派：
-  // · 增幅铭文（效果倍率）：同一张铭文不能重复附在同一条上（否则倍率会叠乘），
+
+  // 同一条增益不能重复附加同一种增幅铭文。
   function inscriptionEligible(row, run, inscriptionId) {
     const buff = D().BUFF_BY_ID[inscriptionId];
     const free = !!(buff && buff.mods && buff.mods.pickPermanentFree);
@@ -5196,6 +5283,7 @@
     syncSlotFree(run);
     return row;
   }
+
   // 铭文附魔的落地：C37 免占位、C60 效果 ×倍率。返回给界面用的摘要。
   // · 增幅铭文：记 `enchants` + 乘倍率，同一张铭文不能重复附在同一条上。
   function applyInscription(run, row, inscriptionId, mul) {
@@ -5208,6 +5296,7 @@
     if (!markRowInscription(run, row, inscriptionId, m)) return null;
     return { slotFree: rowFreeOf(row), enchMul: rowEnchMulOf(row), enchants: rowEnchantsOf(row).slice() };
   }
+
   // 加一个 buff。永久类要过 5 格上限（满则返回 needsReplace，由界面选一个替换）。
   function addBuff(run, id, replaceId, opts) {
     const buff = D().BUFF_BY_ID[id];
@@ -5245,8 +5334,7 @@
       save();
       return { ok: true, pendingPick: run.pendingPick };
     }
-    // 铭文类（kind: 'inscription'）：不占栏位，只登记「待选一条永久增益」。
-    // 两种铭文共用这一条路径，差别在落地时（见 applyInscription）：
+    // 铭文不占栏位，具体效果在选定永久增益后应用。
     if (buff.mods && (buff.mods.pickPermanentFree || buff.mods.pickPermanentMul)) {
       if (!D().hasTag(buff, 'repeatable') && (run.pickBuffIds || []).includes(buff.id)) {
         return { ok: false, msg: '这类选取增益一局只能获得一次。' };
@@ -5419,7 +5507,7 @@
       out.discount = m.shopDiscount;
     }
     if (m.openShop) {
-// 【100 层循环】整百层不开店：makeShop 会返回 null，这里必须判空再挂标记。
+// 整百层不开店，makeShop 可能返回 null。
       run.shop = makeShop(run);
       if (run.shop) {
         run.shop.postBattle = true;
@@ -5430,6 +5518,7 @@
     save();
     return out;
   }
+
   // 限次增益的开关。`ref` 优先当 uid（精确切那一条），否则按 id 取第一条。
   function toggleLimited(ref, on) {
     const run = endless().run;
@@ -5463,37 +5552,17 @@
     return { ok: true, on: want, skipped };
   }
 
-
   const PICKABLE_DEFENSE = [16, 7];
   const isPickableDefense = (id) => PICKABLE_DEFENSE.indexOf(Number(id)) >= 0;
   const PICKABLE_COSMOS = 14;
   const isPickableCosmos = (id) => Number(id) === PICKABLE_COSMOS;
-
   const COSMOS_PICK_BOOST = 1;
   const DEFENSE_PICK_BOOST = 2.0;
   const JUE_DUI_PICK_BOOST = 1.5;
   const defensePickBoostOf = (id) => (Number(id) === 16 ? JUE_DUI_PICK_BOOST : DEFENSE_PICK_BOOST);
-
   const PICK_NOTE = { 14: '开战第一招必放', 16: '触发概率提升', 7: '触发概率提升' };
 
-
-  function grantRunSkill(run, id) {
-    const n = Number(id);
-    if (!run || isHeroRun(run) || !(n > 0)) return false;
-    run.grantedSkills = Array.isArray(run.grantedSkills) ? run.grantedSkills : [];
-    if (run.grantedSkills.some((x) => Number(x) === n)) return false;
-    run.grantedSkills.push(n);
-    return true;
-  }
-  const ownsSkill = (run, id) => {
-    const sid = Number(String(id).split(':')[0]);
-    if (((isHeroRun(run) ? run.hero : S()).skills || [])
-      .some((sk) => Number(String(sk).split(':')[0]) === sid)) return true;
-    return !!(run && Array.isArray(run.grantedSkills) && run.grantedSkills.some((x) => Number(x) === sid));
-  };
-
-  // 这一次「附魔三选一」到底是哪张铭文触发的 —— 候选、可行性与界面标记共用这一个出口。
-  // ⚠ 不要在这里调 `endless()`：`endless()` 会走 normalizeRun → parkStalePendingPick →
+  // 读档归一化也会检查铭文，此处不得调用 endless() 触发递归。
   function activeInscriptionId(kind, run, pending) {
     const pend = pending || (run && run.pendingPick) || null;
     if (pend && pend.kind === kind && pend.buffId) return pend.buffId;
@@ -5510,6 +5579,7 @@
     if (t === '主动') return true;
     return isPickableDefense(Number(id)) || isPickableCosmos(Number(id));
   }
+
   function rollPickCandidates(run, kind) {
     if (!run) return [];
     if (kind === 'permBuff') {
@@ -5554,9 +5624,7 @@
       }
       return pool.slice(0, 3);
     }
-    // 秘技通神（C33）：只抽主动技能，外加两条特殊技能 —— 防御被动（绝对防御/龟甲术）
-    // ⚠ 判据抽到模块级（`pickableSkillId`）：`hasPickTargets('skill')` 必须与这里的候选同口径，
-    // 否则又会出现「判定说有目标、界面候选 0 个」的弹窗死循环。
+    // 技能候选必须与 hasPickTargets 共用 pickableSkillId。
     let list;
     if (kind === 'skill') {
       list = runSkills(run).filter((sk) => sk && pickableSkillId(sk.id));
@@ -5597,6 +5665,21 @@
     if (pending) { pending.candidates = candidates; save(); }
     return candidates;
   }
+
+  function grantRunSkill(run, id) {
+    const n = Number(id);
+    if (!run || isHeroRun(run) || !(n > 0)) return false;
+    run.grantedSkills = Array.isArray(run.grantedSkills) ? run.grantedSkills : [];
+    if (run.grantedSkills.some((x) => Number(x) === n)) return false;
+    run.grantedSkills.push(n);
+    return true;
+  }
+  const ownsSkill = (run, id) => {
+    const sid = Number(String(id).split(':')[0]);
+    if (((isHeroRun(run) ? run.hero : S()).skills || [])
+      .some((sk) => Number(String(sk).split(':')[0]) === sid)) return true;
+    return !!(run && Array.isArray(run.grantedSkills) && run.grantedSkills.some((x) => Number(x) === sid));
+  };
 
   function applyPickBuff(kind, id) {
     const run = endless().run;
@@ -5643,7 +5726,7 @@
         return { ok: true, kind, id: row.id, uid: row.uid, broken: n, name: def.name };
       }
       if (isBrandBuff(def)) return { ok: false, msg: '烙印类限次增益不能用延续铭文。' };
-      // （`noExtend`）—— 候选那边已经过滤掉了，这里再挡一道（老存档 / 直接调 API）。
+      // 旧档或直接调用也必须遵守 noExtend。
       if (def.noExtend) return { ok: false, msg: '【' + (def.name || row.id) + '】是流程类增益，延续铭文不能延长它。' };
       const add = Math.max(1, Math.floor(Number(pend.addUses) || 1));
       row.uses = Math.max(0, Math.floor(Number(row.uses) || 0)) + add;
@@ -5683,7 +5766,9 @@
     return { ok: true, kind, id: Number(id), pct: pct };
   }
 
-
+  function instantOwnedCount(run, id) {
+    return TowerData.instantOwned(run, id);
+  }
 
   function grantShopEnterCoins(run) {
     const enterStacks = stacksOf(run, 'C59');
@@ -5695,12 +5780,12 @@
     }
     return enterCoins;
   }
+
   // 开一次商店。
   // 休整商店（openRestShop）/ 立即开店都是独立入口，它们会先把 E04 的份数吃掉。
   // 另外 openRestShop 也必须把 activeShopCredit 传进来 —— 它和「打完这场再开的店」
   function makeShop(run, e01Pct) {
-    // 那三层是「觐见魔王」三连战，中途插一家店很别扭；x5 层照旧开。
-    // 覆盖所有入口：每 5 层的结算商店、休整商店、E01 立即进货、调试台手开 ——
+    // 所有开店入口均需排除整百层三连战。
     if (D().layerNoShop(run && run.layer)) return null;
     // 兜底：上一家「合并折扣店」如果没走 closeShop 就被顶掉（极少数路径，例如同场又开了
     if (run.shop && run.shop.combinedCoupon === true && run.shop.mint !== true) {
@@ -5743,7 +5828,6 @@
     return shop;
   }
 
-
   function buffStaticWeightOf(b) {
     return Math.max(0, Number(b && b.shopWeight) || 1);
   }
@@ -5777,20 +5861,9 @@
     }
     return m;
   }
+
   function buffWeightOf(run, b) {
     return buffStaticWeightOf(b) * buffDynamicPenaltyOf(run, b);
-  }
-
-
-  function dynamicTierWeights(baseTier, run, list) {
-    const base = Array.isArray(baseTier) && baseTier.length ? baseTier : D().RARITY_WEIGHTS;
-    const sum = [0, 0, 0, 0], n = [0, 0, 0, 0];
-    for (const b of list || []) {
-      const r = Math.max(0, Math.min(3, Math.floor(Number(b && b.rarity) || 0)));
-      const m = buffDynamicPenaltyOf(run, b);
-      sum[r] += Math.max(0, Number(m) || 0); n[r] += 1;
-    }
-    return base.map((v, r) => (n[r] > 0 ? Math.max(0, Number(v) || 0) * (sum[r] / n[r]) : 0));
   }
 
   function rollableTierWeights(weights, fallback) {
@@ -5802,6 +5875,7 @@
     const n = Math.floor(Number((D().LEGEND_PITY || {}).slots));
     return Number.isFinite(n) && n >= 1 ? n : 120;
   }
+
   function legendPityOf(run) { return Math.max(0, Math.floor(Number(run && run.legendPity) || 0)); }
 
   function legendPityReady(run, candidates) {
@@ -5825,6 +5899,7 @@
     if (base <= 0) return 0;
     return run ? base * buffDynamicPenaltyOf(run, b) : base;
   }
+
   // 记一笔：掷到传奇清零，否则 +1；传奇池为空时不累加。
   function notePityRoll(run, buff, hasLegendCandidate) {
     if (!run) return;
@@ -5862,6 +5937,7 @@
     for (const b of list) { roll -= weightOf(b); if (roll < 0) return b; }
     return list[list.length - 1];
   }
+
   function rollShopSlots(run, paid) {
     const pool = D().shopPool || D().endlessPool, slots = [], taken = new Set();
 
@@ -5910,12 +5986,13 @@
     if (gain > 0) { run.shop.enterCoins = 0; save(); }
     return gain;
   }
+
   function shopState() {
     const run = endless().run;
     if (!run || !run.shop) return null;
 
     if (D().layerNoShop(run.layer)) return null;
-    // 铸币商店（run.shop.mint）与试炼商店共用这一份快照，界面按 `mint` 分流：
+    // 两类商店共用一份快照，界面按 mint 区分。
     const mint = !!run.shop.mint;
     return { coins: run.coins, layer: run.shop.layer, mint: mint,
 
@@ -6011,7 +6088,8 @@
       : Math.max(1, Number(tiers[Math.min(tiers.length - 1, Math.floor(Math.max(0, procs) / Math.max(1, Math.floor(Number(m.shopSpendTierSize) || 20))))]) || 1);
     return row ? enchCost(base, rowEnchMulOf(row)) : base;
   }
-  // ⚠ 只用于 `shopSpendStep` / `shopSpendLimited` 这类花多少钱的门槛，
+
+  // 附魔倍率只用于消费门槛。
   function enchCost(value, enchMul) {
     const base = Math.max(1, Math.round(Number(value) || 0));
     const mul = Number(enchMul) > 0 ? Number(enchMul) : 1;
@@ -6019,6 +6097,7 @@
     const stacks = Math.max(1, Math.round(Math.log(mul) / Math.log(1.5)));
     return Math.max(1, Math.round(base * Math.pow(0.75, stacks)));
   }
+
   // 界面 / 存档 / 探针继续读它们即可。
 
   function clearSpendProgress(run, id) {
@@ -6027,6 +6106,7 @@
       if (row && row.id === id) { row[key] = 0; if (id === 'C36') row.procs = 0; }
     }
   }
+
   // 把各栏进度汇总回镜像字段（界面只读这几个）。
   function syncSpendMirrors(run) {
     const sum = (id, key) => (run.permanent || []).reduce((n, b) =>
@@ -6035,6 +6115,7 @@
     run.shopSpendProcs = sum('C36', 'procs');
     run.shopSpendLimited = sum('C58', 'limitedSpend');
   }
+
   function addShopSpend(run, amount, flags) {
     const spend = Math.max(0, Number(amount) || 0);
     if (!(spend > 0)) return null;
@@ -6112,53 +6193,17 @@
     if (!gained.length && !limited.length) return null;
     return { gained: gained, limited: limited, spendGain: Object.assign({}, run.spendGain || {}) };
   }
-  // 试炼商店专用操作（买 / 刷新 / 卖 / 买铸币）的守门：
-  // 两套 API 不能互相调用 —— 否则会出现「用试炼币买走铸币货架上的东西」这种串味。
+
+  // 两类商店使用不同货币，不能交叉调用。
   function trialShopGuard(run) {
     if (run && run.shop && run.shop.mint) {
       return { ok: false, msg: '这里是铸币商店：请用铸币购买、或者用免费交换。' };
     }
     return null;
   }
-  function buyShopSlot(index, replaceId, opts) {
-    const run = endless().run;
-    if (!run || !run.shop) return { ok: false };
-    if (run.pendingPick) return { ok: false, msg: '请先完成上一次购买的选择。' };
-    const guard = trialShopGuard(run);
-    if (guard) return guard;
-    const slot = run.shop.slots[index];
-    if (!slot || slot.sold) return { ok: false };
-    const buff = D().BUFF_BY_ID[slot.id];
-    const permanentFull = occupiesPermSlot(buff) && permUsed(run) >= permSlots(run) &&
-      !(run.permanent || []).some((b) => b.id === buff.id);
-    if (permanentFull && !replaceId) {
-      return { ok: false, needsReplace: true, buff, msg: '永久增益已满 5 个，请选择要替换掉的增益。' };
-    }
-    const price = shopPriceOf(buff, slot);
-    if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足。' };
-    if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
-    slot.sold = true;
-    const res = addBuff(run, slot.id, replaceId, opts);
-    if (!res || !res.ok) {
-      if (!freeCoinSpend()) { run.coins += price; run.coinsSpent = Math.max(0, (Number(run.coinsSpent) || 0) - price); }
-      slot.sold = false;
-      save();
-      return { ok: false, msg: (res && res.msg) || '这件增益现在买不了。' };
-    }
-
-
-    const c36After = stacksOf(run, 'C36');
-    const spend = addShopSpend(run, price, { assumeOwned: c36After > 0 });
-    const pts = scoreBuffAcquire(run, buff);
-    // 买走这一页的传奇后立刻清空保底计数：这一页已经兑现了保底，
-    // 不能让页面末尾「传奇之后的空格」继续带到下一页。
-    if (buff && buff.rarity === 3) run.legendPity = 0;
-    save();
-    return { ok: true, buff, price, instant: !!res.instant, score: pts,
-      msg: res.msg, heroResult: res, pendingPick: res.pendingPick || null, shopSpend: spend || undefined };
-  }
 
   function buyShopHeal() { return buyRetryToken(); }
+
   function buyRetryToken() {
     const run = endless().run;
     if (!run || !run.shop) return { ok: false, msg: '商店还没开张。' };
@@ -6176,6 +6221,7 @@
     save();
     return { ok: true, left: run.retryToken, price: price, shopSpend: spend };
   }
+
   function rerollShop() {
     const run = endless().run;
     if (!run || !run.shop) return { ok: false, msg: '商店还没开张。' };
@@ -6216,63 +6262,6 @@
     const pct = Math.max(0, Number(shop.discountPct) || 0.5);
     return Math.max(1, Math.round(base * (1 - pct)));
   }
-  function debugGrantBuff(id) {
-    const run = endless().run;
-    if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
-    const buff = D().BUFF_BY_ID[id];
-    if (!buff) return { ok: false, msg: '没有这个增益。' };
-    const res = addBuff(run, id);
-    save();
-    return { ok: !!(res && res.ok), buff, res };
-  }
-  // 调试台：失去一条增益。`ref` 优先当 uid（精确移除那一条），否则按 id 取最后一条。
-  function debugLoseBuff(ref) {
-    const run = endless().run;
-    if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
-    if (run.pendingPick && run.pendingPick.buffId === ref) {
-      run.pendingPick = null;
-      run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== ref);
-      dropPickBoost(run, ref);
-      logBuff(run, ref, 'lose', { detail: '调试台取消待选取' });
-      save();
-      return { ok: true, id: ref, cancelledPick: true };
-    }
-
-    const hit = findRowRef(run, ref);
-    if (hit) {
-      const row = hit.row, list = hit.list, id = row.id;
-      const removedStacks = Math.max(1, Math.floor(Number(row.stacks) || 1));
-      list.splice(list.indexOf(row), 1);
-      resetGrowth(run, id, removedStacks, row);
-      syncSlotFree(run);
-      run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== id);
-      run.permSlotIds = (run.permSlotIds || []).filter((x) => x !== id);
-      dropPickBoost(run, id);
-      if (run.pendingPick && run.pendingPick.buffId === id) run.pendingPick = null;
-      logBuff(run, id, 'lose', { detail: '调试台失去' });
-      save();
-      return { ok: true, id, uid: row.uid };
-    }
-
-    for (const list of [run.permSlotIds || [], run.pickBuffIds || []]) {
-      const i = (list || []).findIndex((b) => (typeof b === 'string' ? b === ref : b.id === ref));
-      if (i >= 0) {
-        const removed = list[i];
-        const id = typeof removed === 'string' ? removed : removed.id;
-        list.splice(i, 1);
-        resetGrowth(run, id, 1);
-        syncSlotFree(run);
-        run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== id);
-        run.permSlotIds = (run.permSlotIds || []).filter((x) => x !== id);
-        dropPickBoost(run, id);
-        if (run.pendingPick && run.pendingPick.buffId === id) run.pendingPick = null;
-        logBuff(run, id, 'lose', { detail: '调试台失去' });
-        save();
-        return { ok: true, id };
-      }
-    }
-    return { ok: false, msg: '本局没有这个增益。' };
-  }
 
   function sellPriceOf(run, buff, stacks, row) {
     const sellBack = buff.kind === 'limited'
@@ -6289,6 +6278,7 @@
       : base;
     return unit * n;
   }
+
   // 卖出：`ref` 优先当 uid（精确卖那一条），否则按 id 卖最后拿到的那一栏（LIFO）。
   function sellBuff(ref) {
     const run = endless().run;
@@ -6327,6 +6317,7 @@
     save();
     return { ok: true };
   }
+
   function closeShop() {
 
     { const r = endless().run; if (r && r.shop) r.shop.discount = false; }
@@ -6350,9 +6341,6 @@
     return { ok: true };
   }
 
-
-
-
   function applyShopHalfCount(slots, count) {
     let left = Math.max(0, Math.floor(Number(count) || 0));
     if (!left || !Array.isArray(slots) || !slots.length) return 0;
@@ -6374,8 +6362,6 @@
     return applied;
   }
 
-
-
   // 这一场打完之后要不要刷出铸币商店（只判定，不动任何状态）。
   function rollMintShop(run, layer) {
     const L = Math.max(1, Math.floor(Number(layer) || 1));
@@ -6390,8 +6376,8 @@
       && !(taken && taken.has(b.id))
       && ownable(run, b) && poolFilter(run, b));
   }
-
   const MINT_SWAP_SLOT = Object.freeze({ id: 'MINT_SWAP', swap: true, sold: false, price: 0, listPrice: 0 });
+
   function mintSwapSlot() { return Object.assign({}, MINT_SWAP_SLOT); }
 
   function rollMintSlots(run, opts) {
@@ -6438,6 +6424,7 @@
     }
     return slots;
   }
+
   function makeMintShop(run, layer) {
 
     const slots = rollMintSlots(run, { fixedSwap: true });
@@ -6469,6 +6456,7 @@
     run.phase = 'shop';
     return run.shop;
   }
+
   // 铸币商店里「等价交换」可不可以进行：
   // · 初始进店：第一格固定有等价交换，可以直接交换（兼容旧调用 / 测试）；
   function swapAllowedOf(run) {
@@ -6476,6 +6464,7 @@
     if (!shop || !shop.mint || shop.swapped === true) return false;
     return shop.swapOpen === true || !(Number(shop.rerollCount) > 0);
   }
+
   // 收摊：买 / 换完成、或玩家直接走人 —— 这家店立刻消失（不会再来）。
   // 20/30… 层先放弃一个永久增益，否则直接推进到下一层 —— 否则整局会卡在
   function closeMintShop(run) {
@@ -6486,51 +6475,6 @@
     if (boundary) { advancePastBoundaryShop(run); return true; }
     run.phase = null;
     return true;
-  }
-
-  function buyMintSlot(index, replaceId, opts) {
-    const run = endless().run;
-    if (run && run.pendingPick) return { ok: false, msg: '请先完成上一次购买的选择。' };
-    if (!run || !run.shop || !run.shop.mint) return { ok: false, msg: '现在不在铸币商店里。' };
-    const slot = run.shop.slots[index];
-    if (!slot || slot.sold) return { ok: false, msg: '这件已经卖掉了。' };
-
-    if (slot.swap) {
-      if (!sellListOf('endless').length) {
-        return { ok: false, msg: '现在没有可以拿去交换的永久 / 限次增益。' };
-      }
-      slot.sold = true;
-      run.shop.swapOpen = true;
-      save();
-      return { ok: true, swap: true, price: 0, left: Math.max(0, Number(run.retryToken) || 0) };
-    }
-    const buff = D().BUFF_BY_ID[slot.id];
-    if (!buff) return { ok: false, msg: '没有这件增益。' };
-    const base = D().mintPrice(buff);
-
-    const price = slot.half ? Math.floor(base / 2) : base;
-    const tokens = Math.max(0, Math.floor(Number(run.retryToken) || 0));
-    if (!freeCoinSpend() && tokens < price) return { ok: false, msg: '铸币不足（需要 ' + price + ' 枚，现有 ' + tokens + ' 枚）。' };
-    const permanentFull = occupiesPermSlot(buff) && permUsed(run) >= permSlots(run) &&
-      !(run.permanent || []).some((b) => b.id === buff.id);
-    if (permanentFull && !replaceId) {
-      return { ok: false, needsReplace: true, buff, msg: '永久增益已满，请选择要替换掉的增益。' };
-    }
-    if (!freeCoinSpend()) run.retryToken = tokens - price;
-    slot.sold = true;
-    const res = addBuff(run, slot.id, replaceId, opts);
-    if (!res || !res.ok) {
-      run.retryToken = tokens;
-      slot.sold = false;
-      save();
-      return { ok: false, msg: (res && res.msg) || '这件增益现在买不了。' };
-    }
-    const pts = scoreBuffAcquire(run, buff);
-
-    closeMintShop(run);
-    save();
-    return { ok: true, buff, price, left: run.retryToken, instant: !!res.instant,
-      msg: res.msg, heroResult: res, score: pts, pendingPick: res.pendingPick || null };
   }
 
   function takeOwnedBuff(run, ref, detail) {
@@ -6583,6 +6527,7 @@
     const anyList = D().mintPool.filter((b) => b.id !== srcId && ownable(run, b) && poolFilter(run, b));
     return anyList.length ? (pickByShopWeight(anyList, run) || anyList[0]) : null;
   }
+
   // 免费交换：拿自己的一件永久 / 限次增益，换一件新的（不花铸币）；做成就收摊。
   // `ref` 优先当 uid（交换指定的那一条），否则按 id 取最后一条。
   function swapMintBuff(ref) {
@@ -6622,6 +6567,7 @@
     return { ok: true, from: id, fromUid: row.uid, fromName: buff.name, fromRarity: buff.rarity,
       buff: target, score: pts, pendingPick: res.pendingPick || null };
   }
+
   // 免费刷新货架（一次）。刷新之后就不能再用「免费交换」了。
   function rerollMintShop() {
     const run = endless().run;
@@ -6651,33 +6597,97 @@
     return { ok: true, layer: run.layer };
   }
 
-
-
-  function checkpointInfo() {
-    const run = endless().run;
-    if (!run) return null;
-    const s = D().endlessSegment(run.layer);
-    const coins = Math.max(0, Math.floor(Number(run.coins) || 0));
-    const tokens = Math.max(0, Math.floor(Number(run.retryToken) || 0));
-    if (ONLINE) {
-
-      const pv = previewSettleTickets(run);
-      const step = Math.max(1, Number(window.TowerRewards && window.TowerRewards.LAYERS_PER_TICKET) || 10);
-      return { layer: run.layer, score: run.score, coins, retryToken: tokens,
-        ticketsNow: pv.total, ticketsNowTotal: pv.total,
-        ticketsNext: Math.min(pv.rawTickets + 1, pv.weekLeft),
-        nextCheckpoint: (Math.floor(pv.bestLayer / step) + 1) * step,
-        online: true, bestLayer: pv.bestLayer, layerTickets: pv.layerTickets,
-        mintBonus: pv.bonusTickets, rawTickets: pv.rawTickets, total: pv.total,
-        capped: pv.capped, weekTickets: pv.weekTickets, weekCap: pv.weekCap, weekLeft: pv.weekLeft };
+  function dynamicTierWeights(baseTier, run, list) {
+    const base = Array.isArray(baseTier) && baseTier.length ? baseTier : D().RARITY_WEIGHTS;
+    const sum = [0, 0, 0, 0], n = [0, 0, 0, 0];
+    for (const b of list || []) {
+      const r = Math.max(0, Math.min(3, Math.floor(Number(b && b.rarity) || 0)));
+      const m = buffDynamicPenaltyOf(run, b);
+      sum[r] += Math.max(0, Number(m) || 0); n[r] += 1;
     }
-    const now = D().endlessTickets(run.layer);
-    return { layer: run.layer, score: run.score, coins, retryToken: tokens,
-      ticketsNow: now,
+    return base.map((v, r) => (n[r] > 0 ? Math.max(0, Number(v) || 0) * (sum[r] / n[r]) : 0));
+  }
 
-      ticketsNowTotal: now + tokens,
-      ticketsNext: D().endlessTickets((s + 1) * 5),
-      nextCheckpoint: (s + 1) * 5 };
+  function buyShopSlot(index, replaceId, opts) {
+    const run = endless().run;
+    if (!run || !run.shop) return { ok: false };
+    if (run.pendingPick) return { ok: false, msg: '请先完成上一次购买的选择。' };
+    const guard = trialShopGuard(run);
+    if (guard) return guard;
+    const slot = run.shop.slots[index];
+    if (!slot || slot.sold) return { ok: false };
+    const buff = D().BUFF_BY_ID[slot.id];
+    const permanentFull = occupiesPermSlot(buff) && permUsed(run) >= permSlots(run) &&
+      !(run.permanent || []).some((b) => b.id === buff.id);
+    if (permanentFull && !replaceId) {
+      return { ok: false, needsReplace: true, buff, msg: '永久增益已满 5 个，请选择要替换掉的增益。' };
+    }
+    const price = shopPriceOf(buff, slot);
+    if (!freeCoinSpend() && run.coins < price) return { ok: false, msg: '试炼币不足。' };
+    if (!freeCoinSpend()) { run.coins -= price; run.coinsSpent = (run.coinsSpent || 0) + price; }
+    slot.sold = true;
+    const res = addBuff(run, slot.id, replaceId, opts);
+    if (!res || !res.ok) {
+      if (!freeCoinSpend()) { run.coins += price; run.coinsSpent = Math.max(0, (Number(run.coinsSpent) || 0) - price); }
+      slot.sold = false;
+      save();
+      return { ok: false, msg: (res && res.msg) || '这件增益现在买不了。' };
+    }
+
+    const c36After = stacksOf(run, 'C36');
+    const spend = addShopSpend(run, price, { assumeOwned: c36After > 0 });
+    const pts = scoreBuffAcquire(run, buff);
+    // 买走这一页的传奇后立刻清空保底计数：这一页已经兑现了保底，
+    // 不能让页面末尾「传奇之后的空格」继续带到下一页。
+    if (buff && buff.rarity === 3) run.legendPity = 0;
+    save();
+    return { ok: true, buff, price, instant: !!res.instant, score: pts,
+      msg: res.msg, heroResult: res, pendingPick: res.pendingPick || null, shopSpend: spend || undefined };
+  }
+
+  function buyMintSlot(index, replaceId, opts) {
+    const run = endless().run;
+    if (run && run.pendingPick) return { ok: false, msg: '请先完成上一次购买的选择。' };
+    if (!run || !run.shop || !run.shop.mint) return { ok: false, msg: '现在不在铸币商店里。' };
+    const slot = run.shop.slots[index];
+    if (!slot || slot.sold) return { ok: false, msg: '这件已经卖掉了。' };
+
+    if (slot.swap) {
+      if (!sellListOf('endless').length) {
+        return { ok: false, msg: '现在没有可以拿去交换的永久 / 限次增益。' };
+      }
+      slot.sold = true;
+      run.shop.swapOpen = true;
+      save();
+      return { ok: true, swap: true, price: 0, left: Math.max(0, Number(run.retryToken) || 0) };
+    }
+    const buff = D().BUFF_BY_ID[slot.id];
+    if (!buff) return { ok: false, msg: '没有这件增益。' };
+    const base = D().mintPrice(buff);
+
+    const price = slot.half ? Math.floor(base / 2) : base;
+    const tokens = Math.max(0, Math.floor(Number(run.retryToken) || 0));
+    if (!freeCoinSpend() && tokens < price) return { ok: false, msg: '铸币不足（需要 ' + price + ' 枚，现有 ' + tokens + ' 枚）。' };
+    const permanentFull = occupiesPermSlot(buff) && permUsed(run) >= permSlots(run) &&
+      !(run.permanent || []).some((b) => b.id === buff.id);
+    if (permanentFull && !replaceId) {
+      return { ok: false, needsReplace: true, buff, msg: '永久增益已满，请选择要替换掉的增益。' };
+    }
+    if (!freeCoinSpend()) run.retryToken = tokens - price;
+    slot.sold = true;
+    const res = addBuff(run, slot.id, replaceId, opts);
+    if (!res || !res.ok) {
+      run.retryToken = tokens;
+      slot.sold = false;
+      save();
+      return { ok: false, msg: (res && res.msg) || '这件增益现在买不了。' };
+    }
+    const pts = scoreBuffAcquire(run, buff);
+
+    closeMintShop(run);
+    save();
+    return { ok: true, buff, price, left: run.retryToken, instant: !!res.instant,
+      msg: res.msg, heroResult: res, score: pts, pendingPick: res.pendingPick || null };
   }
 
   function settleEndless() {
@@ -6692,6 +6702,7 @@
     save();
     return out;
   }
+
   // 整百层最终战胜利后主动离场；沿用同一发奖 API，只在真正结束本局时入包。
   function settleEndlessVictory() {
     const e = endless(), run = e.run;
@@ -6707,6 +6718,7 @@
     save();
     return out;
   }
+
   // 结算商店（每 5 层）关掉之后的去向：20/30… 层先放弃一个永久增益，否则推进到下一层。
   // 判据必须用「可放弃的候选」而不是 permanent.length：C32/C33/C63 带 hidden，
   // 不会进候选，只按长度判断会写进一个永远选不完的 sacrifice 阶段。
@@ -6723,6 +6735,7 @@
     save();
     return { ok: true, layer: run.layer };
   }
+
   function continueFromShop() {
     const run = endless().run;
     if (!run || run.phase !== 'shop') return { ok: false };
@@ -6730,17 +6743,132 @@
     return advancePastBoundaryShop(run);
   }
 
+  // 轮内第 20 层开始才需交增益，第 110 层仍算轮内第 10 层。
+  function needPermSacrifice(layer) {
+    const n = Math.max(0, Math.floor(Number(layer) || 0));
+    return D().cycleLayer(n) >= 20 && n % 10 === 0 && D().sacrificeAllowed(n);
+  }
 
+  function sacrificeCandidates(run) {
+    return (run.permanent || [])
+      .map((b) => ({ id: b.id, uid: b.uid, slotFree: rowFreeOf(b), stacks: Math.max(1, Math.floor(Number(b.stacks) || 1)),
+        buff: D().BUFF_BY_ID[b.id] }))
+      .filter((x) => x.buff && !D().hasTag(x.buff, 'hidden'));
+  }
+
+  function sacrificePerm(ref) {
+    const run = endless().run;
+    if (!run || run.phase !== 'sacrifice') return { ok: false, msg: '现在不是放弃永久增益的时机。' };
+    const hit = findRowRef(run, ref);
+    const row = hit && hit.list === run.permanent ? hit.row : null;
+    if (!row) return { ok: false, msg: '只能放弃你已有的永久增益。' };
+    const id = row.id;
+    const pick = { id: id, buff: D().BUFF_BY_ID[id] };
+    if (!pick.buff) return { ok: false, msg: '只能放弃你已有的永久增益。' };
+
+    row.stacks = Math.max(0, Math.floor(Number(row.stacks) || 1) - 1);
+    if (row.stacks <= 0) {
+
+      run.permanent = run.permanent.filter((b) => b !== row);
+    }
+
+    syncSlotFree(run);
+
+    const mods = pick.buff.mods || {};
+    if (mods.permSlot) run.permSlots = Math.max(0, (Number(run.permSlots) || 0) - mods.permSlot);
+
+    if (id === 'C32' || id === 'C33') { dropPickBoost(run, id); run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== id); }
+    const log = { id: id, name: pick.buff.name, stacks: row.stacks };
+    run.lastSacrifice = { id: id, name: pick.buff.name, layer: run.layer };
+    run.phase = null;
+    advanceLayer(run, 'endless');
+
+    noteSacrificeDoneStory(run);
+    const lost = applyBrokenMarkLoss(run);
+    save();
+    return { ok: true, sacrificed: log, lostMark: lost, layer: run.layer };
+  }
+
+  // 旧档 / 只有隐藏永久增益时 phase 可能已经是 sacrifice 但没有候选：
+  // 直接推进到下一层，避免界面每次重画都再弹一次空弹窗。
+  function skipEmptySacrifice() {
+    const run = endless().run;
+    if (!run || run.phase !== 'sacrifice') return { ok: false };
+    if (sacrificeCandidates(run).length) return { ok: false, msg: '还有可放弃的永久增益。' };
+    run.phase = null;
+    advanceLayer(run, 'endless');
+    save();
+    return { ok: true, layer: run.layer };
+  }
+
+  function applyBrokenMarkLoss(run) {
+
+    if (run && run.mode === 'tower') return null;
+    // 掉落规则按轮内层号判断，跨百层后重新计数。
+    if (!D().canBrandLoss(run && run.layer)) return null;
+    const layer = Math.max(0, Math.floor(Number(run && run.layer) || 0));
+    const lost = loseRandomBrokenMark(run);
+    if (!lost) return null;
+    run.lostMarks = (run.lostMarks || []).concat([{ layer: layer, label: lost.label }]).slice(-20);
+    // 第一次被塔夺走烙印：挂上 `layer31` 那一段（并让提示窗停留久一点）。
+    // 顺序是「先提示、后剧情」—— pendingStory 不会顶掉提示窗，界面在提示点掉之后再播。
+    noteFirstMarkLostStory(run);
+    return lost;
+  }
+
+  function settleFromShop() {
+    const run = endless().run;
+    if (!run || run.phase !== 'shop') return { ok: false };
+
+    if (run.shop && run.shop.mint && run.shop.boundary !== true) {
+      return { ok: false, msg: '铸币商店不能结算离场。' };
+    }
+    run.phase = 'checkpoint';
+    return settleEndless();
+  }
+
+  function continueEndless() {
+    const run = endless().run;
+    if (!run || run.phase !== 'checkpoint') return { ok: false };
+    run.phase = null;
+    advanceLayer(run, 'endless');
+    save();
+    return { ok: true, layer: run.layer };
+  }
+
+  function abandon(mode) {
+    if (mode === 'tower') {
+      const run = tower().run;
+      if (!run || run.attempt) return { ok: false };
+      const layer = run.layer;
+      tower().run = null;
+      tower().retry = null;
+      save();
+      return { ok: true, layer };
+    }
+    const run = endless().run;
+    if (!run || run.attempt) return { ok: false };
+    const out = { ok: true, score: run.score, layer: run.layer };
+    out.summary = buildEndlessSummary(run, 'lose', 'abandon');
+    settleScore(run, out);
+    settleRunTickets(run, out);
+    finishEndlessSummary(out);
+    endless().run = null;
+    save();
+    return out;
+  }
 
   const MIRROR_STAT_KEYS = ['power', 'agility', 'speed', 'maxHp'];
   const MIRROR_COMBAT_KEYS = ['critBonus', 'critDmgBonus', 'dodgeBonus', 'dodgeMul', 'takenMul',
     'regenPct', 'lifestealPct', 'shellPct', 'thornsPct', 'reflectImmune', 'mustHitAll'];
+
   // 存档数值收口：浮点求和会留下 4.800000000000001 这种尾巴，照影面板会原样显示。
   // 统一保留 4 位小数（治疗/闪避/减伤这些都够用），同时保证快照往返不再漂移。
   function roundMirrorNumber(v) {
     const n = Number(v);
     return Number.isFinite(n) ? Math.round(n * 10000) / 10000 : n;
   }
+
   function cleanMirrorCombat(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     const out = {};
@@ -6756,6 +6884,7 @@
     }
     return out;
   }
+
   function applyMirrorCombat(run, me) {
     if (!run || run.mode !== 'endless') return;
     const saved = run.mirrorSnapshot && run.mirrorSnapshot.combat;
@@ -6778,6 +6907,7 @@
     if (actor.healMul != null) combat.healMul = Number(actor.healMul);
     return cleanMirrorCombat(combat);
   }
+
   // 带这些 mod 的增益不进入快照。
   const MIRROR_INRUN_MODS = Object.freeze([
     'catchUpPct', 'roundStatPct', 'roundMaxHpMul',
@@ -6812,6 +6942,7 @@
     const m = def.mods || {};
     return !MIRROR_INRUN_MODS.some((key) => m[key] != null);
   }
+
   // 照影取样用克隆：剔除纯局内增益、清零成长/运营字段，避免它们通过 adjustMe 混进快照。
   function mirrorProbeRun(run) {
     const probe = cloneRun(run);
@@ -6833,6 +6964,7 @@
     probe.env = []; probe.debuffs = [];
     return probe;
   }
+
   function cleanMirrorSnapshot(value) {
     if (!value || value.version !== 1 || !value.stats) return null;
     const through = Math.max(0, Math.floor(Number(value.absorbedThrough) || 0));
@@ -6847,16 +6979,19 @@
     for (const key of MIRROR_STAT_KEYS) source[key] = Math.max(1, Number(value.source && value.source[key]) || 1);
     return { version: 1, absorbedThrough: through, stats, source, combat: cleanMirrorCombat(value.combat) };
   }
+
   function mirrorStatsOf(run) {
     const snap = run && run.mode === 'endless' && cleanMirrorSnapshot(run.mirrorSnapshot);
     const stats = {};
     for (const key of MIRROR_STAT_KEYS) stats[key] = snap ? snap.stats[key] : { mul: 1, flat: 0 };
     return stats;
   }
+
   function mirrorStatValue(run, key, value) {
     const part = mirrorStatsOf(run)[key];
     return Math.max(1, Math.round(Number(value) * part.mul + part.flat));
   }
+
   function applyMirrorStats(run, me) {
     if (!run || run.mode !== 'endless' || !run.mirrorSnapshot) return;
     const ratio = clamp01(Number(me.hp) / Math.max(1, Number(me.maxHp) || 1));
@@ -6888,6 +7023,7 @@
     return cleanMirrorSnapshot({ version: 1, absorbedThrough: layer, stats,
       source: source, combat: mirrorCombatAtFirstRound(me) });
   }
+
   function clearMirrorBuild(run, mirror) {
 
     const blade = bladeRowOf(run);
@@ -6921,8 +7057,8 @@
     if (!run || run.phase !== 'mirror') return false;
     return Math.floor(Number(run.mirrorTaken) || 0) !== Math.floor(Number(run.layer) || 0);
   }
-  // 拾取「照影之境」：第一次新增一行（放在永久表最前面），之后每次 +1 层。
-  // ⚠ 不走 `addBuff`：那一条会走「永久位不够 → 让玩家换掉一个」的流程，
+
+  // 照影之境无需腾出永久槽位，不能触发 addBuff 的替换流程。
   function takeMirrorReward() {
     const run = endless().run;
     if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
@@ -6971,124 +7107,6 @@
     save();
     return { ok: true, layer: run.layer, stacks: mirrorStacks(run) };
   }
-  // 是否需要在「刚清完这一层」时放弃一个永久增益（轮内第 20 层起、每 10 层一次）。
-  // ⚠ `n >= 20` 若不换成轮内层号，第 110 / 210 层（轮内第 10 层）会被误判成「要交增益」——
-  // ⚠ 另一个坑：块注释里别写「两个星号 + 加粗 + 紧跟一个斜杠」那种写法 ——
-  function needPermSacrifice(layer) {
-    const n = Math.max(0, Math.floor(Number(layer) || 0));
-    return D().cycleLayer(n) >= 20 && n % 10 === 0 && D().sacrificeAllowed(n);
-  }
-
-  function sacrificeCandidates(run) {
-    return (run.permanent || [])
-      .map((b) => ({ id: b.id, uid: b.uid, slotFree: rowFreeOf(b), stacks: Math.max(1, Math.floor(Number(b.stacks) || 1)),
-        buff: D().BUFF_BY_ID[b.id] }))
-      .filter((x) => x.buff && !D().hasTag(x.buff, 'hidden'));
-  }
-
-  function sacrificePerm(ref) {
-    const run = endless().run;
-    if (!run || run.phase !== 'sacrifice') return { ok: false, msg: '现在不是放弃永久增益的时机。' };
-    const hit = findRowRef(run, ref);
-    const row = hit && hit.list === run.permanent ? hit.row : null;
-    if (!row) return { ok: false, msg: '只能放弃你已有的永久增益。' };
-    const id = row.id;
-    const pick = { id: id, buff: D().BUFF_BY_ID[id] };
-    if (!pick.buff) return { ok: false, msg: '只能放弃你已有的永久增益。' };
-
-    row.stacks = Math.max(0, Math.floor(Number(row.stacks) || 1) - 1);
-    if (row.stacks <= 0) {
-
-      run.permanent = run.permanent.filter((b) => b !== row);
-    }
-
-    syncSlotFree(run);
-
-    const mods = pick.buff.mods || {};
-    if (mods.permSlot) run.permSlots = Math.max(0, (Number(run.permSlots) || 0) - mods.permSlot);
-
-    if (id === 'C32' || id === 'C33') { dropPickBoost(run, id); run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== id); }
-    const log = { id: id, name: pick.buff.name, stacks: row.stacks };
-    run.lastSacrifice = { id: id, name: pick.buff.name, layer: run.layer };
-    run.phase = null;
-    advanceLayer(run, 'endless');
-
-    noteSacrificeDoneStory(run);
-    const lost = applyBrokenMarkLoss(run);
-    save();
-    return { ok: true, sacrificed: log, lostMark: lost, layer: run.layer };
-  }
-  // 旧档 / 只有隐藏永久增益时 phase 可能已经是 sacrifice 但没有候选：
-  // 直接推进到下一层，避免界面每次重画都再弹一次空弹窗。
-  function skipEmptySacrifice() {
-    const run = endless().run;
-    if (!run || run.phase !== 'sacrifice') return { ok: false };
-    if (sacrificeCandidates(run).length) return { ok: false, msg: '还有可放弃的永久增益。' };
-    run.phase = null;
-    advanceLayer(run, 'endless');
-    save();
-    return { ok: true, layer: run.layer };
-  }
-  function applyBrokenMarkLoss(run) {
-
-    if (run && run.mode === 'tower') return null;
-    // ⚠ 别再写成绝对层号 `layer > 30 && layer % 2 === 0`：那样 102 / 104… 层就会开始丢，
-    if (!D().canBrandLoss(run && run.layer)) return null;
-    const layer = Math.max(0, Math.floor(Number(run && run.layer) || 0));
-    const lost = loseRandomBrokenMark(run);
-    if (!lost) return null;
-    run.lostMarks = (run.lostMarks || []).concat([{ layer: layer, label: lost.label }]).slice(-20);
-    // 第一次被塔夺走烙印：挂上 `layer31` 那一段（并让提示窗停留久一点）。
-    // 顺序是「先提示、后剧情」—— pendingStory 不会顶掉提示窗，界面在提示点掉之后再播。
-    noteFirstMarkLostStory(run);
-    return lost;
-  }
-
-  function settleFromShop() {
-    const run = endless().run;
-    if (!run || run.phase !== 'shop') return { ok: false };
-
-    if (run.shop && run.shop.mint && run.shop.boundary !== true) {
-      return { ok: false, msg: '铸币商店不能结算离场。' };
-    }
-    run.phase = 'checkpoint';
-    return settleEndless();
-  }
-
-  function continueEndless() {
-    const run = endless().run;
-    if (!run || run.phase !== 'checkpoint') return { ok: false };
-    run.phase = null;
-    advanceLayer(run, 'endless');
-    save();
-    return { ok: true, layer: run.layer };
-  }
-
-
-
-  function abandon(mode) {
-    if (mode === 'tower') {
-      const run = tower().run;
-      if (!run || run.attempt) return { ok: false };
-      const layer = run.layer;
-      tower().run = null;
-      tower().retry = null;
-      save();
-      return { ok: true, layer };
-    }
-    const run = endless().run;
-    if (!run || run.attempt) return { ok: false };
-    const out = { ok: true, score: run.score, layer: run.layer };
-    out.summary = buildEndlessSummary(run, 'lose', 'abandon');
-    settleScore(run, out);
-    settleRunTickets(run, out);
-    finishEndlessSummary(out);
-    endless().run = null;
-    save();
-    return out;
-  }
-
-
 
   function towerInfo() {
     settleBlackTowerRewards();
@@ -7102,8 +7120,7 @@
         curMaxHp: currentMaxHp(t.run), curHp: currentHp(t.run).hp, hpAbs: hpAbsOf(t.run), pot: t.run.pot, failedAt: t.run.failedAt == null ? null : t.run.failedAt,
         choices: t.run.choices ? t.run.choices.slice() : null,
         debuffs: (t.run.debuffs || []).slice(),
-        // 环境词缀：挑战塔与无尽塔共用同一套环境（第 5 层起层内可能出现），
-        // 主界面要把它画出来（与无尽塔同一个 envPanelHtml），所以这里必须一起给出，
+        // 挑战塔与无尽塔共用环境展示，需返回实际数值。
         env: (t.run.env || []).map((x) => {
           const raw = D().ENDLESS_ENV_BY_ID[x.id] || { id: x.id, name: x.id, desc: '' };
           const def = D().envDefFor(raw, 'tower');
@@ -7120,125 +7137,10 @@
         next: t.run.plan[t.run.idx] ? Object.assign({ kind: t.run.plan[t.run.idx].kind }, entryInfo(t.run.plan[t.run.idx], t.run.layer, t.run.idx === t.run.plan.length - 1)) : null } : null,
       preview: preview(layer) };
   }
-  function endlessInfo() {
-    const e = endless();
 
-    const victoryBonus = !ONLINE && e.run && Math.max(0, Math.floor(Number(e.run.bestLayer) || 0)) >= endlessBonusMinLayer()
-      ? Math.max(0, Math.floor(Number(D().ENDLESS_X00_BONUS_TICKETS) || 0)) : 0;
-    const onlineWeek = ONLINE ? onlineWeekState() : null;
-    const runTickets = (ONLINE && e.run) ? previewSettleTickets(e.run) : null;
-
-    const allBest = Math.max(e.best, e.heroBest);
-    const allWeekBest = Math.max(e.weekBest, e.heroWeekBest);
-    const allBestLayer = Math.max(e.bestLayer, e.heroBestLayer);
-    return { best: e.best, weekBest: e.weekBest, bestLayer: e.bestLayer, heroBest: e.heroBest, heroWeekBest: e.heroWeekBest, heroBestLayer: e.heroBestLayer,
-      allBest, allWeekBest, allBestLayer,
-      weekTickets: onlineWeek ? onlineWeek.used : 0,
-      weekCap: onlineWeek ? onlineWeek.cap : 0,
-      weekLeft: onlineWeek ? onlineWeek.left : 0,
-      lastSummary: e.lastSummary ? cloneRun(e.lastSummary) : null,
-      tickets: S().props[TICKET_PROP] || 0,
-      run: e.run ? { ruleset: isHeroRun(e.run) ? 'hero' : 'default', hero: isHeroRun(e.run) ? cloneRun(e.run.hero) : null, layer: e.run.layer, score: e.run.score, coins: e.run.coins, carry: e.run.carry,
-        // 待播剧情 id（没有就是 null）—— 界面据此决定要不要进剧情展示模式。
-        story: e.run.story || null,
-        pendingStoryId: e.run.pendingStory || null,
-        pendingStoryHold: e.run.pendingStoryHold === true,
-
-        lastCoinsGained: Math.max(0, Math.floor(Number(e.run.lastCoinsGained) || 0)),
-
-        lastMintGained: Math.max(0, Math.floor(Number(e.run.lastMintGained) || 0)),
-        lastCoinBreak: e.run.lastCoinBreak ? Object.assign({}, e.run.lastCoinBreak,
-          { boosts: (e.run.lastCoinBreak.boosts || []).map((b) => Object.assign({}, b)) }) : null,
-
-        coinBase: D().coinBattleBase(e.run.layer),
-        coinBand: D().coinBattleTierLabel(e.run.layer),
-        battleNo: e.run.idx + 1, battleCount: e.run.plan.length, phase: e.run.phase,
-
-        mirrorPending: mirrorPickupPending(e.run),
-        mirrorTaken: Math.floor(Number(e.run.mirrorTaken) || 0) === Math.floor(Number(e.run.layer) || 0),
-        mirrorStacks: mirrorStacks(e.run),
-        mirrorSnapshot: cleanMirrorSnapshot(e.run.mirrorSnapshot),
-      debuffs: (e.run.debuffs || []).slice(),
-        choices: e.run.choices ? e.run.choices.slice() : null,
-
-        choicesKind: e.run.choicesKind || null,
-        choiceQueue: (e.run.choiceQueue || []).map((q) => ({ choices: (q.choices || []).slice(), kind: q.kind })),
-
-        pendingRetry: e.run.pendingRetry ? Object.assign({}, e.run.pendingRetry) : null,
-
-        blade: bladeInfoOf(e.run),
-        bladeSacrificePending: e.run.bladeSacrificePending === true,
-        bladeEventPending: e.run.bladeEventPending ? Object.assign({}, e.run.bladeEventPending) : null,
-        bladePending: bladePendingOf(e.run),
-        next: e.run.plan[e.run.idx] ? Object.assign({ kind: e.run.plan[e.run.idx].kind }, entryInfo(e.run.plan[e.run.idx], e.run.layer, e.run.idx === e.run.plan.length - 1)) : null,
-        bestLayer: e.run.bestLayer, segment: D().endlessSegment(e.run.layer),
-        plan: (e.run.plan || []).map((entry, i) => Object.assign({ kind: entry.kind }, entryInfo(entry, e.run.layer, i === e.run.plan.length - 1))),
-
-        achievements: (e.run.achievements || []).slice(),
-        scoreLog: (e.run.scoreLog || []).slice(-12),
-        deathSaves: Math.max(0, Number(e.run.deathSaves) || 0),
-
-        mechs: [],
-        restShopUsed: !!e.run.restShopUsed,
-
-        mintShop: !!(e.run.shop && e.run.shop.mint),
-
-        shopByBuff: !!(e.run.shop && e.run.shop.byBuff),
-        shopStoryShown: !!(e.run.shop && e.run.shop.storyShown),
-        // 这家店摇到的随机商人文案（同一次相遇里必须一直用这一段，见 setShopStoryPick）。
-        shopStoryPick: (e.run.shop && e.run.shop.storyPick) || null,
-
-        hasShop: !!e.run.shop,
-
-        shopHalfPending: Math.max(0, Math.floor(Number(e.run.shopHalfPending) || 0)),
-        pendingPick: e.run.pendingPick || null,
-
-        env: (e.run.env || []).map((x) => {
-          const def = D().ENDLESS_ENV_BY_ID[x.id] || { id: x.id, name: x.id, desc: '' };
-          const values = envValues(e.run, x);
-          const t = D().envText(def, values);
-          return Object.assign({}, def, {
-            left: x.left, values: values, text: t.text,
-            rangeText: D().envRangeText(def), mech: !!def.mech,
-          });
-        }),
-        permSlots: Math.max(0, Number(e.run.permSlots) || 0),
-        slotFreeIds: (e.run.slotFreeIds || []).slice(),
-        permUsed: permUsed(e.run),
-        lastMaxHp: Math.max(0, Number(e.run.lastMaxHp) || 0),
-        lastHp: Math.max(0, Number(e.run.lastHp) || 0),
-        curMaxHp: currentMaxHp(e.run),
-        curHp: currentHp(e.run).hp,
-        hpAbs: hpAbsOf(e.run),
-        fragileBase: Object.assign({ power: 0, agility: 0, speed: 0 }, e.run.fragileBase || {}),
-        fragileBurned: Object.assign({ power: 0, agility: 0, speed: 0 }, e.run.fragileBurned || {}),
-        enemyMaxHpDown: Math.max(0, Math.min(ENEMY_MAXHP_DOWN_CAP, Number(e.run.enemyMaxHpDown) || 0)),
-        enemyPowerDown: Math.max(0, Number(e.run.enemyPowerDown) || 0),
-        shopSpend: Math.max(0, Number(e.run.shopSpend) || 0),
-        spendGain: Object.assign({ power: 0, agility: 0, speed: 0, hp: 0 }, e.run.spendGain || {}),
-        permCap: permSlots(e.run),
-        finished: e.run.finished || null,
-        victoryReady: canSettleEndlessVictory(e.run),
-        // · 联机版：累计积分和铸币奖励受服务端累计额度限制；
-        // · retryToken 是手上的铸币（字段名沿用旧名，避免旧档迁移）。
-        retryToken: Math.max(0, Math.floor(Number(e.run.retryToken) || 0)),
-        ticketsIfSettle: ONLINE ? runTickets.total : (D().endlessTickets(e.run.layer) + victoryBonus),
-        ticketsOnExit: ONLINE ? runTickets.total : (D().endlessTickets(e.run.layer) + victoryBonus
-          + Math.max(0, Math.floor(Number(e.run.retryToken) || 0))),
-        ticketsRaw: ONLINE ? runTickets.rawTickets : 0,
-        ticketsCapped: ONLINE ? runTickets.capped === true : false,
-        layerTickets: ONLINE ? runTickets.layerTickets : D().endlessTickets(e.run.layer),
-        mintBonusTickets: ONLINE ? runTickets.bonusTickets : 0,
-
-        scale: D().endlessScaleParts(e.run.layer),
-        shopSlots: D().endlessShopSlots(e.run.layer),
-        choiceCut: D().choiceCut(e.run.layer),
-        choicesPerBattle: choiceSlotsOf(e.run),
-        noShop: !!D().layerNoShop(e.run.layer) } : null };
-  }
   function progressOf(run, id, row) {
     const g = globalMul(run);
-    // （否则悬停里上半截写附魔后的值、下半截「当前进度」还是基础值）。
+    // 进度和效果说明要使用同一附魔倍率。
     const em = row ? rowEnchMulOf(row) : 1;
 
     const gm = row ? buffEffectMulOf(row, g) : g;
@@ -7292,8 +7194,7 @@
         ' / 速 +' + Math.round(rowVal('winStatSpeed', run.winStatSpeed));
     }
     if (id === 'C20') {
-      // 三项都是「终乘」：写在最终值上，而不是并进攻击/敏捷/速度面板（否则会被别的乘区稀释）。
-      // 注意不能用 lowHpPowerMul 当攻击那一份 —— C20 用的是 lowHpFinalMul，
+      // C20 使用最终倍率，不能并入基础面板。
       const m20 = D().BUFF_BY_ID.C20.mods;
       return '生命 ≤' + Math.round((m20.lowHpAt || 0.5) * 100) + '% 时：最终伤害 ×' +
         (1 + (m20.lowHpFinalMul || 0) * em).toFixed(2) + '、最终敏捷 ×' + (1 + (m20.lowHpAgilityMul || 0) * em).toFixed(2) +
@@ -7357,21 +7258,20 @@
     return null;
   }
 
-
   function isTowerBattleBuff(id) {
     const def = D().BUFF_BY_ID[id];
     return !!(def && D().hasTag(def, 'nextBattle'));
   }
+
   function ownedBuffs(mode) {
-    // 直接遍历本局的两张表（permanent / limited），不要用 eachBuff ——
+    // 已关闭的限次增益也需展示，所以不能只遍历生效中的增益。
     const run = mode === 'tower' ? tower().run : endless().run;
     if (!run) return [];
     const scopeName = { limited: '限次', permanent: '永久', instant: '即时' };
     const out = [];
     const add = (entry) => {
       const buff = entry && D().BUFF_BY_ID[entry.id];
-      // 查不到定义的条目进不来：normalizeRun 的 cleanBuffs 已经先过滤过一遍
-      // （不可出售、不可献祭、不进随机池），但必须进增益面板 ——
+      // 剧情类增益即使隐藏也要在面板中显示。
       if (!buff || (D().hasTag(buff, 'hidden') && !D().hasTag(buff, 'story'))) return;
       out.push({ id: buff.id, name: buff.name, desc: D().descOf(buff, mode), rarity: buff.rarity, kind: buff.kind,        scopeName: scopeName[buff.kind], stacks: entry.stacks || 1,
         progress: progressOf(run, buff.id, entry),
@@ -7408,6 +7308,7 @@
       return x.i - y.i;
     }).map((x) => x.b);
   }
+
   // 「卖出」按钮更糟 —— 所以源头就不要列出来）。
   function sellListOf(mode) {
     return sortForSell(ownedBuffs(mode === 'tower' ? 'tower' : 'endless').filter((b) => {
@@ -7417,7 +7318,81 @@
     }));
   }
 
+  function debugGrantBuff(id) {
+    const run = endless().run;
+    if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
+    const buff = D().BUFF_BY_ID[id];
+    if (!buff) return { ok: false, msg: '没有这个增益。' };
+    const res = addBuff(run, id);
+    save();
+    return { ok: !!(res && res.ok), buff, res };
+  }
 
+  // 调试台：失去一条增益。`ref` 优先当 uid（精确移除那一条），否则按 id 取最后一条。
+  function debugLoseBuff(ref) {
+    const run = endless().run;
+    if (!run) return { ok: false, msg: '当前没有无尽塔对局。' };
+    if (run.pendingPick && run.pendingPick.buffId === ref) {
+      run.pendingPick = null;
+      run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== ref);
+      dropPickBoost(run, ref);
+      logBuff(run, ref, 'lose', { detail: '调试台取消待选取' });
+      save();
+      return { ok: true, id: ref, cancelledPick: true };
+    }
+
+    const hit = findRowRef(run, ref);
+    if (hit) {
+      const row = hit.row, list = hit.list, id = row.id;
+      const removedStacks = Math.max(1, Math.floor(Number(row.stacks) || 1));
+      list.splice(list.indexOf(row), 1);
+      resetGrowth(run, id, removedStacks, row);
+      syncSlotFree(run);
+      run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== id);
+      run.permSlotIds = (run.permSlotIds || []).filter((x) => x !== id);
+      dropPickBoost(run, id);
+      if (run.pendingPick && run.pendingPick.buffId === id) run.pendingPick = null;
+      logBuff(run, id, 'lose', { detail: '调试台失去' });
+      save();
+      return { ok: true, id, uid: row.uid };
+    }
+
+    for (const list of [run.permSlotIds || [], run.pickBuffIds || []]) {
+      const i = (list || []).findIndex((b) => (typeof b === 'string' ? b === ref : b.id === ref));
+      if (i >= 0) {
+        const removed = list[i];
+        const id = typeof removed === 'string' ? removed : removed.id;
+        list.splice(i, 1);
+        resetGrowth(run, id, 1);
+        syncSlotFree(run);
+        run.pickBuffIds = (run.pickBuffIds || []).filter((x) => x !== id);
+        run.permSlotIds = (run.permSlotIds || []).filter((x) => x !== id);
+        dropPickBoost(run, id);
+        if (run.pendingPick && run.pendingPick.buffId === id) run.pendingPick = null;
+        logBuff(run, id, 'lose', { detail: '调试台失去' });
+        save();
+        return { ok: true, id };
+      }
+    }
+    return { ok: false, msg: '本局没有这个增益。' };
+  }
+
+  function debugResetStory() {
+    const e = endless();
+    const n = Object.keys(e.storySeen || {}).length;
+    e.storySeen = {};
+    if (e.run) {
+      clearRunStory('endless');
+      e.run.x00stage = 0;
+
+      e.run.x00PreNo = 0;
+      // 重置剧情时巡视进度也需归零。
+      e.run.patrolMeetNo = 0;
+      delete e.run.patrolStoryAt;
+    }
+    save();
+    return { ok: true, cleared: n };
+  }
 
   function debugSetEndlessLayer(n) {
     const layer = Math.max(1, Math.floor(Number(n) || 1));
@@ -7433,8 +7408,7 @@
     e.run.finished = null;
 
     e.run.debuffs = [];
-    // 上一层的待播剧情若不清掉，会跟着你跳到任何一层去重播，
-    // ⚠ 只清「待播」这一类本局内的状态（run 上的 story / pendingStory / x00stage），
+    // 调试换层时只清本局待播状态，保留存档的剧情计数。
     clearRunStory('endless');
     e.run.x00stage = 0;
 
@@ -7450,25 +7424,6 @@
     save();
     return { ok: true, layer };
   }
-
-  function debugResetStory() {
-    const e = endless();
-    const n = Object.keys(e.storySeen || {}).length;
-    e.storySeen = {};
-    if (e.run) {
-      clearRunStory('endless');
-      e.run.x00stage = 0;
-
-      e.run.x00PreNo = 0;
-      // 巡视的段号也要回到第一段 —— 否则「清空之后从头看一遍」时，
-      e.run.patrolMeetNo = 0;
-      delete e.run.patrolStoryAt;
-    }
-    save();
-    return { ok: true, cleared: n };
-  }
-
-
   window.Tower = {
     unlocked, endlessUnlocked, ENDLESS_UNLOCK_LEVEL, towerInfo, endlessInfo, preview, planInfo, ownedBuffs, bossPool, debugGrantBuff, debugLoseBuff, pickCandidates, applyPickBuff,
 
@@ -7476,7 +7431,6 @@
     markShopStoryShown, setShopStoryPick,
 
     nextEntryStoryOf: () => nextEntryStory(endless().run),
-    // 整百层「第 1 场之前」那两段讲到哪一段了（`x00BeforeFirst` 的唯一出口，tower-plot 也用它）。
     x00BeforeFirstOf: () => x00BeforeFirst(endless().run),
 
     autoPlayStory: (mode) => (mode === 'tower' ? null : autoPlayStory(endless().run)),
@@ -7524,8 +7478,7 @@
     bladePendingOf: (run) => bladePendingOf(run || endless().run),
     startTowerRun, startEndlessRun, nextBattle, reportBattle, interruptBattle, abandon,
     towerBlackCards, settleBlackTowerRewards, endlessBlackCardLayer,
-    // 结算预览（只算不改）：放弃本局 / 结算离场的弹窗用它把这一局的账摊开给玩家看。
-    // ⚠ 界面是不带参数调的，所以这里必须补上「默认取当前无尽塔对局」——
+    // 界面无参调用时默认预览当前无尽塔对局。
     previewSettleTickets: (run) => previewSettleTickets(run || endless().run),
     // 联机版：服务端领奖 / 补发成功后回写本机保存的上局战报（只认同一局 id）。
     updateLastSummary,
@@ -7544,9 +7497,7 @@
     canRetry, retryBattle, declineRetry, isTowerBattleBuff, takeAchievementToasts,
 
     rollShopSlotsOf: (run, paid) => rollShopSlots(run || endless().run, paid),
-    // 只读/回归：跑一次「战后环境推进」（不改其它状态），用来核「每 100 层一轮」那条规则 ——
-    // 按层号跑，不依赖当前对局（101 层 = 新一轮第 1 层不该抽、105 层起照旧抽）。
-    // ⚠ 早期版本写成 `rollEnvAfterBattle(run || endless().run)`：那些调用点传的是普通对象，
+    // 传入指定层号时，环境推进应以该层为准。
     rollEnvOf: (arg) => {
       const run = (arg && typeof arg === 'object') ? arg : { layer: Number(arg) || 1 };
       if (!Array.isArray(run.env)) run.env = [];
@@ -7634,7 +7585,6 @@
     choiceSlotsOf: (run, mode) => choiceSlotsOf(run || endless().run, mode),
 
     pickCandidatesOf: (kind) => pickCandidates(kind),
-
 
     _debugSetNoEnv: (on) => {
       const e = endless();
@@ -7732,7 +7682,6 @@
       return { ok: true, peaks: run.statPeaks };
     },
 
-
     _debugAdvanceLayer: () => {
       const e = endless();
       if (!e.run) return { ok: false };
@@ -7751,8 +7700,7 @@
       save();
       return { ok: true, layer, slots: (e.run.shop && e.run.shop.slots.length) || 0 };
     },
-    // 调试台专属：立刻开一家普通（试炼）商店（跳过每 5 层 / 概率判定）。
-    // 走正式开店路径（掷货架 / E04 折扣 / E14 对折 / C59 进门币），标记成「战后临时小店」——
+    // 调试开店复用正式货架与折扣规则，按战后临时商店处理。
     _debugSpawnShop: () => {
       const e = endless();
       if (!e.run) return { ok: false, msg: '当前没有无尽塔对局（先开始一局）。' };

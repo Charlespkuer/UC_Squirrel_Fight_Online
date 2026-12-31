@@ -24,6 +24,9 @@ jobs:
         shell: bash
         run: node -v && npm -v && uname -a || true
 
+      - name: 校验游戏源码装配结果
+        run: node tools/build-game.cjs --check
+
       # 资源引用大小写/断链体检：Windows 与 macOS 不区分大小写，
       # 只有在这里（Linux 也跑一遍）才能拦住「本机能跑、发布后 404」的问题
       - name: 资源路径体检

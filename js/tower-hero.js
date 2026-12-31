@@ -175,11 +175,6 @@
     if (at >= 0) arr[at] = it.id + ':' + level;
   }
 
-  function modernUi() {
-    try { return !!(window.State && State.settings && State.settings().uiMode === 'modern'); }
-    catch (e) { return false; }
-  }
-
   function cleanAppearance(raw) {
     const out = [], parts = new Set();
     for (const value of Array.isArray(raw) ? raw : []) {

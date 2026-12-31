@@ -36,6 +36,10 @@ const WEB = path.join(TAURI, 'web');
 const TARGET = path.join(TAURI, 'target');
 const args = process.argv.slice(2);
 const has = (name) => args.includes(name);
+// 送往 Mac 的白名单快照只有装配好的 js/，原仓库在导出前已构建。
+if (fs.existsSync(path.join(ROOT, 'src-game', 'build.json'))) {
+  require('./build-game.cjs').build({ root: ROOT, check: args.includes('--check') });
+}
 /* `--stage` 只服务「一键打包并重启」：那条路换的就是根目录的轻壳，所以它也走轻壳构建。 */
 const shell = has('--shell') || has('--stage');
 const version = JSON.parse(fs.readFileSync(path.join(TAURI, 'tauri.conf.json'), 'utf8')).version;
@@ -48,17 +52,10 @@ if (!['http:', 'https:'].includes(api.protocol) || api.username || api.password 
 
 const allowed = ['js', 'css', 'audio', 'images', 'shared'];
 const excluded = /(?:^|\/)(?:_reference|references|\.bak-upscale|node_modules|\.git|out)(?:\/|$)|(?:\.bak|\.log|\.sqlite(?:-wal|-shm)?|\.db|\.local\.json|\.p12|\.mobileprovision)$/i;
-/* 联机版只有经典界面：单机版的现代界面素材与只服务现代模式的脚本**不进联机包**
- * （仓库里仍保留给 `scripts/index.html` 单机网页版与 GitHub Pages 用）。
- *   · images/ui/screens —— 现代首页底图 / 加载图 / 战果图 / 新手提示等屏幕图；
- *   · images/battle/bg —— 现代 canvas 战斗的场地背景（经典战斗用 ssfight 元件）；
- *   · js/battle.js —— 现代 canvas 战斗；联机战斗一律走 SfFight；
- *   · js/debug.js / css/debug.css / js/tauri-bridge.js —— 单机页面才加载；
- *   · images/ssfight/ui/tags-fight.json —— 生成器 / 测试保留的整包，运行时用 core + 动作包。
- * 这些路径同时参与 `--web` 快照的指纹，删/加要一起改。
- * ⚠ 轻壳的**文件白名单**在 `src-tauri/src/shell.rs`（ALLOWED_DIRS / ALLOWED_FILES），
- *   与这里的 `allowed` 是同一套口径 —— 改一边就要改另一边。 */
+// 客户端不跑服务端的征战计算。旧 PWA 地址仍由网页服务器提供，安装包只引用 squirrel-*。
 const ONLINE_EXCLUDED_FILES = new Set(['js/battle.js', 'js/debug.js', 'js/tauri-bridge.js', 'css/debug.css',
+  'js/campaign-data.js', 'js/mulberry32.js',
+  'images/ui/web/manifest.webmanifest', 'images/ui/web/icon-180.png', 'images/ui/web/icon-192.png', 'images/ui/web/icon-512.png',
   'images/ssfight/ui/tags-fight.json',
   'images/ssfight/ui/bitmap/7691_0.hd.jpg', 'images/ssfight/ui/bitmap/3860_0.hd.jpg']);
 const ONLINE_EXCLUDED_DIRS = ['images/ui/screens/', 'images/battle/bg/'];

@@ -198,18 +198,19 @@ function execute({ accountId, name, args, rev, ip, actionId }) {
   }
   const callArgs = coerceArgs(def, args);
   const key = idempotency.normalizeKey(actionId);
-  const row = store.getRow(accountId);
-  if (!row) {
-    const e = new Error('还没有存档，请先创建角色');
-    e.code = 'CONFLICT';
-    throw e;
-  }
-  const replay = idempotency.replay(accountId, key, name, callArgs);
-  if (replay) return replay;
-  const revBefore = Number(row.revision);
-  // expectRev 由 store.runOnSave 统一校验（与 fight/apprentice 等调用方同一口径），此处不重复比对。
+  let revBefore;
   try {
     return db.tx(() => {
+      // 先取得写锁再读版本和幂等记录，防止第二个写入者在读写之间提交。
+      const row = store.getRow(accountId);
+      if (!row) {
+        const e = new Error('还没有存档，请先创建角色');
+        e.code = 'CONFLICT';
+        throw e;
+      }
+      const replay = idempotency.replay(accountId, key, name, callArgs);
+      if (replay) return replay;
+      revBefore = Number(row.revision);
       const result = store.runOnSave(accountId, ({ api, save }) => {
         // 天梯商店按积分限购：积分真值在 ratings（每周一重置），存档镜像可能落后。
         if (name === 'rankBuy') save.integral = settlement.ratingOf(accountId);
@@ -268,6 +269,7 @@ function execute({ accountId, name, args, rev, ip, actionId }) {
       return response;
     });
   } catch (e) {
+    if (revBefore == null) throw e;
     db.run(
       'INSERT INTO action_log (account_id, name, args, rev_before, rev_after, ok, msg, ip, created_at) VALUES (?,?,?,?,?,0,?,?,?)',
       Number(accountId), String(name), JSON.stringify(callArgs).slice(0, 2000),

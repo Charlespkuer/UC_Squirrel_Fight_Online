@@ -19,7 +19,14 @@
   let mode = 'loading';
   let mainPlayer = Engine.makePlayer();
   let rafId = null;
-  let bgm = null, fightBgm = null;
+  let bgm = null, fightBgm = null, cardTrack = null;
+  function cardMusic(track) {
+    if (cardTrack === track) return;
+    cardTrack = track;
+    if (bgm) bgm.pause();
+    bgm = null;
+    playBgm('main');
+  }
   let mainBg = null, mainBgSoft = false;
 
   let mainBgSsfight = null;
@@ -376,7 +383,8 @@
     try {
       let audio;
       if (which === 'main') {
-        if (!bgm) { bgm = new Audio('audio/main_bg.mp3'); bgm.loop = true; }
+        const source = cardTrack || 'audio/main_bg.mp3';
+        if (!bgm) { bgm = new Audio(source); bgm.loop = true; }
         bgmDucked = false;
         applyVolume();
         if (fightBgm) fightBgm.pause();
@@ -1591,7 +1599,7 @@
   function openSupport() { return openExternal(SUPPORT.url); }
 
 
-  window.Main = { showHome, showTitle, startBattle, replayBattle, clearUiForBattle, hideHeldForBattle, isBattle: () => mode === 'battle', resizeLayout:fitCanvas, setMuted, isMuted: () => muted,
+  window.Main = { cardMusic, showHome, showTitle, startBattle, replayBattle, clearUiForBattle, hideHeldForBattle, isBattle: () => mode === 'battle', resizeLayout:fitCanvas, setMuted, isMuted: () => muted,
 
     resumeHomeScene,
     volume: volumeValue, setVolume, homePlayer: () => mainPlayer, setHomeFps, W, H,

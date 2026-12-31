@@ -4,7 +4,6 @@
 
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const T = () => (window.SfUiMain && SfUiMain.toolkit) || null;
   const C = () => (window.UI && UI.classic) || null;
   const clipOf = SfUiMain.toolkit.clipOf;
   const stopAt = (clip, frame) => {
@@ -88,23 +87,7 @@
     const idle = o.idle == null ? 1 : o.idle;
     const hover = o.hover == null ? 2 : o.hover;
     const press = o.press == null ? 1 : o.press;
-    const t = T();
-    clip.g.style.cursor = 'pointer';
-    clip.g.style.pointerEvents = 'auto';
-    stopAt(clip, idle);
-    if (t) {
-      try { t.measureHitBox(clip); t.popWrap(clip); } catch (e) {}
-      const shell = clip.g.querySelector(':scope > g.uc-pop');
-      if (shell) { try { t.wirePopPress(shell); } catch (e) {} }
-    }
-    clip.g.addEventListener('mouseenter', () => stopAt(clip, hover));
-    clip.g.addEventListener('mouseleave', () => stopAt(clip, idle));
-    clip.g.addEventListener('click', (e) => {
-      if (e && e.preventDefault) e.preventDefault();
-      if (e && e.stopPropagation) e.stopPropagation();
-      stopAt(clip, press);
-      onFire();
-    });
+    SfUiFeedback.wireSvg(clip, { idle, hover, clickFrame: press, freeze: false, onFire });
   }
 
   function isComposeProp(id) {

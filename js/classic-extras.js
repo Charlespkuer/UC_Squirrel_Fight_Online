@@ -423,11 +423,11 @@
       const kind = Number(run.kind) || 0;
       let baseExp = kind === 0 ? GData.ARENA_EXP[position] : 0;
       let shards = kind === 1 ? GData.ARENA_FRAGMENT_SHARDS[position] : 0;
-      const hatch = kind === 2 ? GData.ARENA_HATCH[position] : 0;
+      const { hatch, note: hatchNote } = State.rollArenaHatch(kind === 2 ? GData.ARENA_HATCH[position] : 0);
       // 领到经验/碎片双倍状态之后，参加竞技场时有几率双倍（几率 = 祭坛当前等级那一档，
       // ⚠ 翻倍必须发生在入账之前：
       // 所以乘的是 `baseExp`，不能等 `boosted.exp` 出来再乘（那样升级结算就对不上了）；
-      let buffNote = '';
+      let buffNote = hatchNote;
       if (baseExp && State.activeBuildingBuff && State.activeBuildingBuff('arenaExp')) {
         const rate = State.buildingDoubleRate('altar', 'arenaExp');
         if (rate > 0 && Math.random() * 100 < rate) { baseExp *= 2; buffNote = '祭坛发出神秘的光芒，恭喜你获得了双倍经验奖励！'; }

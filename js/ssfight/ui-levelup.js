@@ -88,8 +88,8 @@
       if (classic && typeof classic.propIconSrc === 'function') return classic.propIconSrc(icon.id);
       return 'images/ui/icons/prop/prop-' + icon.id + '.svg';
     }
-    return 'images/ui/icons/' + icon.kind + '/' + icon.kind + '-' + icon.id +
-      (icon.kind === 'weapon' || icon.kind === 'skill' ? '.svg' : '.png');
+    if (icon.kind !== 'weapon' && icon.kind !== 'skill') return '';
+    return 'images/ui/icons/' + icon.kind + '/' + icon.kind + '-' + icon.id + '.svg';
   }
 
   function setCardArt(slot, icon) {

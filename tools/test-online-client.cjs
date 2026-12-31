@@ -365,6 +365,8 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
   assert.ok(!/金杯/.test(arenaOpts.resultNote),'金杯已进奖励格，不再写进底部正文');
   await arenaFight({phase:'final',position:1,win:false,exp:0,ups:[],shards:0,hatch:40,gem:null,buffNote:'',title:'亚军'});
   assert.equal(arenaOpts.resultNote,'孵化点 +40','幻兽竞技场要在战果页写清奖励');
+  await arenaFight({phase:'final',position:1,win:false,exp:0,ups:[],shards:0,hatch:70,gem:null,buffNote:'祭坛触发，孵化点奖励翻倍！',title:'亚军'});
+  assert.equal(arenaOpts.resultNote,'孵化点 +70（祭坛双倍）');
   const fightSrc=fs.readFileSync(path.join(__dirname,'../js/ssfight/ui-fight.js'),'utf8');
   assert.ok(/const note = String\(o\.resultNote \|\| ''\)\.trim\(\)/.test(fightSrc) && /sf-result-note/.test(fightSrc),
     'SfFight 战果页要真的画出 resultNote');

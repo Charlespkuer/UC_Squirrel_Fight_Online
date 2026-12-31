@@ -73,6 +73,75 @@ test('浏览器 QA 和自检存档隔离，正式存档不会被测试覆盖', (
   }
 });
 
+test('买入或兑换超出道具上限时整笔拒绝，不扣款也不占限购次数', () => {
+  const S = game().State, s = S.state();
+  s.level = 40;
+  s.goldPoint = s.goldCup = s.integral = 1000;
+  s.props[1] = S.PROP_HARD_CAP - 1;
+  const item = S.rankGoodsOf(1);
+  s.props[item.goodsId] = S.PROP_HARD_CAP;
+  assert.equal(S.buyProp(1, 2).ok, false);
+  assert.equal(S.rankBuy(1).ok, false);
+  same([s.goldPoint, s.goldCup, s.props[1], S.purchaseStatus(1).bought, S.rankLimitInfo(item).bought],
+    [1000, 1000, S.PROP_HARD_CAP - 1, 0, 0]);
+  assert.equal(S.buyProp(1, 1).ok, true);
+});
+
+test('出战幻兽进化后仅在领导力超限时自动下阵，保留同伴与原有顺序', () => {
+  for (const [level, team, expected] of [
+    [1, ['target'], []],
+    [2, ['target', 'ally'], ['ally']],
+    [3, ['target', 'ally'], ['evolved', 'ally']],
+    [1, ['ally'], ['ally']],
+  ]) {
+    const { State: S, GData } = game(), s = S.state();
+    s.goldPoint = 500;
+    s.buildings.beast.level = level;
+    s.pets = ['target', 'ally', 'a', 'b'].map((key) => ({ ...GData.PETS[0], key, level: 1, exp: 0, nextExp: 100 }));
+    assert.ok(S.setPetTeam(team).ok);
+    const r = S.evolvePet('target', ['a', 'b']);
+    assert.ok(r.ok, r.msg);
+    const benched = team.includes('target') && !expected.includes('evolved');
+    const keys = expected.map((k) => k === 'evolved' ? r.pet.key : k);
+    same(s.petsTeam, keys);
+    assert.equal(r.pet.inTeam, keys.includes(r.pet.key));
+    assert.equal(r.benched, benched);
+    assert.equal(/领导力不足.*自动下阵/.test(r.msg), benched);
+    assert.equal(s.goldPoint, 500 - GData.PET_GRADE_COST[2]);
+    assert.ok(S.restorePayload(S.exportPayload()));
+    same(S.state().petsTeam, keys);
+    assert.ok(S.setPetTeam(keys).ok);
+  }
+});
+
+test('手选喂养材料失效或正在出战时，不自动换材料或部分扣除', () => {
+  const S = game().State, s = S.state();
+  s.goldPoint = 1000;
+  s.pets = ['target', 'team', 'spare'].map((key) => ({ key, grade: 1, level: 1, maxLevel: 20, exp: 0 }));
+  s.petsTeam = ['team'];
+  const before = JSON.stringify(s);
+  for (const keys of [['missing'], ['spare', 'missing'], ['team'], ['target'], ['spare', 'spare']]) {
+    assert.equal(S.feedPet('target', keys).ok, false);
+    assert.equal(JSON.stringify(s), before);
+  }
+});
+
+test('读档补齐或修复实例键时保留已有装备和出战幻兽的引用，重复读档稳定', () => {
+  const S = game().State, s = S.state();
+  s.gears = ['a', 'a_2', 'a', '', 'legacy_3'].map((key) => ({ id: 1, key }));
+  s.pets = [{ id: 1, key: 'pet1_2' }, { id: 1 }, { id: 1, key: 'pet1_2' }];
+  s.petsTeam = ['pet1_2'];
+  assert.ok(S.restorePayload(S.exportPayload()));
+  const keys = () => [S.state().gears, S.state().pets].map((list) => list.map((entry) => entry.key));
+  const [gears, pets] = keys();
+  assert.equal(new Set(gears).size, 5);
+  assert.equal(new Set(pets).size, 3);
+  assert.equal(gears[4], 'legacy_3');
+  assert.equal(pets[0], S.state().petsTeam[0]);
+  assert.ok(S.restorePayload(S.exportPayload()));
+  same(keys(), [gears, pets]);
+});
+
 test('单个道具数量上限 9999：存档收口、读档也会夹住', () => {
   const g = game(), S = g.State, s = S.state();
   assert.equal(S.PROP_HARD_CAP, 9999);
@@ -3061,7 +3130,7 @@ test('村庄建筑：祭坛当日状态、神迹属性点、幻兽升级/孵化/
   assert.equal(altar.level, 1);
   const buff = S.claimBuildingBuff('altar');
   assert.equal(buff.ok, true);
-  const buffKind = buff.buffId === 1 ? 'arenaExp' : buff.buffId === 2 ? 'arenaProp' : 'stageGold';
+  const buffKind = ['arenaExp', 'arenaProp', 'stageGold', 'arenaHatch'][buff.buffId - 1];
   assert.equal(S.activeBuildingBuff(buffKind), true, '祭坛当日状态必须被判为生效');
   assert.ok(S.buildingDoubleRate('altar', buffKind) > 0, '祭坛等级对应的双倍几率要落实');
   assert.equal(S.claimBuildingBuff('altar').ok, false, '同一天只能领一次');

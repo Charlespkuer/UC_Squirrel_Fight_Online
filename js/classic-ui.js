@@ -1,13 +1,11 @@
-// 经典 UC 界面：联机版里只保留 ssfight 没有对应元件的页面（背包 / 活动 / 帮助 / 弹窗）。
-
+// 由 src-game/classic-ui/ 生成，改源文件后运行 node tools/build-game.cjs
 (function () {
   'use strict';
+
   const legacy = window.UI;
   const W = 1170, H = 690;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-
   const vipBadge = () => { try { return State.vipActive() ? '<span class="vip-badge" title="超级松鼠">\u2605</span>' : ''; } catch (e) { return ''; } };
-
   const dailyAttention = () => {
     try {
       if (!State.dailyStatus().claimed) return true;
@@ -18,14 +16,10 @@
   };
   const $ = (s, root) => (root || document).querySelector(s);
   const $$ = (s, root) => [...(root || document).querySelectorAll(s)];
-  // 按钮底色走 CSS 药丸；原版有对应元件的键（页脚返回菜单 / 翻页箭头 / 页签）由
-  // `installVectorChrome()` 换成原版矢量图，矢量没到时才用 `.chev` 人字形兜底。
-  const btn = (label, action, cls) => '<button type="button" class="uc-button ' + (cls || '') + '" data-action="' + esc(action) + '"' +
-    ((label === '‹' || label === '›') ? ' aria-label="' + (label === '‹' ? '上一页' : '下一页') + '"' : '') + '>' +
-    ((label === '‹' || label === '›') ? '<span class="reference-button-label">' + label + '</span><span class="page-arrow-art" aria-hidden="true"></span><i class="chev ' + (label === '‹' ? 'chev-l' : 'chev-r') + '" aria-hidden="true"></i>' : esc(label)) + '</button>';
-  let screen = 'home', timer = 0, activePortrait = null, lastRefresh = 0;
-  let catalogPage = 0, bagPage = 0;
 
+  let screen = 'home', timer = 0, activePortrait = null, lastRefresh = 0;
+  // TRAP: 换页/弹层增减后 160ms 内吞掉 click（仅触屏）。两下轻点间隔 80ms 时，第二下会按
+  // 新页面同一坐标重新命中；只吞 click，不动 pointerdown/up，SVG 的悬停/按下反馈照常。
   const touchUi = (() => {
     try {
       return !!(document.addEventListener && document.getElementById && window.matchMedia &&
@@ -42,11 +36,11 @@
   if (touchUi) {
     document.addEventListener('click', (e) => {
       if (nowMs() >= navLockUntil) return;
-
+      // 只吞真实轻点(trusted)与 touchend 兜底补发(__sfSynth)；程序化 .click() 不在此列。
       if (!e.isTrusted && !e.__sfSynth) return;
-      // 告诉 touch-fallback「这一下确实有可信 click，只是被换页锁吞了」：
-      // 它的 420ms 兜底否则会以为 click 丢了，锁过期后再补发一次旧坐标的 click。
-      // ⚠ 这里必须用 Date.now()：touch-fallback 的 began / lastTrustedClick 都是 Date.now，
+      /* 告诉 touch-fallback 这次 click 已被换页锁吞掉（否则它 420ms 后还会补发一次旧坐标 click）。
+       * ⚠ 两个时钟不能混：touch-fallback 的 began / lastTrustedClick 都是 Date.now()，
+       * 本文件的 nowMs() 是 performance.now() —— 这里必须用 Date.now()，否则兜底会误判、重复补发。 */
       if (e.isTrusted) window.__sfTrustedClickAt = Date.now();
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -64,22 +58,8 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchNavLock, { once: true });
     else watchNavLock();
   }
-  // 当前背包页的「就地刷新」入口（合成页关掉时用它更新数量，不整页重建；见 openBag 里的 refreshBag）。
-  let bagRefresh = null;
-
-  const bagSort = (a, b) => {
-    const pa = Number(a && a.id) === 89 ? 0 : 1;
-    const pb = Number(b && b.id) === 89 ? 0 : 1;
-    return pa - pb || (Number(a && a.id) || 0) - (Number(b && b.id) || 0);
-  };
-  let selectedProp = 0;
-  // 抽奖等服务端发奖后，下一次打开背包要定位到的道具（消费一次）。
-  let bagFocusProp = 0;
-  function focusBagProp(id) { bagFocusProp = Number(id) || 0; }
-  let selectedRankGood = 0;
 
   const ICON_DIRS = { gear: 'gear', weapon: 'weapon', skill: 'skill', prop: 'prop' };
-  const selectedItems = {weapon:0,skill:0};
 
   const BUFF_PROPS = [[3, '力量+20%'], [4, '敏捷+20%'], [5, '速度+20%'], [7, '挑战经验+40%'], [41, '力量+40%'], [42, '敏捷+40%'], [43, '速度+40%'], [44, '挑战经验+60%']];
   let buffSignature = '';
@@ -256,6 +236,7 @@
     // 选中 / 真形态由目录格的 CSS 类表达；图标只用原版矢量，不再回退卡面截图。
     return '<img alt="" src="' + atlasIcon(kind, id, locked) + '">';
   }
+
   function statsHtml(stats, cls, hero) {
     const allocation = hero && hero.mode === 'setup' && typeof hero.statState === 'function' ? hero.statState() : null;
     return '<div class="' + (cls || 'stat-strip') + '">' + [['力','power'],['敏','agility'],['速','speed'],['命','hp']].map(([s,k]) => {
@@ -332,7 +313,8 @@
     const list = (ups || []).filter(Boolean);
     return list.length ? '<div class="reward-stack">' + upgradeReward(list) + '</div>' : '';
   }
-  // ⚠ 经典模式不会走这里：原版战果页自己就写经验/金松果/战利品（见 main.js 的
+  /* 现代模式的战后收益弹窗：`reward` 是 State.fightReward 算出的结算包，`loot` 是战斗中
+   * `winner` 0 玩家胜 / 1 玩家负，有值时最上面写「胜 利！」/「战 败…」。 */
   function pickupResult(loot, reward, winner) {
     loot = loot || {};
     const items = Array.isArray(loot.items) ? loot.items : [];
@@ -340,15 +322,16 @@
       ...((reward && Array.isArray(reward.ups)) ? reward.ups : [])];
     const exp = Math.max(0, Math.round(Number(reward && reward.exp) || 0));
     const gold = Math.max(0, Math.round(Number(reward && reward.gold) || 0));
-
+    /* 没有任何收益时不弹空窗：胜负大字是抬头、不是弹窗存在的理由；否则塔战
+     * （collectDrops:false 且无 rewardFor）会留下一张只有「胜 利！」的「战斗拾取」。 */
     if (!items.length && !ups.length && !reward) return;
     const grouped = Object.create(null);
     items.forEach(item => { if(grouped[item.id])grouped[item.id].count+=item.count;else grouped[item.id]={...item}; });
-
+    /* 「跳过键」代价：本场只收 2/3，随机抹掉的那项在这里说明（普通战斗口径见 battle-drops 的 skip）；
+     * 塔的层结算是一包一包抹的（trimOne），所以 lost 可能是数组。 */
     const lostList = Array.isArray(loot.lost) ? loot.lost : (loot.lost ? [loot.lost] : []);
     const lost = lostList.length ? '<div class="battle-loot-summary lost">跳过战斗：随机少收了 ' +
       lostList.map(x => esc(x.name) + ' ×' + x.count).join('　') + '</div>' : '';
-
     const rewardLine = reward
       ? '<div class="battle-loot-summary reward">战斗奖励：经验 +' + exp + '　金松果 +' + gold + '</div>'
       : '';
@@ -356,7 +339,7 @@
       ? '<div class="battle-loot-summary">战斗拾取：' +
         Object.values(grouped).map(item => esc(item.name) + ' ×' + item.count).join('　') + '</div>'
       : '';
-
+    // 胜负大字沿用 .result-title 的颜色语义（win/lose），字号更大一档。
     const outcome = (winner === 0 || winner === 1)
       ? '<div class="result-title battle-outcome ' + (winner === 0 ? 'win' : 'lose') + '">' +
         (winner === 0 ? '胜 利！' : '战 败…') + '</div>'
@@ -366,29 +349,16 @@
     const bodies=$$('.classic-modal-overlay .modal-body');
     if (bodies.length) {
       const body = bodies[bodies.length-1];
-      // 已经开着升级奖励 / 三选一弹窗时：胜负大字放在最上面，收益接在最下面，
-      // 不另叠一层弹窗（否则玩家要连关两次）。
-      // ⚠ 但关卡战果弹窗自己已经有「胜 利！」大字了（`stageResult` 的
+      /* 已开着升级奖励/三选一弹窗时：大字放最上、收益接最下，不另叠弹窗（否则要连关两次）。
+       * 但关卡战果弹窗自己已有 .result-title.battle-outcome，已有标题时只补收益，别出现两个「胜 利！」。 */
       if (outcome && !body.querySelector('.result-title')) body.insertAdjacentHTML('afterbegin', outcome);
       body.insertAdjacentHTML('beforeend', html);
     } else {
       modal(title, outcome + html, [{label:'确定'}], {small:true});
     }
   }
-
   function closeOriginalResult() { if (window.SfFightResult) SfFightResult.destroy(); }
   function home() { Main.showHome(); }
-  // 真正切页时立刻停掉后台预热：在途预取会 abort，带宽让给当前页要显示的素材。
-  function stopPageWarm() {
-    try { if (window.Main && Main.cancelPageWarm) Main.cancelPageWarm(); } catch (e) {}
-  }
-  // 占位底图走版本号 URL：与 SVG 内嵌位图共用同一条缓存，避免再拉一份。
-  function setWaitArt(box, file) {
-    try {
-      if (!box || !window.SfRender || !SfRender.assetUrl) return;
-      box.style.backgroundImage = 'url("' + SfRender.assetUrl('images/ssfight/ui/' + file) + '")';
-    } catch (e) {}
-  }
 
   function popTap(el, run, now) {
     const f = window.SfUiFeedback;
@@ -411,8 +381,7 @@
       f.bind(n, { selected: () => n.classList.contains('selected') || n.classList.contains('active') });
     }
   }
-  // ⚠ 只在系统分组页调：分页签 / 设置键 / 帮助物品格 / 超级松鼠档位都覆盖，
-  // 但不要把它接到道具页那张已经自己 wirePopTaps 的根上，避免重复挂。
+  // 系统分组才走此入口，避免与背包的 wirePopTaps 重复绑定。
   function wireSystemFeedback(root) {
     const f = window.SfUiFeedback;
     if (!f || !root || !root.querySelectorAll) return root;
@@ -435,6 +404,24 @@
       }, true);
     }
     return root;
+  }
+
+  // 按钮底色走 CSS 药丸；原版有对应元件的键（页脚返回菜单 / 翻页箭头 / 页签）由
+  // `installVectorChrome()` 换成原版矢量图，矢量没到时才用 `.chev` 人字形兜底。
+  const btn = (label, action, cls) => '<button type="button" class="uc-button ' + (cls || '') + '" data-action="' + esc(action) + '"' +
+    ((label === '‹' || label === '›') ? ' aria-label="' + (label === '‹' ? '上一页' : '下一页') + '"' : '') + '>' +
+    ((label === '‹' || label === '›') ? '<span class="reference-button-label">' + label + '</span><span class="page-arrow-art" aria-hidden="true"></span><i class="chev ' + (label === '‹' ? 'chev-l' : 'chev-r') + '" aria-hidden="true"></i>' : esc(label)) + '</button>';
+
+  // 真正切页时立刻停掉后台预热：在途预取会 abort，带宽让给当前页要显示的素材。
+  function stopPageWarm() {
+    try { if (window.Main && Main.cancelPageWarm) Main.cancelPageWarm(); } catch (e) {}
+  }
+  // 占位底图走版本号 URL：与 SVG 内嵌位图共用同一条缓存，避免再拉一份。
+  function setWaitArt(box, file) {
+    try {
+      if (!box || !window.SfRender || !SfRender.assetUrl) return;
+      box.style.backgroundImage = 'url("' + SfRender.assetUrl('images/ssfight/ui/' + file) + '")';
+    } catch (e) {}
   }
 
   function systemTabArt(label, active) {
@@ -633,6 +620,7 @@
     }
     return p;
   }
+
   function modal(title, content, buttons, opts) {
     opts = opts || {};
     const wrap = document.createElement('div'); wrap.className = 'classic-modal-overlay';
@@ -711,6 +699,7 @@
   }
   function notice(msg, buttons) { return modal('提示', '<p>' + esc(msg) + '</p>', buttons || [{label:'确定'}], {small:true}); }
   function toast(msg) { legacy.toast(msg); }
+
   // 转化丸要让人看清「哪个属性转到哪个」；普通道具仍走居中 toast。
   function announcePropResult(r) {
     const msg = (r && (r.msg || (r.gear ? '合成成功：' + r.gear.name : '操作完成'))) || '操作完成';
@@ -784,6 +773,7 @@
         if (!err && !classicHomeHasArt(box)) err = new Error('挂载结果为空');
         if (!err) {
           // 挂载期间壳是隐藏的（不透明深绿底不能盖住 canvas 主页），成了再交给 CSS 正常接管。
+          if (window.Landlord) window.Landlord.mount(box);
           try { box.style.visibility = ''; } catch (e) {}
           try { const dom = $('#ui .classic-home:not(.ssfight-home)'); if (dom) dom.remove(); } catch (e) {}
           resolve(); return;
@@ -920,6 +910,7 @@
       }
     }
   }
+
   function drawActor(ctx, box, options) {
     options = options || {};
     const player = options.player;
@@ -1028,7 +1019,6 @@
     return p;
   }
 
-
   const HERO_PICK_LIMIT = 3;
   const heroLevelText = (level) => {
     const n = Math.max(1, Math.min(15, Math.floor(Number(level) || 1)));
@@ -1070,6 +1060,7 @@
     return (Array.isArray(hero.picks) ? hero.picks : []).map((it) => ({ kind: it.kind, id: Number(it.id) }));
   }
   function heroPickKey(it) { return it.kind + ':' + Number(it.id); }
+
   function heroAppearanceSlots(hero) {
     const slots = [0, 0, 0, 0];
     for (const raw of (Array.isArray(hero.appearance) ? hero.appearance : [])) {
@@ -1356,6 +1347,10 @@
       });
     }
   }
+
+  let catalogPage = 0;
+  const selectedItems = {weapon:0,skill:0};
+
   function allItems(kind) {
     const a=[];(kind==='weapon'?weaponsMap:skillsMap).each((id,v)=>{if(v&&+id>0)a.push({...v,id:+id});});
     return a.sort((a,b)=>a.id-b.id);
@@ -1656,6 +1651,7 @@
       {label:'继续本轮',cls:'gold',run:()=>stageConfirm(stageId)}
     ]);
   }
+
   // 「现在这一屏是原版渲染的经典页吗」：经典模式 + ssfight 渲染层在场。
   // 战斗起止"要不要换页"全靠它判断（见 `stageFight` 的 `keepScreen`）。
   function classicSsflight() {
@@ -1762,15 +1758,16 @@
   function stageResult(stageId,npc,idx,rw) {
     const back=()=>backToStages(Math.floor((stageId-1)/6));
     const reward='<div class="result-lines">经验 +'+rw.exp+(rw.complete?'　通关金松果 +'+rw.gold:'')+(rw.chest?'　金宝箱 ×1':'')+'</div>';
-
     const goldBuffNote=rw.goldBuff?'<p class="small-label">祭坛神秘光芒加成：本次金松果翻倍（+'+rw.goldBase+'）</p>':'';
     let message,buttons;
     if(rw.complete){
       message=GData.isSuperStage(stageId)?'恭喜通关！超级大关的强敌已被击败。':'恭喜通关！三名对手全部击败。';
       buttons=[{label:'继续闯关',run:back},{label:'返回菜单',cls:'muted',run:home}];
     }else if(rw.win){
-
+      /* 「继续挑战」的介绍按语义断成三行（战果/代价/下一场血量规则）：
+       * 整段挤一行自动折行，长句会折在句子中间很难读。 */
       message='已击败 '+esc(npc.name)+'（'+idx+'/'+GData.stageEnemyCount(stageId)+'）<br>继续挑战<b>不再消耗挑战书</b><br>下一场不回满血：继承剩余血量并回复 25%';
+      // 连战本来就不消耗挑战书，没有必要再确认一次（确认弹窗仍保留在难度页进入时）。
       buttons=[{label:'继续挑战',run:()=>stageFight(stageId)},{label:'稍后继续',cls:'gold',run:back},{label:'结束本轮',cls:'muted',run:()=>stageAbandon(stageId)}];
     }else{
       const canRevive=rw.run.revives<2;
@@ -1780,7 +1777,6 @@
     }
     const drop=rw.drop?'<p>获得'+esc(rw.drop.name)+' ×'+rw.drop.count+'</p>':'';
     const gemDrop=rw.gem?'<p>获得'+esc(rw.gem.name)+' ×1</p>':'';
-
     const levelUpUi = !!(window.SfLevelUp && rw.ups && rw.ups.length);
     if (typeof originalFightResult === 'function' && originalFightResult({ kind: 'stage', title: rw.win ? '关卡胜利' : '关卡失利', win: rw.win,
       ups: rw.ups,
@@ -1888,6 +1884,7 @@
     if (!scope.querySelectorAll) return;
     for (const nav of scope.querySelectorAll('.classic-tabs')) paintTabVectors(nav);
   }
+
   /* 详情栏的说明是固定高度的滚动区（.bag-description）。安卓没有宋体/雅黑，回退字体更宽，
    * 同一段说明会多折一行、被滚动区切成半行（金杯商店的「超级大力丸」就是这样）。
    * 这里按实际容纳行数把字号从 39 往下收到 24，收到底仍放不下才保留滚动。 */
@@ -1936,159 +1933,183 @@
       }
     }
   }
-  function openBag(shop,pg) {
-    const exchange=shop==='exchange',mode=shop;shop=shop===true;bagPage=pg||0;
-    const S=State.state(),items=[];
 
-    const bagCount=(id)=>State.bagCountOf?State.bagCountOf(id):(S.props[id]||0);
-    const bagHas=(id)=>bagCount(id)>0;
+  const BAG_PAGE_SIZE = 6;
+  const EXCHANGE_GEMS = [101, 102, 103, 104, 105, 106];
+  const EXCHANGE_PROPS = [24, 25, 26, 45, 46, 51, ...EXCHANGE_GEMS];
+  let bagPage = 0, selectedProp = 0, bagFocusProp = 0;
 
-    const EXCHANGE_IDS = [24, 25, 26, 45, 46, 51];
-    const EXCHANGE_GEMS = [101, 102, 103, 104, 105, 106];
-    const EXCHANGE_BLACK_SHARDS = State.blackGearEnabled() ? [77, 78] : [];
-    if (exchange) {
-      bagPage = Math.max(0, Number(bagPage) || 0);
-      for (const id of EXCHANGE_IDS.concat(EXCHANGE_GEMS, EXCHANGE_BLACK_SHARDS)) {
-        const v = propMap.getValue(id);
-        if (v) items.push({ ...v, id: +id });
-      }
-    } else {
-      propMap.each((id,v)=>{
-        if(!State.blackGearEnabled() && State.BLACK_PROP_IDS.includes(+id))return;
-        if(shop?v.buy==='true':(bagHas(+id)))items.push({...v,id:+id});
-      });
-      // 金宝箱已经开出、结果还没领取时，箱子本身已经消耗掉（数量 0）；这里仍把它列进背包，
-      // 点进去就是「待领取」的结果，避免玩家离开弹窗后找不到入口（读档也会自动结算）。
-      if (!shop && State.chestState && State.chestState() && !items.some((it) => it.id === 90)) {
-        const v = propMap.getValue(90);
-        if (v) items.push({ ...v, id: 90 });
-      }
-      items.sort(bagSort);
-    }
-    // 服务端发奖后背包按道具 id 分页：刚抽到的道具可能不在第一页。
-    // 消费一次定位请求，直接翻到它在的那一页并选中。
-    if (!shop && !exchange && bagFocusProp) {
-      const target = bagFocusProp; bagFocusProp = 0;
-      const index = items.findIndex((it) => it.id === target);
-      if (index >= 0) { bagPage = Math.floor(index / 6); selectedProp = target; }
-    }
-    const total=Math.max(1,Math.ceil(items.length/6));bagPage=Math.min(bagPage,total-1);
-    const shown=items.slice(bagPage*6,bagPage*6+6);
-    if(!shown.some(it=>it.id===selectedProp))selectedProp=(shown[0] && shown[0].id)||0;
-    function detailMarkup(it) {
-      if (!it) return '<h3>背包</h3><div class="bag-description">背包空空的，去商店看看吧！</div>';
-      const status=shop?State.purchaseStatus(it.id):null;
-      const meta=shop
-        ? '售价 '+goldPrice(it.price)+'<br>今日剩余 '+status.remaining+'/'+status.limit
-        : '拥有 '+bagCount(it.id)+' 个'+(State.isBagCurrencyProp&&State.isBagCurrencyProp(it.id)?'（货币，天梯赛获得；不能卖也不能使用）':'');
+  function focusBagProp(id) { bagFocusProp = Number(id) || 0; }
 
-      const sellPrice = !shop && !exchange && currentUiMode() !== 'classic' && State.propSellPrice
-        ? State.propSellPrice(it.id) : 0;
-      const sell = sellPrice > 0 && bagCount(it.id) > 0
-        ? '<button type="button" class="uc-button small gold" data-sell-prop="' + it.id + '">卖出 +' + sellPrice + '</button>'
-        : '';
-      return '<h3>'+esc(it.name)+'</h3><div class="bag-description">'+esc(it.remark||'')+'</div><div class="bag-item-meta">'+meta+'</div>'+sell;
+  function bagItems(mode) {
+    const items = [];
+    const black = State.blackGearEnabled();
+    const add = (id) => {
+      const v = propMap.getValue(id);
+      if (v) items.push({ ...v, id });
+    };
+    if (mode === 'exchange') {
+      for (const id of EXCHANGE_PROPS) add(id);
+      if (black) { add(77); add(78); }
+      return items;
     }
-    const info=detailMarkup(shown.find(it=>it.id===selectedProp));
-    const content='<div class="bag-layout"><div class="catalog-grid bag-grid">'+shown.map(it=>'<button class="catalog-cell '+(it.id===selectedProp?'selected':'')+'" data-prop="'+it.id+'" aria-label="'+esc(it.name)+(shop?'，'+it.price+'金松果':'，拥有'+bagCount(it.id)+'个')+'" aria-pressed="'+(it.id===selectedProp)+'"><span class="item-icon">'+icon('prop',it.id,false,it.id===selectedProp)+'</span><span class="item-caption">'+(shop?goldPrice(it.price,esc(it.name)):bagCount(it.id))+'</span></button>').join('')+Array.from({length:6-shown.length},()=>'<div class="catalog-cell empty-slot" aria-hidden="true"><span class="item-icon"></span></div>').join('')+'</div><aside class="bag-detail" aria-live="polite">'+info+'</aside></div>'+(bagPage?'<div class="page-arrow prev">'+btn('‹','prev','arrow')+'</div>':'')+(bagPage<total-1?'<div class="page-arrow bag-next">'+btn('›','next','arrow')+'</div>':'');
-    const bagFooter=shop?{left:btn('每日抽奖','lottery','gold entry-pill'),right:btn('金杯商店','rank-shop','gold entry-pill')}:{};
-    const p=page('bag',exchange?'exchange':shop?'shop':'bag',content,Object.assign({cls:'classic-bag-board'+(shop?' shop-board':''),pageClass:shop?'shop-entries':'',counter:(bagPage+1)+'/'+total},bagFooter));
-    wirePopTaps(p, { tabs: true, cells: true, footer: true, arrows: true });
-    // 经典合成入口：碎片 / 种子 / 转化丸 / 宝石点「合成」直接进原版 4886 f5，
-    function openPropEntry(id) {
-      const classic = !!(UI.currentUiMode && UI.currentUiMode() === 'classic');
-      if (!shop && classic && window.SfCompose && SfCompose.isComposeProp(id)) {
 
-        SfCompose.open(id, { onClose: () => { if (!(bagRefresh && bagRefresh())) openBag(mode, bagPage); } });
-        return;
-      }
-      openProp(id, mode);
-    }
-    function wireDetail() {
-      wirePopTaps(p, {});
-      const sell = $('[data-sell-prop]', p);
-      if (sell) {
-        sell.onclick = () => {
-          const id = Number(sell.dataset.sellProp);
-          const r = State.sellProp(id, 1);
-          toast(r.msg);
-          if (r.ok) openBag(mode, bagPage);
-        };
-      }
-    }
-    function selectProp(id) {
-      if (!p.isConnected || !shown.some(it=>it.id===id) || id===selectedProp) return;
-      selectedProp=id;
-      // 只重画"选中态真的变了"的两格（旧选中/新选中）：其余格子的图标每移动一次都重建
-      // 一次 SVG 字符串，是背包悬停的主要开销。
-      for (const cell of $$('[data-prop]',p)) {
-        const on=+cell.dataset.prop===id;
-        if (cell.classList.contains('selected') === on) continue;
-        cell.classList.toggle('selected',on);
-        cell.setAttribute('aria-pressed',String(on));
-        $('.item-icon',cell).innerHTML=icon('prop',+cell.dataset.prop,false,on);
-        if(window.SfUiFeedback)SfUiFeedback.bind(cell,{selected:on});
-      }
-      $('.bag-detail',p).innerHTML=detailMarkup(shown.find(it=>it.id===id));
-      wireDetail();
-      fitDetailDescription(p);
-    }
-    $$('[data-prop]',p).forEach(b=>{
-
-      b.addEventListener('pointerenter',()=>selectProp(+b.dataset.prop));
-      b.onclick=()=>{
-        const id=+b.dataset.prop;
-        const choose=()=>{ selectProp(id); openPropEntry(id); };
-        if(window.SfUiFeedback)SfUiFeedback.tap(b,choose,{delay:0,press:false});
-        else choose();
-      };
+    const shop = mode === true;
+    propMap.each((key, v) => {
+      const id = Number(key);
+      if (!black && State.BLACK_PROP_IDS.includes(id)) return;
+      if (shop ? v.buy === 'true' : State.bagCountOf(id) > 0) items.push({ ...v, id });
     });
-    wireDetail();
-    // 合成结束回背包：就地刷新，不整页重建
-    // （实测安卓 WebView 上 100~290 ms 的主线程停顿，连点合成时就是"一下一下地卡"）。
-    function refreshBag() {
-      if (!p.isConnected) return false;
-      const ui = $('#ui');
-      if (!ui || !ui.contains(p)) return false;
-      const nextItems = [];
-      propMap.each((id,v)=>{
-        if(!State.blackGearEnabled() && State.BLACK_PROP_IDS.includes(+id))return;
-        if(shop?v.buy==='true':bagHas(+id))nextItems.push({...v,id:+id});
-      });
-      if (!shop && State.chestState && State.chestState() && !nextItems.some((it) => it.id === 90)) {
-        const v = propMap.getValue(90);
-        if (v) nextItems.push({ ...v, id: 90 });
-      }
-      if (!shop) nextItems.sort(bagSort);
-      const nextShown = nextItems.slice(bagPage*6, bagPage*6+6);
-      const nowIds = $$('[data-prop]',p).map(b=>+b.dataset.prop).join(',');
-      const nextIds = nextShown.map(it=>it.id).join(',');
-      if (nowIds !== nextIds) return false;
-      for (const cell of $$('[data-prop]',p)) {
-        const id = +cell.dataset.prop;
-        const def = nextShown.find(it=>it.id===id);
-        if (!def) continue;
-        const caption = shop ? goldPrice(def.price, esc(def.name)) : bagCount(id);
-        const cap = $('.item-caption',cell);
-        if (cap && cap.textContent !== String(caption)) cap.textContent = String(caption);
-        cell.setAttribute('aria-label', esc(def.name)+(shop?'，'+def.price+'金松果':'，拥有'+bagCount(id)+'个'));
-      }
-      if (!nextShown.some(it=>it.id===selectedProp)) selectedProp = (nextShown[0] && nextShown[0].id)||0;
-      const detail = $('.bag-detail',p);
-      if (detail) { detail.innerHTML = detailMarkup(nextShown.find(it=>it.id===selectedProp)); wireDetail(); }
-      try { refreshHeader(); } catch (e) {}
-      return true;
+    // 开完金宝箱后即使数量为零，也要保留领取结果的入口。
+    if (!shop && State.chestState() && !items.some(it => it.id === 90)) add(90);
+    return items.sort((a, b) => Number(b.id === 89) - Number(a.id === 89) || a.id - b.id);
+  }
+
+  function bagSlice(mode, requested, focus) {
+    const items = bagItems(mode);
+    const total = Math.max(1, Math.ceil(items.length / BAG_PAGE_SIZE));
+    const index = focus ? items.findIndex(it => it.id === focus) : -1;
+    const target = index >= 0 ? Math.floor(index / BAG_PAGE_SIZE) : Math.floor(Number(requested) || 0);
+    const current = Math.max(0, Math.min(target, total - 1));
+    const first = current * BAG_PAGE_SIZE;
+    return { current, total, shown: items.slice(first, first + BAG_PAGE_SIZE) };
+  }
+
+  function bagItemLabel(it, shop) {
+    return it.name + (shop ? '，' + it.price + '金松果' : '，拥有' + State.bagCountOf(it.id) + '个');
+  }
+
+  function bagCell(it, shop) {
+    const selected = it.id === selectedProp;
+    const caption = shop ? goldPrice(it.price, esc(it.name)) : State.bagCountOf(it.id);
+    return '<button class="catalog-cell ' + (selected ? 'selected' : '') + '" data-prop="' + it.id +
+      '" aria-label="' + esc(bagItemLabel(it, shop)) + '" aria-pressed="' + selected + '">' +
+      '<span class="item-icon">' + icon('prop', it.id, false, selected) + '</span>' +
+      '<span class="item-caption">' + caption + '</span></button>';
+  }
+
+  function bagDetail(it, mode) {
+    if (!it) return '<h3>背包</h3><div class="bag-description">背包空空的，去商店看看吧！</div>';
+    const shop = mode === true;
+    const status = shop ? State.purchaseStatus(it.id) : null;
+    const meta = shop
+      ? '售价 ' + goldPrice(it.price) + '<br>今日剩余 ' + status.remaining + '/' + status.limit
+      : '拥有 ' + State.bagCountOf(it.id) + ' 个' + (State.isBagCurrencyProp(it.id) ? '（货币，天梯赛获得；不能卖也不能使用）' : '');
+    const sellPrice = !shop && mode !== 'exchange' && currentUiMode() !== 'classic' && State.propSellPrice
+      ? State.propSellPrice(it.id) : 0;
+    const sell = sellPrice > 0 && State.bagCountOf(it.id) > 0
+      ? '<button type="button" class="uc-button small gold" data-sell-prop="' + it.id + '">卖出 +' + sellPrice + '</button>'
+      : '';
+    return '<h3>' + esc(it.name) + '</h3><div class="bag-description">' + esc(it.remark || '') +
+      '</div><div class="bag-item-meta">' + meta + '</div>' + sell;
+  }
+
+  function openBag(mode, pg) {
+    const exchange = mode === 'exchange', shop = mode === true;
+    const focus = !shop && !exchange ? bagFocusProp : 0;
+    const { current, total, shown } = bagSlice(mode, pg, focus);
+    bagPage = current;
+    if (focus) {
+      bagFocusProp = 0;
+      if (shown.some(it => it.id === focus)) selectedProp = focus;
     }
-    bagRefresh = refreshBag;
+    const selected = shown.find(it => it.id === selectedProp) || shown[0];
+    selectedProp = selected ? selected.id : 0;
+    const blank = '<div class="catalog-cell empty-slot" aria-hidden="true"><span class="item-icon"></span></div>';
+    const content = '<div class="bag-layout"><div class="catalog-grid bag-grid">' +
+      shown.map(it => bagCell(it, shop)).join('') + blank.repeat(BAG_PAGE_SIZE - shown.length) +
+      '</div><aside class="bag-detail" aria-live="polite">' + bagDetail(selected, mode) + '</aside></div>' +
+      (current ? '<div class="page-arrow prev">' + btn('‹', 'prev', 'arrow') + '</div>' : '') +
+      (current < total - 1 ? '<div class="page-arrow bag-next">' + btn('›', 'next', 'arrow') + '</div>' : '');
+    const footer = shop ? {
+      left: btn('每日抽奖', 'lottery', 'gold entry-pill'), right: btn('金杯商店', 'rank-shop', 'gold entry-pill')
+    } : {};
+    const p = page('bag', exchange ? 'exchange' : shop ? 'shop' : 'bag', content, {
+      cls: 'classic-bag-board' + (shop ? ' shop-board' : ''), pageClass: shop ? 'shop-entries' : '',
+      counter: (current + 1) + '/' + total, ...footer
+    });
+    wirePopTaps(p, { tabs: true, cells: true, footer: true, arrows: true });
+    if (typeof installBagTabVectors === 'function') installBagTabVectors(p);
+    wireBag(p, mode, current, total, shown);
     fitDetailDescription(p);
     fitEntryPills(p);
-    $('[data-action="rank-shop"]',p) && $('[data-action="rank-shop"]',p).addEventListener('click',()=>ClassicExtras.rankShop(0,'shop'));
-    $('[data-action="prev"]',p) && $('[data-action="prev"]',p).addEventListener('click',(e)=>popTap(e.currentTarget,()=>openBag(mode,bagPage-1)));
-    $('[data-action="next"]',p) && $('[data-action="next"]',p).addEventListener('click',(e)=>popTap(e.currentTarget,()=>openBag(mode,bagPage+1)));
-    // 背包页的 f7 必须在整页 DOM 都挂好后再挂引导（page() 里那一次会被后面的重绘吞掉）。
+    // f7 引导依赖已挂载的格子。
     if (window.SfGuide) { try { SfGuide.onPage('bag'); } catch (e) {} }
   }
 
+  function wireBag(p, mode, current, total, shown) {
+    const cells = $$('[data-prop]', p);
+    const detail = $('.bag-detail', p);
+    function repaintDetail(it) {
+      detail.innerHTML = bagDetail(it, mode);
+      fitDetailDescription(p);
+    }
+    function selectProp(id) {
+      if (!p.isConnected || id === selectedProp) return;
+      const it = shown.find(item => item.id === id);
+      if (!it) return;
+      selectedProp = id;
+      for (const cell of cells) {
+        const on = +cell.dataset.prop === id;
+        if (cell.classList.contains('selected') === on) continue;
+        cell.classList.toggle('selected', on);
+        cell.setAttribute('aria-pressed', String(on));
+        $('.item-icon', cell).innerHTML = icon('prop', +cell.dataset.prop, false, on);
+        if (window.SfUiFeedback) SfUiFeedback.bind(cell, { selected: on });
+      }
+      repaintDetail(it);
+    }
+    // 只刷新发起合成的背包。末页增减也会改变页码和翻页键，即使本页六格没动也须重建。
+    function refreshBag() {
+      const ui = $('#ui');
+      if (!p.isConnected || !ui || !ui.contains(p)) return;
+      const next = bagSlice(mode, current);
+      if (next.total !== total || next.shown.length !== cells.length ||
+          next.shown.some((it, i) => it.id !== +cells[i].dataset.prop)) {
+        openBag(mode, next.current);
+        return;
+      }
+      cells.forEach((cell, i) => {
+        const it = next.shown[i];
+        const caption = String(State.bagCountOf(it.id));
+        const cap = $('.item-caption', cell);
+        if (cap && cap.textContent !== caption) cap.textContent = caption;
+        cell.setAttribute('aria-label', bagItemLabel(it, false));
+      });
+      repaintDetail(next.shown.find(it => it.id === selectedProp));
+      refreshHeader();
+    }
+    for (const cell of cells) {
+      const id = +cell.dataset.prop;
+      cell.addEventListener('pointerenter', () => selectProp(id));
+      cell.onclick = () => {
+        const choose = () => {
+          if (!p.isConnected) return;
+          selectProp(id);
+          if (mode !== true && currentUiMode() === 'classic' && window.SfCompose && SfCompose.isComposeProp(id)) {
+            SfCompose.open(id, { onClose: refreshBag });
+          } else openProp(id, mode);
+        };
+        if (window.SfUiFeedback) SfUiFeedback.tap(cell, choose, { delay: 0, press: false });
+        else choose();
+      };
+    }
+    if (currentUiMode() !== 'classic') detail.addEventListener('click', e => {
+      const id = Number(e.target.dataset && e.target.dataset.sellProp);
+      if (!id || !p.isConnected) return;
+      const r = State.sellProp(id, 1);
+      toast(r.msg);
+      if (r.ok) openBag(mode, current);
+    });
+    const rank = $('[data-action="rank-shop"]', p);
+    if (rank) rank.addEventListener('click', () => ClassicExtras.rankShop(0, 'shop'));
+    for (const [key, step] of [['prev', -1], ['next', 1]]) {
+      const arrow = $('[data-action="' + key + '"]', p);
+      if (arrow) arrow.addEventListener('click', () => popTap(arrow, () => openBag(mode, current + step)));
+    }
+  }
+
+  let selectedRankGood = 0;
 
   function destroyRankShopBack(page) {
     const view = page && page.__rankBackView;
@@ -2260,6 +2281,7 @@
     $('[data-action="rank-next"]', p) && $('[data-action="rank-next"]', p).addEventListener('click', (e) => popTap(e.currentTarget, () => openRankShop(pgNo + 1, backTo)));
     return p;
   }
+
   function openChestDetail(id, shop) {
     const pet = id === 79;
     const name = pet ? '魔法袋' : '金宝箱';
@@ -2459,6 +2481,7 @@
     });
   }
 
+  /** 经典商店购买窗（4886 f2）。素材失败时回退到原来的 DOM 详情，不能让商品点不开。 */
   function openClassicBuyProp(id, base, mode, backMode) {
     const pageAtOpen = document.querySelector('.classic-page[data-screen="shop"]');
     const status = State.purchaseStatus(id);
@@ -2476,7 +2499,8 @@
         }
         toast(r.msg);
         refreshHeader();
-
+        /* 每日可买多件的商品买一件后留在购买窗继续买（只有「取消」才回商店）；
+         * 限购 1 件的仍买完关窗。 */
         const next = State.purchaseStatus(id);
         if (h && h.sync) h.sync({ stock: next.remaining });
         if (next.remaining <= 0 && h && h.setReason) h.setReason('今日已经卖完了，明天再来。');
@@ -2493,7 +2517,7 @@
         }
         return;
       }
-
+      /* 素材没挂出来，或玩家已经离开商店：只有还停在原商店页时才回退 DOM。 */
       if (!stale && pageAtOpen && pageAtOpen.isConnected && pageAtOpen.dataset.screen === 'shop') {
         openProp(id, mode, { forceDom: true });
       }
@@ -2504,7 +2528,6 @@
       }
     });
   }
-
   function openClassicInfoProp(id, base, mode, backMode) {
     const pageAtOpen = document.querySelector('.classic-page');
     let stale = false;
@@ -2662,6 +2685,8 @@
     syncLive();
   }
 
+  /* 经典弹窗底栏挂原版矢量按钮（4399 确定 / 4419 取消）：按自身 bbox 收 viewBox，第 1 帧米色、
+   * 第 2 帧绿色悬停；挂载失败才退回普通 uc-button，不让弹窗变成没键可点。 */
   function mountVectorButton(footer, symbol, label, onFire, cls, opts) {
     if (!footer) return;
     const o = opts || {};
@@ -2756,6 +2781,7 @@
       host.remove();
     };
   }
+
   // 天使果实 / 恶魔果实：一次只显示 1 个随机武技（天使=学会，恶魔=遗忘）。
   // 确定在右）。点取消照样消耗果实，只是不改变武技，并把这个武技记进存档，
 
@@ -2854,6 +2880,7 @@
       toast('属性书界面打开失败');
     });
   }
+
   // 到 WS_LEVELS 的等级时发一组候选（最多 3 个），必须在弹窗里选一个才继续。
   let wsRandomPending = false;
   function wsChoiceDialog() {
@@ -3176,7 +3203,6 @@
     openChallenge();
   }
 
-
   function dailyData() {
     const d = State.dailyStatus();
     const quests = State.questStatus();
@@ -3387,6 +3413,7 @@
     }
     toast('村庄页还没加载，请刷新后再试。');
   }
+
   const HELP_ITEM_IDS = [
     1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 14, 13, 15, 16, 17, 18, 19,
     21, 22, 23, 24, 25, 26, 28, 29, 30, 31, 32, 36, 37, 38, 39, 40,
@@ -3776,7 +3803,6 @@
     openSupportModal({ fromLevel: true });
     return true;
   }
-
 
   const VERSION_FALLBACK = '1.0.5';
   let gameVersion = String((typeof window !== 'undefined' && window.__SSDZ_VERSION) || VERSION_FALLBACK);

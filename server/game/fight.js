@@ -1157,8 +1157,8 @@ function arenaFight({ accountId, rev, idemKey }) {
         if (championCup) S.awardArenaCup(championCup);
         let baseExp = kind === 0 ? tables.exp[position] : 0;
         let shards = kind === 1 ? tables.shards[position] : 0;
-        const hatch = kind === 2 ? tables.hatch[position] : 0;
-        let buffNote = '';
+        const { hatch, note: hatchNote } = S.rollArenaHatch(kind === 2 ? tables.hatch[position] : 0);
+        let buffNote = hatchNote;
         if (baseExp && S.activeBuildingBuff && S.activeBuildingBuff('arenaExp')) {
           const rate = S.buildingDoubleRate('altar', 'arenaExp');
           if (rate > 0 && Math.random() * 100 < rate) { baseExp *= 2; buffNote = '祭坛发出神秘的光芒，恭喜你获得了双倍经验奖励！'; }

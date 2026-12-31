@@ -467,7 +467,8 @@ record('触摸兜底只补发仍有效的可用目标，禁用、取消、换页
   tap(); handlers.pagehide(); flush();
   assert.equal(clicks, 1, '失效触摸不得通过 dispatchEvent 绕过禁用或落到新页面');
   // Reuse the real SVG router; only its DOM hit/geometry primitives are stubbed.
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/ssfight/ui-main.js'), 'utf8'), c);
+  for (const file of ['ui-hit.js', 'ui-main.js'])
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/ssfight', file), 'utf8'), c);
   const svg = { nodeType: 1, tagName: 'svg', style: {}, isConnected: true, addEventListener() {},
     getAttribute: () => null, contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; } };
   const clip = () => ({ g: { nodeType: 1, tagName: 'g', style: {}, ownerSVGElement: svg,

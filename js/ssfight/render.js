@@ -1,4 +1,4 @@
-// Original ssfight timeline/SVG interpreter. Runtime assets: images/ssfight/ui/.
+// 由 src-game/ssfight/render/ 生成，改源文件后运行 node tools/build-game.cjs
 (function () {
   'use strict';
 
@@ -49,6 +49,7 @@
     if (!r || !r.ok) throw new Error('素材包缺失：' + file);
     return r.json();
   }
+
   async function fetchJsonRetry(file) {
     try { return await fetchJson(file); }
     catch (e) { return fetchJson(file, true); }
@@ -60,6 +61,7 @@
       const [tl, tags, textFields] = await Promise.all([
         fetchJsonRetry('timeline.json'),
         fetchJsonRetry('tags.json'),
+        // EditText boxes/alignment come from SWF metadata, not exported glyph baselines.
         fetchJsonRetry('textfields.json').catch(() => ({})),
       ]);
       const hash = new Map();
@@ -72,7 +74,6 @@
   }
   function loaded() { return !!bundle; }
 
-
   function rebuildHash(clearBBox) {
     const hash = new Map();
     for (const t of bundle.tags) hash.set(String(t.id), t);
@@ -80,15 +81,18 @@
       const exactGear = file === 'tags-gear.json' || file === 'tags-gear-color.json';
       for (const t of list) {
         const k = String(t.id);
+        /* 两套装备包都从原 SWF 恢复 MATRIX 精度，共享标签在生成时校验一致。
+         * 覆盖页面里同 id 的旧舍入稿；其余包不能因切页顺序把精度降回去。 */
         if (exactGear || !hash.has(k)) hash.set(k, t);
       }
     }
     bundle.hash = hash;
+    /* 已量过的父容器可能依赖刚校准的子元件，下一次挂载须重新量真实边界。 */
     if (clearBBox) bboxCache.clear();
   }
 
-  // 小体积静态表（装备帧号 / 挂点 / 图标映射）：多个页面共用，一次会话只取一次。
-  // 与 `loadExtra` 分开：tags 包会按页面释放，这些表不参与释放。
+  /* 小体积静态表（装备帧号 / 挂点 / 图标映射）：多个页面共用，一次会话只取一次。
+   * 与 `loadExtra` 分开：tags 包会按页面释放，这些表不参与释放。 */
   const tablePromises = new Map();
   function loadTable(file) {
     const key = String(file);
@@ -140,7 +144,6 @@
     } else clearTimeout(timer.id);
   }
 
-  /** 释放一个按需素材包：只保留基础 tags 与仍加载的包，供页面销毁时回收堆内存。 */
   function releaseExtra(file) {
     cancelExtraRelease(file);
     if (!bundle || !bundle.extraLists || !bundle.extraLists.has(file)) return false;
@@ -173,8 +176,6 @@
   const warmedUrls = new Set();
   let prefetchGen = 0;
   let prefetchCtrl = null;
-  // 预热只把响应灌进 HTTP 缓存，不保留解析结果；之后 loadExtra 用同一 URL 直接命中。
-  // `?v=` 必须与 loadExtra 一致，否则缓存键不同、等于没预热。
   function warmUrl(url, signal) {
     const u = String(url || '');
     if (!u || warmedUrls.has(u)) return Promise.resolve(!!u);
@@ -184,6 +185,7 @@
       .then((r) => (r && r.ok ? r.arrayBuffer().then(() => true) : false))
       .then((ok) => { if (!ok) warmedUrls.delete(u); return ok; }, () => { warmedUrls.delete(u); return false; });
   }
+
   function prefetchExtra(file, signal) {
     if (bundle && bundle.extraLists && bundle.extraLists.has(String(file))) return Promise.resolve(true);
     return warmUrl(withVersion(BASE + file), signal);
@@ -289,6 +291,10 @@
     }
     return out;
   }
+
+  // 官方的 processShape 会把渐变/图案/纯色分别注册到 <defs> 再让 path 去 url(#…) 引用；
+  // 这里同样做，只是按 id 缓存，避免重复生成。
+
   // 不透明渐变的平均色：作为同一条路径的纯色兜底。渐变解析不到时（旧内核 / 被摘掉的
   // `<defs>`）画出来的是垫在下面的纯色（例：武器卡从米色变纯黄），兜底能保住主色。
   function solidOfGradient(f) {
@@ -357,10 +363,10 @@
     return p;
   }
 
-
   function shapeNode(rootDefs, tag) {
     const g = el('g', { type: 'shape' });
     for (const seg of tag.pt || []) {
+      // Flash segments without a fill style are not painted; SVG defaults to black.
       const path = el('path', { d: seg.da, fill: 'none' });
       if (seg.fi !== undefined) {
         const f = (tag.Fs || [])[seg.fi];
@@ -408,7 +414,7 @@
               path.setAttribute('stroke', 'url(#' + id + ')');
             }
           }
-          // ⚠ 只有这段本来就没有填充时才能写 fill:none。
+          // 只有这段本来没有填充时才写 fill:none；无条件写会抹掉"既有填充又有描边"段落的填充。
           if (seg.fi === undefined || !(tag.Fs || [])[seg.fi]) path.setAttribute('fill', 'none');
         }
       }
@@ -417,21 +423,20 @@
     return g;
   }
 
-  // 不实现 CSS 的 `white-space` 断行（官方导出给每个 `<text>` 写了 `white-space:pre`，
-  // 实测一样不断），所以照搬官方那条路的话，"1.…\r2.…\r3.…" 会连成一行冲出字段框。
-  // 这类必须按 rs 自己的 x/y 摆，不能当行叠起来。
+  /* SVG <text> 不把 \r/\n 当断行（white-space:pre 也不断）：按 rs 坐标逐字定位，或按 CR/LF 拆行。
+   * 行距 = 1.15 × 字号 + lead；不要把行平均摊进字段框高度，否则行距翻倍、末行压到按钮。
+   * HTML 文本字段（tt=='html'，rs 带 fs、无 x/y）一个 rs 一行。 */
   const FONT_MAP = { 2030: 'SimHei', 3146: 'Microsoft YaHei' };
   function fontFamily(fd) {
     const s = String(fd == null ? '' : fd);
     const base = /^\d+$/.test(s) ? (FONT_MAP[s] || ('ft' + s)) : (s || 'sans-serif');
     return `'${base}', 'Microsoft YaHei', 'PingFang SC', sans-serif`;
   }
-
   function textLines(tag) {
     const rs = tag.rs || [];
     if (!rs.length) return [{ tx: '', h: null }];
     const xs = new Set(rs.map((r) => Number(r.x || 0)));
-    const perRun = rs.length > 1 && xs.size > 1;
+    const perRun = rs.length > 1 && xs.size > 1;          // 每个 rs 自带坐标 = 逐字定位
     if (perRun) {
       return rs.map((r) => ({ tx: r.tx, h: r.h || r.fs, c: r.c, b: r.b, fd: r.fd, x: r.x, y: r.y, run: true }));
     }
@@ -443,7 +448,8 @@
     }
     return out.length ? out : [{ tx: '', h: null }];
   }
-  // SVG `<text>` 不会按字段框宽自动折行；`setText` 只认显式 \r/\n。技能说明这类
+  // setText(..., { wrap:true }) 时按字段框宽度折行（SVG <text> 不会自动折行）：
+  // 优先 canvas 实测宽度，量不到时按全角 1em / ASCII 0.56em 估算。
   const NO_LINE_START = /[，。！？；：、）》】”’…·]/;
   let measureCanvas = null;
   let measureCanvasTried = false;
@@ -468,15 +474,14 @@
         ctx.font = em + 'px ' + fontFamily(fd);
         const w = ctx.measureText(String(text)).width;
         if (w > 0) return w;
-      } catch (e) {  }
+      } catch (e) { /* 退回估算 */ }
     }
     let w = 0;
     for (const ch of String(text)) w += charWidth(ch, em);
     return w;
   }
-  // 经典界面的中文标签是 SWF 里烘成矢量的黑体，动态数值却必须用系统字体画：
-  // Windows 落到 Microsoft YaHei / SimHei（数字墨高实测 ≈0.775em），安卓 WebView
-  // 参考值 0.775 取自原版/Windows 的字体，所以那边差量为 0、完全不动；
+  /* 安卓 WebView 的数字墨高比 Windows 字体矮（≈0.725em vs 0.775em），按基线画会显得挂低。
+   * 只对纯数字短串按当前字体实测墨高抬升 ≤0.05em；中文/混排墨高跨平台一致，不碰。 */
   const DIGIT_REF_ASCENT = 0.775;
   const digitAscentCache = new Map();
   function digitAscent(fd) {
@@ -490,17 +495,16 @@
         const m = ctx.measureText('0123456789');
         const asc = Number(m && m.actualBoundingBoxAscent);
         if (asc > 0) ratio = Math.min(0.9, Math.max(0.6, asc / 100));
-      } catch (e) {  }
+      } catch (e) { /* 量不到就按参考字体处理，差量为 0 */ }
     }
     digitAscentCache.set(key, ratio);
     return ratio;
   }
-
   function digitLift(text, fd) {
     if (!/^\d{1,4}$/.test(String(text == null ? '' : text).trim())) return 0;
     return Math.max(0, Math.min(0.05, DIGIT_REF_ASCENT - digitAscent(fd)));
   }
-
+  /** 折行单元：ASCII 数字/单词成组，中文标点粘在前一单元后（不让行首出现标点）。 */
   function wrapTokens(text) {
     const tokens = [];
     let ascii = '';
@@ -527,7 +531,6 @@
     if (line) lines.push(line);
     return lines.length ? lines : [''];
   }
-  // 把一段文案按文本框宽度拆成多行（保留显式换行）；节点没有字段元数据时原样返回。
   function wrapText(node, str) {
     const b = node && node.__textBox;
     const meta = b && b.meta;
@@ -539,6 +542,7 @@
       .flatMap((p) => (p ? wrapParagraph(p, width, em, meta.fd) : ['']))
       .join('\n');
   }
+
   // 按 `g.__textBox` 重新生成 `<text>` 子节点（`setText` 换文案时也走这里）。
   // ⚠ 生成出来的 `<text>` 一律塞进一层没有 transform 的内层 `<g>` 里，并把
   // 「字段框宽度的水平裁剪」挂在那层上 —— Flash 的 EditText 本来就会把超出字段框的字裁掉，
@@ -637,6 +641,8 @@
     return g;
   }
 
+  /** 字号=1 时估算宽度：中文/全角 1em，ASCII 默认 0.56em（SimHei 实测约 0.5em，留余量）；
+   *  spacing 为每字字距。只用于 fitTextWidth 兜底，真实宽度仍以浏览器字体为准。 */
   function estimateTextWidth(text, opts) {
     const o = opts || {};
     const ascii = Number.isFinite(Number(o.ascii)) ? Number(o.ascii) : 0.56;
@@ -649,8 +655,8 @@
     }
     return units * em + chars * spacing;
   }
-  // 一个字的一小截；英文昵称（按 1/3 权重最多 21 个字母）更宽。这里按字段框宽度
-  // `width`（覆盖字段框宽度，例如主界面昵称框）。
+  /** 放不下时只缩字号（不裁字、不横向压扁）；战场 name1 只有 82.1 宽，7 个汉字就放不下。
+   *  opts: ascii / spacing / min / width；返回最终字号（没缩就是原字号）。 */
   function fitTextWidth(node, opts) {
     if (!node || !node.__textBox) return 0;
     const b = node.__textBox;
@@ -659,7 +665,8 @@
     const list = host && host.querySelectorAll ? [...host.querySelectorAll('text')] : [];
     if (!list.length) return 0;
     const measured = Number(list[0].getAttribute('font-size')) || (b.lines[0] && b.lines[0].h) || meta.fh || 12;
-
+    /* 同一节点可能每秒重刷（主界面昵称）：以第一次见到的字号为基准，避免越缩越小；
+     * setText 重建文本时字号回到素材值。 */
     const KEY = '__sfFitBase';
     if (!(b[KEY] > 0)) b[KEY] = measured;
     const base = b[KEY];
@@ -676,18 +683,13 @@
       if (w > widest) { widest = w; widestUnits = units; widestChars = chars; }
     }
     if (!(widest > W + 0.01) || !(widestUnits > 0)) return base;
-
     const avail = W - widestChars * spacing;
     const size = Math.max(min, Math.floor((avail / widestUnits) * 10) / 10);
     for (const el of list) el.setAttribute('font-size', String(size));
     return size;
   }
-  // 按指定字号重排一个多行文本容器（`setText` 只换文案，字号/行距仍是素材值）。
-  // 结果页、装备详情这类字段是上下紧挨着的：只缩 `<text>` 的 font-size 而不动行距，
-  // 多出来的行仍按原字号的行高往下排，第二行就会压到下一个字段上。
-  // 这里按 `textNode` 的同一套公式重算：
-  //   首行基线 = 框顶 + 2 + leading + 0.88×字号，行距 = 1.15×字号 + leading。
-  // `opts.size` 生效字号；返回最终字号。
+  /** 按指定字号重排多行文本：只改 <text> 字号不动行距，第二行会压到下一个字段。
+   *  与 textNode 同一套公式：首行基线 = 框顶 + 2 + leading + 0.88×字号，行距 = 1.15×字号 + leading。 */
   function layoutText(node, opts) {
     if (!node || !node.__textBox) return 0;
     const b = node.__textBox;
@@ -703,6 +705,7 @@
     drawLines(node);
     return size;
   }
+
   // 换掉一个文本容器的内容（`SfRender.setText`）。
   // `opts.wrap = true` 时再按当前字段框宽自动折行（详情页的长技能说明用）。
   function setText(node, str, opts) {
@@ -1059,14 +1062,13 @@
     updateAttribute(node, 'filter', 'url(#' + cxFilterFor(rootDefs, tagId, depth, c) + ')');
   }
 
-
-  // 官方那条 diff 逻辑写得很绕（h/j/g/e/o 一堆数组）；这里用等价但直观的做法：
-  // 维护 深度→放置 的表，遇到 tp:1 就快照一份，遇到 remove 就删该深度。
-  // · 快照里跨帧携带的放置必须剥掉 rp，否则每一帧都被当成"替换"，
+  /* 帧构建：维护 深度→放置 表，tp:1 快照，remove 删深度；放置没给 ma 时沿用上次矩阵。
+   * rp 只在该放置真正出现的帧段有效；跨帧携带必须剥掉，否则子实例每帧重建、播放头归 0。
+   * 帧推进时同深度同 id 的显式 rp 是真重置（重播局部动作），必须保留。 */
   function buildFrames(Sf) {
     const frames = [];
-    let cur = new Map();
-    let seg = new Set();
+    let cur = new Map();          // 当前存活：depth → 合并后的放置
+    let seg = new Set();          // 本帧段里真正出现放置标签的深度
     const snap = () => {
       const f = new Map();
       for (const [d, p] of cur) {
@@ -1075,7 +1077,7 @@
         else { delete c.rp; delete c.placedHere; }
         f.set(d, c);
       }
-      // 缓存在帧对象上：排序后的深度表 / 蒙版表 / 「这一帧有没有具名放置」。
+      // 帧内容建树后不再变：缓存排序深度/蒙版/具名放置，避免 showFrame 每拍重算（战斗 100+ 实例）。
       const depths = [...f.keys()].sort((a, b) => a - b);
       const masks = [];
       for (const d of depths) {
@@ -1095,8 +1097,7 @@
       if (p.id === undefined) continue;
       const prev = cur.get(p.d);
       const merged = Object.assign({}, prev || {}, p);
-      // 导出器以 opacity 表示显式 ColorTransform；RGB 为恒等时省略 cx。
-      // 只有矩阵更新时仍继承颜色，显式重置颜色时则不能留下上一帧的灰化滤镜。
+      // 导出用 opacity 表示显式 ColorTransform；RGB 恒等时省略 cx，显式重置时不能留下上一帧灰化。
       if (p.opacity !== undefined && p.cx === undefined) delete merged.cx;
       if (p.ma === undefined && prev && prev.ma !== undefined) merged.ma = prev.ma;
       if (p.rp === undefined) delete merged.rp;
@@ -1108,20 +1109,19 @@
     return frames;
   }
 
-  // Flash 里没有任何"动画系统"：每个 MovieClip 各自维护播放头，舞台按帧率统一走帧。
-  // ⚠ 注册表按视图分开（`opts.live`），不是全剧一个：
-  const views = new Set();
+  /* 播放注册表按视图分开（opts.live）：叠加子页时共用注册表会 clear 掉底层动画，关子页 destroy 后也回不来。
+   * 每个视图一份，节拍器遍历所有活视图。 */
+  const views = new Set();       // 活着的视图（每个视图一棵实例树，key 是它自己的 <svg>）
   let ticker = 0, tickCount = 0;
-  // 失焦暂停：macOS 切到别的 App 时 `window` 会 blur，但 `document.hidden` 仍是 false。
-  // 部分 WebView 会一开始就报 false，那样动画会永远不动。
+  /* 失焦暂停：macOS 切 App 时 window 会 blur 而 document.hidden 仍 false；只认真的收到过 blur，
+   * 不拿 hasFocus() 当初始值（部分 WebView 一开始就 false，动画会永远不动）。 */
   let pageBlurred = false;
   if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('blur', () => { pageBlurred = true; });
     window.addEventListener('focus', () => { pageBlurred = false; });
   }
-  let clipSeq = 0;
+  let clipSeq = 0;               // 实例自增号（`debug()` 跨采样认实例用）
   let cpSeq = 0;                 // clipPath 的全局唯一 id 计数（蒙版用）
-
 
   function regOf(clip) { return clip && clip.opts && clip.opts.live; }
   function unregisterDeep(clip) {
@@ -1130,7 +1130,7 @@
     for (const v of clip.nodes.values()) if (v.clip) unregisterDeep(v.clip);
     for (const c of clip.__attached || []) unregisterDeep(c);
   }
-
+  /** display:none / visibility:hidden 都算看不见；取不到样式按可见处理，绝不冻住整页。 */
   function rootVisible(root) {
     try {
       if (!root) return false;
@@ -1139,9 +1139,10 @@
         const cs = getComputedStyle(root);
         if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
       }
-    } catch (e) {  }
+    } catch (e) { /* 取不到样式就当可见，绝不因此冻住整页 */ }
     return true;
   }
+
   function startTicker(fps) {
     // ⚠ 这里不能清注册表：mount 是先建完整棵实例树（全部注册）再启节拍的，
     if (ticker) clearInterval(ticker);
@@ -1181,10 +1182,12 @@
       if (!views.size) stopTicker();
     }, ms);
   }
+
   function stopTicker() {
     if (ticker) { clearInterval(ticker); ticker = 0; }
   }
-  // iOS / Android 16 切后台回来时，WebView 可能丢掉 SVG 内嵌位图的解码结果
+  /** iOS 切后台回来 WKWebView 可能丢掉 SVG 内嵌位图解码结果（背景整块消失）：
+   *  摘挂 <image> href 并原地重挂 SVG 强制重绘。仅 main.js 的 iOS 恢复钩子调用，不改帧和业务状态。 */
   function repaintRaster() {
     for (const view of views) {
       const root = view.root;
@@ -1207,8 +1210,7 @@
         root.style.transform = 'translateZ(0)';
         void root.getBoundingClientRect();
         root.style.transform = prev;
-        // 再原地摘挂一次 SVG：节点、子元素、事件与当前帧都保留，只让内核重建
-        // 这一层的合成缓存。iOS / Android 16 整层位图丢失时，这一步比只改 transform 更可靠。
+        // 原地摘挂 SVG 只让 WebKit 重建合成层；节点、事件与当前帧都保留。
         const parent = root.parentNode;
         if (parent) {
           const next = root.nextSibling;
@@ -1219,21 +1221,20 @@
     }
   }
 
-  // 静态页策略 —— "UI 在自己所有可达帧之间乱跳"的统一解法
-  // （每个页面文件里都有一段"必须先摘 `__pinFrame`"的注释）。`playing = false` 只是
-
+  /* 静态页策略：规则按元件名/元件号匹配，随实例向下继承，并在每次实例出生时套一遍，
+   * 所以换帧重建也有效（事后扫描会漏掉新实例和 attachChild 子树）。
+   * 冻结用 playing=false 而非 pinFrame：pinFrame 会覆盖界面自己的 gotoAndStop。 */
   function makePolicy(spec) {
     const s = spec || {};
     const toSet = (v) => new Set((v ? (Array.isArray(v) || v instanceof Set ? [...v] : [v]) : []).map(String));
     return { keepName: toSet(s.keepNames), keepId: toSet(s.keepIds), blankName: toSet(s.blankNames) };
   }
-
   function policyKeeps(pol, name, id) {
     if (!pol) return false;
     return pol.keepId.has(String(id)) || !!(name && pol.keepName.has(String(name)));
   }
-  // 出生 / 重建之后按策略处理一颗实例：命中白名单的整棵子树免冻，其余 `playing = false`。
-  // ⚠ 冻结不碰帧号（帧号永远由界面代码做主，冻结 ≠ 钉帧，见上面那段注释）—— 唯一例外是
+  /** 冻结不碰帧号，唯一例外：blankNames 的位图数字精灵第 1 帧是 0、末帧才是空白，
+   *  没有数据时要停末帧。规则写进策略，换帧重建后新实例出生即自动复位。 */
   function applyStatic(clip, name) {
     if (!clip || !clip.gotoAndStop) return;
     const pol = clip.__policy;
@@ -1246,8 +1247,8 @@
       try { clip.showFrame(); } catch (e) {}
     }
   }
-  // 递归把策略应用到一棵已经存在的子树上（含 `attachChild` 挂上来的那一支）。
-  // ⚠ 必须沿着树往下写 `__policy`，不能只 `applyStatic()`：`applyStatic` 读的是
+  /** 必须沿树向下写 __policy 再 applyStatic：挂载时出生的实例 __policy 还是 null，
+   *  只读不写这一遍等于什么都没冻。 */
   function walkStatic(clip) {
     const pol = clip.__policy, keep = clip.__keepAnim;
     for (const rec of clip.nodes.values()) {
@@ -1265,7 +1266,6 @@
       walkStatic(c);
     }
   }
-
 
   function MovieClip(tag, rootDefs, opts) {
     this.tag = tag;
@@ -1313,17 +1313,18 @@
     if (node && node.__textBox) setText(node, value);
     return true;
   };
+
   MovieClip.prototype.getContentHost = function () {
     const host = this.__contentHost;
     return host && host.parentNode === this.g ? host : this.g;
   };
   MovieClip.prototype.placeFrameNode = function (node) {
     const host = this.getContentHost();
+    // Runtime attachments occupy higher depths than the timeline card/background.
     const attached = (this.__attached || []).find((c) => c.g.parentNode === host);
     host.insertBefore(node, attached ? attached.g : null);
   };
-  // 蒙版（SWF `cD` 裁剪深度）的 clipPath 宿主：挂在本实例的 <g> 里，
-  // 这样 id 唯一、作用域也只在本实例内。
+  // 蒙版 clipPath 挂在本实例 <g> 内，id 唯一、作用域只在本实例。
   MovieClip.prototype.clipHost = function () {
     if (!this.__clipHost) {
       this.__clipHost = el('defs');
@@ -1332,7 +1333,7 @@
     }
     return this.__clipHost;
   };
-
+  /** 取/建该蒙版深度的 clipPath，返回它的 id。几何只在「元件 id 或矩阵变了」时重建。 */
   MovieClip.prototype.clipFor = function (m) {
     let cp = this.__cps.get(m.d);
     if (!cp) {
@@ -1347,9 +1348,8 @@
       cp.sig = sig;
       while (cp.el.firstChild) cp.el.removeChild(cp.el.firstChild);
       const child = this.tagFor(m.p.id);
-      // 只有形状能直接当蒙版；tp 39 精灵当蒙版的情况村庄页没有，遇到就退回不裁
-      // （宁可多画一层，也不要裁错整块界面）。
-      // ⚠ 路径必须直接放进 <clipPath>：SVG 规定 clipPath 的子元素只能是形状元素，
+      /* 只有形状能当蒙版；路径必须直接放进 <clipPath>，包一层 <g>（shapeNode 产物）会被整组忽略，
+       * 被裁的兄弟整块消失（体力/经验条填充）。tp39 精灵当蒙版时退回不裁。 */
       if (child && child.tp === 2) {
         for (const seg of child.pt || []) {
           const path = el('path', { d: seg.da });
@@ -1363,6 +1363,7 @@
     }
     return cp.id;
   };
+
   MovieClip.prototype.showFrame = function () {
     // 里不会重建显示列表；这里同样什么都不用做 —— 文本、装备、额外变换各有自己的入口，
     if (this.__shownFrame === this.frame) return this;
@@ -1522,11 +1523,11 @@
     }
     return this;
   };
+
   MovieClip.prototype.tagFor = function (id) {
     if (!bundle) return null;
     return bundle.hash.get(String(id)) || null;
   };
-
   MovieClip.prototype.byName = function (name) { return this.names.get(name) || null; };
   MovieClip.prototype.byNameDeep = function (name) {
     let hit = this.names.get(name);
@@ -1546,7 +1547,7 @@
   };
   MovieClip.prototype.play = function () { this.playing = true; return this; };
   MovieClip.prototype.stop = function () { this.playing = false; return this; };
-
+  /** 钉在某一帧（1-based），节拍不再推进它；装备持有者用。 */
   MovieClip.prototype.pinFrame = function (n) {
     const idx = Math.max(0, Math.min(this.frames.length - 1, (n || 1) - 1));
     this.__pinFrame = idx;
@@ -1554,13 +1555,13 @@
     return this;
   };
   MovieClip.prototype.frameCount = function () { return this.frames.length; };
-
+  /* 原版矩阵 ma 由父级换帧时写入，直接写 transform 会被下一帧冲掉。分开存：
+   * __baseMa = 原版矩阵，__extra = 复刻附加段，合成 matrix(base) <extra>。 */
   MovieClip.prototype.setExtraTransform = function (t) {
     this.g.__extra = t || '';
     this.applyXform();
     return this;
   };
-
   function updateAttribute(node, name, value) {
     const next = value == null || value === '' ? null : String(value);
     if (node.getAttribute(name) === next) return;
@@ -1568,10 +1569,10 @@
     else node.setAttribute(name, next);
   }
   function applyNodeXform(node) {
-    const t = ((node.__baseMa ? 'matrix(' + node.__baseMa + ')' : '') + ' ' + (node.__extra || '')
-      + ' ' + (node.__nudge || '')).trim();
+    const t = ((node.__baseMa ? 'matrix(' + node.__baseMa + ')' : '') + ' ' + (node.__extra || '') + ' ' + (node.__nudge || '')).trim();
     updateAttribute(node, 'transform', t);
   }
+
   // 素材矩阵之外的父坐标平移（`opts.nudge`）；切帧重建节点后不会保留。
   function nudgeNode(node, dx, dy) {
     const g = node && (node.g || node);
@@ -1580,8 +1581,8 @@
     applyNodeXform(g);
   }
   function nudge(node, dx, dy) { nudgeNode(node, dx, dy); return true; }
-  MovieClip.prototype.applyXform = function () { applyNodeXform(this.g); };
 
+  MovieClip.prototype.applyXform = function () { applyNodeXform(this.g); };
   MovieClip.prototype.setDepthExtra = function (depth, extra) {
     const v = this.nodes.get(depth);
     if (!v) return false;
@@ -1589,13 +1590,14 @@
     applyNodeXform(v.node);
     return true;
   };
-
+  /** 原版穿装备 = 挂点.attachMovie(容器).gotoAndStop(frame)；挂点是空壳（如 5120 第 1 帧 0 放置），
+   *  所以直接换时间轴再 gotoAndStop，帧差分/节点复用照旧生效。 */
   MovieClip.prototype.setSymbol = function (symbolId, frame, scale, anchorBBox, tail) {
     const tag = this.tagFor(symbolId);
     if (!tag || tag.tp !== 39) return false;
     if (String(this.tag.id) !== String(symbolId)) {
       this.detachAll();
-      // 旧子树先注销，否则它们会留在播放注册表里空转
+      /* 旧子树先注销，否则它们会留在播放注册表里空转 */
       for (const v of this.nodes.values()) if (v.clip) unregisterDeep(v.clip);
       this.nodes.clear();
       this.names.clear();
@@ -1608,15 +1610,16 @@
     }
     this.gotoAndStop(frame || 1);
     const s = (scale && scale !== 1) ? scale : 1;
-    // `tail`（画稿自身偏移）必须在 anchorToBBox 里面拼，不能在调用方 append —— 见那边的注释
+    /* `tail`（画稿自身偏移）必须在 anchorToBBox **里面**拼，不能在调用方 append —— 见那边的注释 */
     if (anchorBBox) this.anchorToBBox(s, anchorBBox === true ? 'topleft' : anchorBBox, tail);
     else this.setExtraTransform(('scale(' + s + ')' + (tail ? ' ' + tail : '')).trim());
-
+    // 换了时间轴 = 元件号变了，白名单要按新元件号重判一次。
     this.__keepAnim = false;
     applyStatic(this, null);
     return true;
   };
-
+  /** 原版 chooseEquipLoader 把容器直接 attachMovie 到 myself 上（不是挂点空壳），坐标用自身画稿。
+   *  手动挂的子节点不进 nodes 表，换帧清扫不会动它。 */
   MovieClip.prototype.attachChild = function (symbolId, frame, name) {
     const tag = this.tagFor(symbolId);
     if (!tag || tag.tp !== 39) return null;
@@ -1633,7 +1636,7 @@
     this.__attached.push(clip);
     return clip;
   };
-
+  /** 接管这一颗自己播：__playLock 期间静态策略不再冻它；holdAnim(false) 交回。 */
   MovieClip.prototype.holdAnim = function (on) { this.__playLock = on !== false; return this; };
   MovieClip.prototype.destroy = function () {
     const parent = this.parent;
@@ -1652,7 +1655,6 @@
       if (c.g.parentNode) c.g.parentNode.removeChild(c.g);
     }
     this.__attached = [];
-    // `attachImage` 挂的联机自建道具矢量图不参与播放注册，但换奖/重画时要一起收掉。
     for (const img of this.__images || []) if (img.parentNode) img.parentNode.removeChild(img);
     this.__images = [];
   };
@@ -1694,15 +1696,16 @@
     this.__images.push(img);
     return img;
   };
-  // 把内容缩放 `s` 后，再平移到「缩放后的包围盒 <mode> 点 = 本实例原点」。
-  // 必须从这里拼进去：实例刚建出来时还没进文档，`getBBox()` 拿不到，会安排下一帧重算，
-  // 装备容器的包围盒只跟「元件号 + 帧号」有关，量一次就能一直用。
-  // 缓存它之后，战斗里每回合重建身体/挂点时不必再等下一帧量 bbox ——
+
+  /** 把内容缩放 s 后平移到「缩放后包围盒的 mode 点 = 本实例原点」；mode: topleft/center/bottom。
+   *  tail 必须从这里拼进 __extra：进文档前 getBBox 量不到，下一帧重算会整段重写 __extra。 */
+  // 装备容器包围盒只跟元件号+帧号有关；缓存后战斗每回合重建挂点不必等下一帧，否则会闪一下。
   const bboxCache = new Map();
   MovieClip.prototype.anchorToBBox = function (s, mode, tail, retry) {
     const self = this, sc = (s && s !== 1) ? s : 1, md = mode || 'topleft';
     const after = tail ? ' ' + tail : '';
-
+    /* 实例刚出生还没进文档，getBBox() 量不到，会等下一帧；期间按容器原始坐标画会闪一件装备，
+     * 先藏起来。__anchorSeq 防止换符号后旧回调按旧包围盒摆新内容。 */
     const seq = (this.__anchorSeq = (this.__anchorSeq || 0) + 1);
     const cacheKey = this.tag ? String(this.tag.id) + '@' + this.frame : '';
     let b = cacheKey ? bboxCache.get(cacheKey) : null;
@@ -1723,8 +1726,8 @@
       if (b && b.width && b.height && cacheKey) bboxCache.set(cacheKey, { x: b.x, y: b.y, width: b.width, height: b.height });
     }
     if (!b || (!b.width && !b.height)) {
-      // 子树还在同一个同步任务里构建：`showFrame()` 先 `new MovieClip` + `showFrame()`、
-      // 6532，再逐层建动作片断）正是这条路径 —— 只靠下面的 rAF 补锚点在隐藏标签页
+      /* 子树在同一个同步任务里构建：showFrame() 建完才 placeFrameNode 入文档，出生时 getBBox() 恒 0。
+       * 只靠 rAF 在隐藏标签页会被节流/暂停，装备停在未锚点位置；先排 microtask 同拍补锚点。 */
       if (!retry && this.g && this.g.isConnected === false && typeof Promise !== 'undefined') {
         Promise.resolve().then(() => {
           if (self.__anchorSeq !== seq) return;
@@ -1734,12 +1737,12 @@
       }
       if (!retry && typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {
-          // 这一帧里如果已经换了符号 / 重新锚定过，旧回调不能再拿旧包围盒摆一次。
+          // 换符号/重锚过就放弃旧回调。
           if (self.__anchorSeq !== seq) return;
           try { self.anchorToBBox(sc, md, tail, true); } catch (e) {}
         });
       } else {
-
+        // 重试也量不到：不要永久藏住。
         restore();
       }
       return;
@@ -1751,29 +1754,29 @@
     restore();
   };
 
-
-
+  /** 建根 <svg>：viewBox 用根舞台（timeline.Ft/Fw/Fh），缩放交给容器。
+   *  原版舞台就是裁切框，所以超出舞台的内容照原样裁掉 —— 与 Flash 一致。 */
   function svgRoot(rootHost, viewBox, preserve) {
     const svg = el('svg', {
       viewBox: viewBox,
-
+      // 默认 meet 不 slice：原版舞台边缘就是顶栏/底栏，裁掉会少内容。
       preserveAspectRatio: preserve || 'xMidYMid meet',
       width: '100%', height: '100%',
     });
     rootHost.appendChild(svg);
     return svg;
   }
-  // 把一块 `<svg>` 的「屏幕坐标 ↔ 用户坐标」关系算出来。
-  // 为什么不用 `getScreenCTM()`：WebKit 209220（iOS 15.5/15.6 仍复现）的 CTM 不含
-  // 也不能假设 sx === sy：系统设置「全面屏」时 `fitCanvas()` 让两轴各自铺满窗口
+  /** 屏幕坐标 ↔ SVG 用户坐标。不用 getScreenCTM()：WebKit 209220 的 CTM 不含祖先 CSS transform 的 scale，
+   *  而 #ui 用 transform:scale 适配窗口。也不能假设 sx===sy：全面屏下两轴比例可差 30%。
+   *  返回 toUser/toClient/content；量不到（隐藏/未布局）返回 null。 */
   function svgScreenMap(svg) {
     if (!svg || !svg.getBoundingClientRect || !svg.viewBox) return null;
     let box;
     try { box = svg.getBoundingClientRect(); } catch (e) { return null; }
     const vb = svg.viewBox.baseVal;
     if (!box || !(box.width > 0) || !(box.height > 0) || !vb || !(vb.width > 0) || !(vb.height > 0)) return null;
-    // 需要的是 CSS 布局尺寸（不含 #ui transform），用它把屏幕像素折回设计像素。
-    // 而且不会像 SVG 的 clientWidth/clientHeight 那样在个别 WKWebView 版本里
+    /* 要的是 CSS 布局尺寸（不含 #ui transform）；优先 computed style：
+     * 个别 WKWebView 的 clientWidth/Height 会退回 viewBox 或 0。 */
     let cw = 0, ch = 0;
     try {
       if (typeof getComputedStyle === 'function') {
@@ -1781,7 +1784,7 @@
         cw = parseFloat(cs && cs.width) || 0;
         ch = parseFloat(cs && cs.height) || 0;
       }
-    } catch (e) {  }
+    } catch (e) { /* 无样式环境（单测）走兜底 */ }
     if (!(cw > 0) || !(ch > 0)) { cw = Number(svg.clientWidth) || 0; ch = Number(svg.clientHeight) || 0; }
     if (!(cw > 0) || !(ch > 0)) { cw = box.width; ch = box.height; }
     if (!(cw > 0) || !(ch > 0)) return null;
@@ -1807,7 +1810,7 @@
     return {
       svg: svg, box: box, viewBox: { x: vb.x, y: vb.y, width: vb.width, height: vb.height },
       scaleX: scaleX, scaleY: scaleY, x0: x0, y0: y0,
-
+      /* viewBox 内容在**设计单位**里的矩形（相对 svg 元素左上角）。 */
       content: { x: offX, y: offY, width: vb.width * mx, height: vb.height * my },
       toUser: (sx, sy) => ({ x: (sx - x0) / scaleX, y: (sy - y0) / scaleY }),
       toClient: (ux, uy) => ({ x: x0 + ux * scaleX, y: y0 + uy * scaleY }),
@@ -1915,12 +1918,10 @@
     return String(v == null ? '' : v).replace(/[&<>"']/g,
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
-  let lootIconsTable = null;
+  // loadTable 已合并并发请求，加载失败时下一次进场应允许重试。
   async function loadLootIcons() {
-    if (lootIconsTable) return lootIconsTable;
-    try { lootIconsTable = ((await loadTable('loot-icons.json')) || {}).byId || {}; }
-    catch (e) { lootIconsTable = {}; }
-    return lootIconsTable;
+    try { return ((await loadTable('loot-icons.json')) || {}).byId || {}; }
+    catch (e) { return {}; }
   }
 
   // 停帧的两种口径：`stopAt` 只拨帧；`setPinned` 还清掉 `__pinFrame` 并钉住播放头。

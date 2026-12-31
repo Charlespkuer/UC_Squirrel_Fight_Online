@@ -306,5 +306,23 @@ test('60 手打满时先复活加时；失败也扣本层次数；悬停按真�
     '加时要把经典 HUD 的剩余回合重置回满格');
 });
 
+test('重新读档按原增益迁移一次，保留限次增益开关和余量', () => {
+  const c = setup();
+  c.State.testMode = false; // QA 默认禁用归一化缓存，这里要经过正式档的缓存路径。
+  const box = c.State.state().endless;
+  const run = box.run;
+  delete run.permanent;
+  delete run.limited;
+  delete run.buffVer;
+  run.__normVer = 5;
+  run.battleBuffs = [{ id: 'T05', uses: 1, on: false }, { id: 'G06', uses: 2, on: false }];
+  for (let i = 0; i < 2; i++) {
+    box.run = JSON.parse(JSON.stringify(box.run));
+    c.Tower.endlessInfo();
+    assert.deepEqual(Array.from(box.run.limited, b => [b.id, b.uses, b.on]),
+      [['T04', 1, false], ['G03', 2, false]]);
+  }
+});
+
 console.log('\n塔增益规则回归：' + pass + ' 通过 / ' + fail + ' 失败');
 if (fail) process.exitCode = 1;

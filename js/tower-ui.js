@@ -948,9 +948,8 @@
     if (TowerData.hasTag(def, 'nextBattle')) return stackTag + '无尽塔 · 剩 ' + b.uses + ' 场';
     return stackTag + '剩 ' + b.uses + ' 场';
   }
-  function buffPanelsHtml(mode) {
-    const run = mode === 'tower' ? Tower.towerInfo().run : Tower.endlessInfo().run;
-    if (!run || mode !== 'endless') return '';
+  function buffPanelsHtml(run) {
+    if (!run) return '';
     const list = Tower.ownedBuffs('endless');
 
     const perm = orderPermanent(list.filter((b) => b.kind === 'permanent'));
@@ -991,9 +990,10 @@
       ? lim.map((b) => {
 
           const king = !!(TowerData.BLADE && b.id === TowerData.BLADE.finalId);
+          const tip = esc(limitTip(b));
           return '<button type="button" class="limit-tag r' + b.rarity +
             (king ? ' legendary' : '') + (b.on ? '' : ' off') + '" data-toggle="' + esc(rowRef(b)) +
-            '" data-tip="' + esc(limitTip(b)) + '" title="' + esc(limitTip(b)) + '">' +
+            '" data-tip="' + tip + '" title="' + tip + '">' +
             '<b>' + esc(b.name) + '</b><i>' + (b.forced ? '强制苏醒' : (b.on ? '生效中' : '已关闭')) + '</i><em>' +
             limitBadgeText(b) + '</em></button>';
         }).join('')
@@ -1089,10 +1089,9 @@
   }
 
   const CURRENCY_PROP = { book: 23 };
-  function currencyHtml(mode) {
+  function currencyHtml(mode, run) {
     const S = State.state();
     if (mode === 'endless') {
-      const run = Tower.endlessInfo().run;
       const items = [];
 
       if (run) {
@@ -2726,172 +2725,158 @@
       ], { small: true });
   }
 
+  function endlessLobbyHtml(info) {
+    const num = (v) => Math.max(0, Math.floor(Number(v) || 0));
+    const allBest = Math.max(num(info.allBest), num(info.best), num(info.heroBest));
+    const allWeekBest = Math.max(num(info.allWeekBest), num(info.weekBest), num(info.heroWeekBest));
+    const allBestLayer = Math.max(num(info.allBestLayer), num(info.bestLayer), num(info.heroBestLayer));
+    const main = '<h2 class="tower-title">无尽塔</h2>' +
+      '<div class="tower-stats">历史最高 <b class="gold-text">' + allBest + '</b> 分 · 本周最高 ' + allWeekBest + ' 分 · 最深 ' + allBestLayer + ' 层' +
+        '<span class="tower-stats-sub">' + (ONLINE
+          ? '经典 ' + num(info.best) + ' 分 / ' + num(info.bestLayer) + ' 层'
+          : '经典 ' + num(info.best) + ' 分 / ' + num(info.bestLayer) + ' 层 · 勇者 ' +
+            num(info.heroBest) + ' 分 / ' + num(info.heroBestLayer) + ' 层') + '</span></div>' +
+      (ONLINE ? '<p class="small-label">从村庄的小径来到远方的无尽之塔。' +
+        '累计每 1000 积分得 1 张抽奖卷；结算时铸币超过 10 枚再额外得 1 张；' +
+        '累计已获得 ' + Math.max(0, Math.floor(Number(info.weekTickets) || 0)) + '/' +
+        (Math.max(0, Math.floor(Number(info.weekCap) || 0)) || 10) + ' 张（12 月 14 日起每周 +20，未用完不清零）。</p>' : '') +
+      buffCatalogHtml() + bossCatalogHtml();
+    const footer = '<div class="tower-actions tower-footer">' +
+      (info.lastSummary ? C().btn('上局战报', 'last-summary', 'muted') : '') +
+      scriptPickerHtml() +
+      C().btn('开始攀登', 'fight', 'gold') + '</div>';
+    return { main, footer };
+  }
+
+  function endlessFoeRows(run, foes) {
+    const clearing = (run.phase === 'shop' || run.phase === 'checkpoint' || run.phase === 'sacrifice' || run.phase === 'mirror') && run.finished && run.finished.layer === run.layer;
+    const beatenCount = clearing ? foes.length : Math.max(0, (run.battleNo || 1) - 1);
+    const environment = (run.env || []).map((e) => e.text || e.desc || e.name);
+    return foes.map((b, i) =>
+      '<li class="' + (b.elite ? 'elite ' : '') + (b.patrol ? 'patrol ' : '') + (b.squirrel ? 'squirrel ' : '') +
+      (i < beatenCount ? 'beaten' : '') +
+      '" tabindex="0" data-tip="' + esc(mechTip(b, environment)) + '">' +
+      foePortraitHtml(i, b) +
+      '<b>' + esc(b.name) + '</b>' + (b.type ? '<span class="tower-plan-type">' + esc(b.type) + '</span>' : '') +
+      (b.elite ? '<em class="elite-tag">精英</em>' : '') +
+      (i < beatenCount ? '<em class="beaten-tag">✓ 已战胜</em>' : '') + '</li>').join('');
+  }
+
+  function endlessBoardHtml(run, choicesHtml, foeRows, foeCount) {
+    const notStarted = run.layer === 1 && !(run.score > 0) && !(run.lastCoinsGained > 0);
+    const nextLabel = run.choices ? '先选一张增益'
+      : run.phase === 'shop' ? (run.mintShop ? '进入铸币商店' : '进入试炼商店')
+      : run.phase === 'checkpoint' ? '前往结算点'
+      : run.phase === 'sacrifice' ? '放弃一个永久增益'
+      : run.phase === 'mirror' ? '继续挑战' : '继续战斗';
+    return '<div class="endless-run">' +
+      '<div class="endless-topright">' + (notStarted ? '' : currencyHtml('endless', run)) +
+      '<span class="endless-score-box"><i>分数</i><b>' + run.score + '</b></span></div>' +
+      '<div class="endless-left">' +
+      '<div class="endless-title-row"><h2 class="tower-title">' + (run.ruleset === 'hero' ? '勇者剧本' : '无尽塔') + ' · 第 ' + run.layer + ' 层</h2>' +
+      '</div>' +
+      carryBar(run.curHp, run.curMaxHp, '血量', 'endless-hp', hpTip(run)) +
+      envPanelHtml(run, { label: '当前环境' }) +
+        (run.enemyMaxHpDown > 0 || run.enemyPowerDown > 0
+          ? '<div class="tower-rule mech-bar"><b>本局全局减益</b>' +
+            (run.enemyMaxHpDown > 0
+              ? '<span class="mech-chip debuff-chip enemy-down" data-tip="' +
+                esc('挫锐 / 卸甲：本局所有敌人的生命上限都按这个比例扣') + '">敌人生命上限 −' +
+                Math.round(run.enemyMaxHpDown * 100) + '%<i>本局全程</i></span>' : '') +
+            (run.enemyPowerDown > 0
+              ? '<span class="mech-chip debuff-chip enemy-down" data-tip="' +
+                esc('挫锋：立刻让本局所有敌人的攻击力 −15%') + '">敌人攻击力 −' +
+                Math.round(run.enemyPowerDown * 100) + '%<i>本局全程</i></span>' : '') +
+            '</div>'
+          : '') +
+        (run.debuffs && run.debuffs.length
+          ? '<div class="tower-rule mech-bar"><b>本层削弱（贯穿本层）</b>' +
+            run.debuffs.map((d) => '<span class="mech-chip debuff-chip" style="--hero-color:' + esc(d.color || '#a8453a') +
+              '" data-tip="' + esc(d.text || '') + '">' +
+              esc(d.short || d.hero || '大侠') + esc(d.name || '削弱') + '<i>本层</i></span>').join('') + '</div>'
+          : '') +
+      choicesHtml + buffPanelsHtml(run) + '</div>' +
+      '<div class="endless-foes' + (foeCount >= 5 ? ' foes-many' : '') + '">' +
+      '<ol class="tower-plan vertical">' + foeRows + '</ol></div></div>' +
+      '<div class="endless-actions tower-actions">' +
+      '<span class="endless-action-btns">' +
+      C().btn('放弃本局', 'abandon', 'muted tiny') +
+      C().btn(nextLabel, 'fight', 'gold') + '</span></div>';
+  }
+
   function openEndless(opts) {
     setTowerOrigin(opts);
     activeSummary = null;
     scoreLobby = null;
-    // 这一屏会整页重画 #ui，已经挂着的献祭 / 活性弹层会随 DOM 一起消失。
-    // 开关必须同步复位：否则页面末尾的 `bladeOfferVisible()` 仍为 true，
+    // 整页重画会移除献祭弹层，同步清掉对应的可见标记。
     if (bladeOfferOpen) { bladeOfferOpen = false; bladeOfferEl = null; }
     const heroEvent = typeof Tower.heroEventInfo === 'function' ? Tower.heroEventInfo() : null;
     if (heroEvent) { openHeroEvent(heroEvent, Tower.endlessInfo()); return; }
-    // `Tower.autoPlayStory` 是「现在该播吗」的唯一判定（判定在 tower-plot 的 `due()`）：
-    // ⚠ 必须问在 `endlessInfo()` 之前（info 是快照，问晚了这一屏还是普通界面）。
-    // 这一条覆盖所有「进到这一屏」的路径：层通关推进、离店 / 结算点继续、读档重进、
-    try { if (Tower.autoPlayStory) Tower.autoPlayStory('endless'); } catch (e) {  }
+    // 先推进剧情再取快照，确保卡片、头像、货币与战斗计划都属于同一次渲染。
+    try { if (Tower.autoPlayStory) Tower.autoPlayStory('endless'); } catch (e) {}
     const info = Tower.endlessInfo();
     let main, footer = null;
-    // 这一屏有没有「右下角固定动作条」（继续战斗 / 放弃本局）：
-    // 剧情屏、拾取屏没有，不能给它们加底部留白。
     let runBoard = false;
-
+    let foes = [];
     let foeCount = 0;
-
-    const notStarted = !!(info.run && info.run.layer === 1 && !(info.run.score > 0) && !(info.run.lastCoinsGained > 0));
     if (info.run) {
       const run = info.run;
-
       const storyId = TowerPlot.pending(run);
       if (storyId) {
         main = TowerPlot.modeHtml(TowerPlot.begin(storyId), run.layer);
       } else if (run.pendingStoryId && run.pendingStoryHold) {
-
-        const lost = (run.lostMarks && run.lostMarks.length)
-          ? run.lostMarks[run.lostMarks.length - 1].label : '';
         main = TowerPlot.noticeHtml('烙印失效',
-          '<p class="tower-story-line">碎掉的烙印失效：' + esc(lost || '一道烙印') + '</p>' +
+          '<p class="tower-story-line">碎掉的烙印失效：' + esc(run.lostMarkLabel || '一道烙印') + '</p>' +
           '<p class="tower-story-line done">它从你的存在中被抹去了。</p>');
       } else if (run.mirrorPending) {
-        // 剧情屏的优先级在它上面（刚刚那一段 `storyId`），所以顺序是：终章剧情 → 拾取屏。
         main = mirrorPickupHtml(run);
       } else if (run.phase === 'mirror' && !pendingMilestone &&
         Tower.canSettleEndlessVictory && Tower.canSettleEndlessVictory()) {
         return openEndlessSummary(Tower.previewEndlessSummary('win'));
       } else {
-      const nextLabel = run.choices ? '先选一张增益'
-        : run.phase === 'shop' ? (run.mintShop ? '进入铸币商店' : '进入试炼商店')
-        : run.phase === 'checkpoint' ? '前往结算点'
-        : run.phase === 'sacrifice' ? '放弃一个永久增益'
-        // 整百层本来也不开店），点它才问「要不要进镜中世界」。
-        : run.phase === 'mirror' ? '继续挑战' : '继续战斗';
-
-      const foes = (Tower.planInfo ? Tower.planInfo('endless') : []).length
-        ? Tower.planInfo('endless')
-        : Tower.preview(run.layer, run.salt, true);
-      const clearing = (run.phase === 'shop' || run.phase === 'checkpoint' || run.phase === 'sacrifice' || run.phase === 'mirror') && run.finished && run.finished.layer === run.layer;
-      const beatenCount = clearing ? foes.length : Math.max(0, (run.battleNo || 1) - 1);
-      foeCount = foes.length;
-      const foeRows = foes.map((b, i) =>
-        '<li class="' + (b.elite ? 'elite ' : '') + (b.patrol ? 'patrol ' : '') + (b.squirrel ? 'squirrel ' : '') +
-        (i < beatenCount ? 'beaten' : '') +
-        '" tabindex="0" data-tip="' + esc(mechTip(b, (run.env || []).map((e) => e.text || e.desc || e.name))) + '">' +
-        foePortraitHtml(i, b) +
-        '<b>' + esc(b.name) + '</b>' + (b.type ? '<span class="tower-plan-type">' + esc(b.type) + '</span>' : '') +
-        (b.elite ? '<em class="elite-tag">精英</em>' : '') +
-        (i < beatenCount ? '<em class="beaten-tag">✓ 已战胜</em>' : '') + '</li>').join('');
-      const choicesTitle = run.choicesKind === 'patrolLegendary'
-        ? '巡视战利品 · 传奇三选一'
-        : '休整点 · 选一张带走';
-      const choicesHtml = run.choices
-        ? '<div class="tower-buffs choice-onpage"><h4>' + choicesTitle + '</h4>' +
-
-          (run.env && run.env.length
-            ? '<div class="hex-seg-mechs inline"><span class="hex-next-label">当前环境</span>' +
-              run.env.map((e) => envChip(e, { compact: true })).join('') + '</div>'
-            : '') +
-          '<div class="hex-row">' +
-          // 注意不要写成裸 mode —— openEndless() 作用域里没有 mode，
-          run.choices.map((c, i) => choiceCard(c, i, 'endless')).join('') + '</div></div>' : '';
-
-      runBoard = true;
-      main = '<div class="endless-run">' +
-        // 右上角：药丸槽 + 试炼币/抽奖卷 + 分数框（横向一行，位置不变）。
-        '<div class="endless-topright">' + (notStarted ? '' : currencyHtml('endless')) +
-        '<span class="endless-score-box"><i>分数</i><b>' + run.score + '</b></span></div>' +
-        '<div class="endless-left">' +
-        '<div class="endless-title-row"><h2 class="tower-title">' + (run.ruleset === 'hero' ? '勇者剧本' : '无尽塔') + ' · 第 ' + run.layer + ' 层</h2>' +
-        '</div>' +
-        carryBar(run.curHp, run.curMaxHp, '血量', 'endless-hp', hpTip(run)) +
-        // 环境词缀（唯一常驻负面机制）：
-        envPanelHtml(run, { label: '当前环境' }) +
-          (run.enemyMaxHpDown > 0 || run.enemyPowerDown > 0
-            ? '<div class="tower-rule mech-bar"><b>本局全局减益</b>' +
-              (run.enemyMaxHpDown > 0
-                ? '<span class="mech-chip debuff-chip enemy-down" data-tip="' +
-                  esc('挫锐 / 卸甲：本局所有敌人的生命上限都按这个比例扣') + '">敌人生命上限 −' +
-                  Math.round(run.enemyMaxHpDown * 100) + '%<i>本局全程</i></span>' : '') +
-              (run.enemyPowerDown > 0
-                ? '<span class="mech-chip debuff-chip enemy-down" data-tip="' +
-                  esc('挫锋：立刻让本局所有敌人的攻击力 −15%') + '">敌人攻击力 −' +
-                  Math.round(run.enemyPowerDown * 100) + '%<i>本局全程</i></span>' : '') +
-              '</div>'
-            : '') +
-          (run.debuffs && run.debuffs.length
-            ? '<div class="tower-rule mech-bar"><b>本层削弱（贯穿本层）</b>' +
-              run.debuffs.map((d) => '<span class="mech-chip debuff-chip" style="--hero-color:' + esc(d.color || '#a8453a') +
-                '" data-tip="' + esc(d.text || '') + '">' +
-                esc(d.short || d.hero || '大侠') + esc(d.name || '削弱') + '<i>本层</i></span>').join('') + '</div>'
-            : '') +
-        choicesHtml + buffPanelsHtml('endless') + '</div>' +
-        '<div class="endless-foes' + (foeCount >= 5 ? ' foes-many' : '') + '">' +
-        '<ol class="tower-plan vertical">' + foeRows + '</ol></div></div>' +
-        '<div class="endless-actions tower-actions">' +
-        '<span class="endless-action-btns">' +
-        C().btn('放弃本局', 'abandon', 'muted tiny') +
-        C().btn(nextLabel, 'fight', 'gold') + '</span></div>';
+        foes = run.plan || [];
+        foeCount = foes.length;
+        const choicesTitle = run.choicesKind === 'patrolLegendary'
+          ? '巡视战利品 · 传奇三选一'
+          : '休整点 · 选一张带走';
+        const choicesHtml = run.choices
+          ? '<div class="tower-buffs choice-onpage"><h4>' + choicesTitle + '</h4>' +
+            (run.env && run.env.length
+              ? '<div class="hex-seg-mechs inline"><span class="hex-next-label">当前环境</span>' +
+                run.env.map((e) => envChip(e, { compact: true })).join('') + '</div>'
+              : '') +
+            '<div class="hex-row">' +
+            run.choices.map((c, i) => choiceCard(c, i, 'endless')).join('') + '</div></div>' : '';
+        runBoard = true;
+        main = endlessBoardHtml(run, choicesHtml, endlessFoeRows(run, foes), foeCount);
       }
     } else {
-
-
-      const num = (v) => Math.max(0, Math.floor(Number(v) || 0));
-      const allBest = Math.max(num(info.allBest), num(info.best), num(info.heroBest));
-      const allWeekBest = Math.max(num(info.allWeekBest), num(info.weekBest), num(info.heroWeekBest));
-      const allBestLayer = Math.max(num(info.allBestLayer), num(info.bestLayer), num(info.heroBestLayer));
-      main = '<h2 class="tower-title">无尽塔</h2>' +
-        '<div class="tower-stats">历史最高 <b class="gold-text">' + allBest + '</b> 分 · 本周最高 ' + allWeekBest + ' 分 · 最深 ' + allBestLayer + ' 层' +
-          '<span class="tower-stats-sub">' + (ONLINE
-            ? '经典 ' + num(info.best) + ' 分 / ' + num(info.bestLayer) + ' 层'
-            : '经典 ' + num(info.best) + ' 分 / ' + num(info.bestLayer) + ' 层 · 勇者 ' +
-              num(info.heroBest) + ' 分 / ' + num(info.heroBestLayer) + ' 层') + '</span></div>' +
-        (ONLINE ? '<p class="small-label">从村庄的小径来到远方的无尽之塔。' +
-          '累计每 1000 积分得 1 张抽奖卷；结算时铸币超过 10 枚再额外得 1 张；' +
-          '累计已获得 ' + Math.max(0, Math.floor(Number(info.weekTickets) || 0)) + '/' +
-          (Math.max(0, Math.floor(Number(info.weekCap) || 0)) || 10) + ' 张（12 月 14 日起每周 +20，未用完不清零）。</p>' : '') +
-
-        buffCatalogHtml() + bossCatalogHtml();
-      footer = '<div class="tower-actions tower-footer">' +
-
-        (info.lastSummary ? C().btn('上局战报', 'last-summary', 'muted') : '') +
-        scriptPickerHtml() +
-        C().btn('开始攀登', 'fight', 'gold') + '</div>';
+      ({ main, footer } = endlessLobbyHtml(info));
     }
-    // 刚播完剧情 → 整页带一个淡入类，不要硬切。
-    // ⚠️ 动画只作用在 .tower-main（见 CSS）：塔身不参与，否则左侧塔 UI 会跟着闪一下。
     const fadeIn = TowerPlot.takeFadeIn();
     const content = '<div class="tower-page' + (runBoard ? ' endless-page' : '') +
       (footer ? ' has-footer' : '') + (fadeIn ? ' tower-fade-in' : '') + '">' +
       towerVisual(info.run ? info.run.layer : 1, 0, 'endless') +
       '<div class="tower-main">' + main + '</div>' + (footer || '') +
-      // 也就是塔身那一列的下方）—— 不要塞进「放弃本局 / 继续战斗」那一行。
       TowerPlot.modeButtonHtml() + heroPortraitButtonHtml(info.run) + '</div>';
     const ct = classicTower();
     const p = C().page('challenge', 'stages', content, ct
       ? { cls: 'tower-board', noTabs: true, noFooter: true, pageClass: 'classic-tower', above: classicTowerBar() }
       : { cls: 'tower-board' });
-
     if (typeof TowerPlot.afterRender === 'function') TowerPlot.afterRender();
     bindTips(p);
     if (info.run) {
-      const pv = Tower.planInfo ? Tower.planInfo('endless') : Tower.preview(info.run.layer, info.run.salt, true);
-      fillFoeArt(p, pv); fillClassicFoeArt(p, pv); fillClassicCampaignArt(p, pv);
+      if (runBoard) {
+        fillFoeArt(p, foes);
+        fillClassicFoeArt(p, foes);
+        fillClassicCampaignArt(p, foes);
+      }
       if (info.run.ruleset === 'hero' && info.run.hero) {
         paintHeroArt(find(p, '[data-hero-portrait]'), info.run.hero.appearance, { label: '勇者', pad: 5, zoom: 1.04 });
       }
     }
     back(p, towerBack, ct ? (ONLINE ? '返回村庄' : '返回征战') : '返回');
     if (ct) applyClassicTowerBg(p, 'endless', info.run ? info.run.layer : 1);
-    // （语义就是 `TowerPlot.next()` —— 正在打字时点一下＝立刻补完这一行，打完了再点＝下一行）。
-    // ⚠ 点在按钮 / 带悬停气泡的元素上不接管：左下的「剧情/挑战模式」开关与「返回菜单」
     if (TowerPlot.showing()) {
       p.onclick = (ev) => {
         const t = ev && ev.target;
@@ -2899,11 +2884,20 @@
         TowerPlot.next();
       };
     }
-
     on(p, 'story-mode', () => { Tower.setStoryEnabled(!Tower.storyEnabled()); openEndless(); });
     on(p, 'hero-status', () => openHeroStatus('status'));
     on(p, 'last-summary', () => openEndlessSummary(info.lastSummary));
+    bindScriptPicker(p);
+    bindEndlessActions(p, info);
+    bindEndlessBuffs(p);
+    resumeEndlessDialogs(p, info.run);
+    if (ONLINE && !info.run) {
+      scoreLobby = p;
+      showPendingScoreNotice();
+    }
+  }
 
+  function bindScriptPicker(p) {
     const scriptPicker = p.querySelector ? p.querySelector('[data-script-picker]') : null;
     if (scriptPicker && scriptPicker.querySelector) {
       const trigger = scriptPicker.querySelector('[data-action="script-toggle"]');
@@ -2925,29 +2919,38 @@
         };
       });
     }
+  }
+
+  function bindEndlessActions(p, info) {
     on(p, 'fight', () => {
       if (info.run) {
-
         if (info.run.pendingRetry) { if (!retryOfferVisible()) endlessRetryOffer(info.run); return; }
-        // 渴血之剑的献祭 / 活性事件同样是必选：先处理，不能直接开下一场。
         if (info.run.bladeSacrificePending) { if (!bladeOfferVisible()) openBladeSacrifice(); return; }
         if (info.run.bladeEventPending) { if (!bladeOfferVisible()) openBladeEvent(); return; }
         if (info.run.choices) { notice('先在下面选一张增益（休整点）。'); return; }
         if (info.run.phase === 'shop') { openShop(); return; }
         if (info.run.phase === 'checkpoint') { openCheckpoint(); return; }
         if (info.run.phase === 'sacrifice') { openPermSacrifice(); return; }
-        // 「巡逻」收缴（2026-10 第六十二批）：输了必须交出一个最高稀有度的增益才能继续。
         if (info.run.phase === 'patrolToll') { openPatrolToll(); return; }
         if (info.run.phase === 'patrolDiscard') { openPatrolDiscard(); return; }
-        // 整百层拾取完照影之境 → 这颗按钮是「继续挑战」：问一句要不要进镜中世界。
         if (info.run.phase === 'mirror') { openMirrorConfirm(); return; }
         fight('endless');
         return;
       }
-
       if (endlessScript === 'hero') { openHeroSetup(); return; }
       beginEndlessRun();
     });
+    on(p, 'shop', () => openShop(true));
+    on(p, 'mirror-pick', () => pickMirror());
+    on(p, 'rest-shop', () => {
+      const res = Tower.openRestShop();
+      if (!res.ok) { notice(res.msg || '现在不能开商店。'); return; }
+      openShop();
+    });
+    on(p, 'abandon', confirmEndlessAbandon);
+  }
+
+  function bindEndlessBuffs(p) {
     p.querySelectorAll('[data-choice]').forEach((el) => {
       el.onclick = () => {
         const index = Number(el.dataset.choice);
@@ -2979,80 +2982,72 @@
         openEndless();
       };
     });
-    on(p, 'shop', () => openShop(true));
+  }
 
-    on(p, 'mirror-pick', () => pickMirror());
-
-    if (info.run && info.run.pendingPick) setTimeout(() => openPickBuff(info.run.pendingPick), 60);
-
-    if (!TowerPlot.showing()) { flushRunToasts(); flushPendingAchievements(); }
-
-    const bladeBlocking = !!(info.run && (info.run.bladeSacrificePending || info.run.bladeEventPending));
-    // 20 起每 10 层：出商店后必须放弃一个永久增益（不可取消）。
-    // 剧情屏上不能弹这个窗，否则剧情和弹窗叠在一起。剧情播完回主界面时这里会再跑一次。
-    if (info.run && info.run.phase === 'sacrifice' && !TowerPlot.showing() && !bladeBlocking) setTimeout(() => openPermSacrifice(), 60);
-
-    if (pendingMilestone && !TowerPlot.showing() && !bladeBlocking) {
-      const pm = pendingMilestone;
-      pendingMilestone = null;
-      setTimeout(() => milestoneModal(pm.rw, pm.cont), 60);
+  function resumeEndlessDialogs(p, run) {
+    if (TowerPlot.showing()) return;
+    // 先分流旧档里混入过程提示的成就，再统一展示。
+    flushRunToasts(); flushPendingAchievements();
+    if (!run) return;
+    if (run.pendingRetry) {
+      if (!retryOfferVisible()) endlessRetryOffer(run);
+      return;
     }
-
-    if (info.run && info.run.pendingRetry && !TowerPlot.showing() && !retryOfferVisible()) {
-      endlessRetryOffer();
+    if (run.bladeSacrificePending || run.bladeEventPending) {
+      if (bladeOfferVisible()) return;
+      if (run.bladeSacrificePending) openBladeSacrifice();
+      else openBladeEvent();
+      return;
     }
+    if (!run.pendingPick && run.phase !== 'sacrifice' && !pendingMilestone) return;
+    // 快速切页后不再给新页面弹旧窗口。里程碑等到实际展示时才出队。
+    setTimeout(() => {
+      if (p.isConnected === false || TowerPlot.showing()) return;
+      if (run.pendingPick) openPickBuff(run.pendingPick);
+      else if (pendingMilestone) {
+        const pm = pendingMilestone;
+        pendingMilestone = null;
+        milestoneModal(pm.rw, pm.cont);
+      } else if (run.phase === 'sacrifice') openPermSacrifice();
+    }, 60);
+  }
 
-    if (info.run && !TowerPlot.showing() && !bladeOfferVisible()) {
-      if (info.run.bladeSacrificePending) openBladeSacrifice();
-      else if (info.run.bladeEventPending) openBladeEvent();
-    }
-    on(p, 'rest-shop', () => {
-      const res = Tower.openRestShop();
-      if (!res.ok) { notice(res.msg || '现在不能开商店。'); return; }
-      openShop();
-    });
-    on(p, 'abandon', () => {
-      const doAbandon = () => {
-        const res = Tower.abandon('endless');
-        if (!res || !res.ok) { notice('当前无法结算，请先完成正在进行的战斗。'); return; }
-        settleResult(res);
-      };
-      if (ONLINE) {
-        const pv = Tower.previewSettleTickets ? Tower.previewSettleTickets() : null;
-        modal('放弃本局',
-          '<p>放弃后将本局积分计入累计积分并结算抽奖卷：</p>' +
-          onlineTicketBlock(pv) +
-          '<p class="small-label">抽奖卷由服务器结算后入包；累计额度自 12 月 14 日起每周 +20 张，未用完不清零。</p>',
-          [
-            { label: '放弃', cls: 'muted', run: doAbandon },
-            { label: '继续冲塔', cls: 'gold' },
-          ], { small: true });
-        return;
-      }
-
+  function confirmEndlessAbandon() {
+    const doAbandon = () => {
+      const res = Tower.abandon('endless');
+      if (!res || !res.ok) { notice('当前无法结算，请先完成正在进行的战斗。'); return; }
+      settleResult(res);
+    };
+    if (ONLINE) {
       const pv = Tower.previewSettleTickets ? Tower.previewSettleTickets() : null;
-      const fmt = (v) => Math.max(0, Math.floor(Number(v) || 0));
-      const lines = pv ? [
-        '<li><span>按第 ' + pv.layer + ' 层应得</span><b class="gold-text">' + fmt(pv.layerTickets) + ' 张</b></li>',
-        pv.mint > 0
-          ? '<li><span>铸币折现（' + fmt(pv.mint) + ' 枚 ×1:1' +
-            (pv.mintForfeited > 0 ? ('，上限 ' + pv.mintCap + ' 枚，超出 ' + fmt(pv.mintForfeited) + ' 枚作废') : '') +
-            '）</span><b class="gold-text">+' + fmt(pv.mintConverted) + ' 张</b></li>'
-          : '',
-        '<li class="total"><span>结算到手</span><b>共 ' + fmt(pv.total) + ' 张抽奖卷</b></li>',
-      ].filter(Boolean).join('') : '';
       modal('放弃本局',
-        '<p>放弃后<b>按当前层结算抽奖卷</b>（分数照常入账）：</p>' +
-        (lines ? '<ul class="settle-calc">' + lines + '</ul>' : '')
-        , [
-        { label: '放弃', cls: 'muted', run: doAbandon },
-        { label: '继续冲塔', cls: 'gold' },
-      ], { small: true });
-    });
-    if (ONLINE && !info.run) {
-      scoreLobby = p;
-      showPendingScoreNotice();
+        '<p>放弃后将本局积分计入累计积分并结算抽奖卷：</p>' +
+        onlineTicketBlock(pv) +
+        '<p class="small-label">抽奖卷由服务器结算后入包；累计额度自 12 月 14 日起每周 +20 张，未用完不清零。</p>',
+        [
+          { label: '放弃', cls: 'muted', run: doAbandon },
+          { label: '继续冲塔', cls: 'gold' },
+        ], { small: true });
+      return;
     }
+    const pv = Tower.previewSettleTickets ? Tower.previewSettleTickets() : null;
+    const fmt = (v) => Math.max(0, Math.floor(Number(v) || 0));
+    const lines = pv ? [
+      '<li><span>按第 ' + pv.layer + ' 层应得</span><b class="gold-text">' + fmt(pv.layerTickets) + ' 张</b></li>',
+      pv.mint > 0
+        ? '<li><span>铸币折现（' + fmt(pv.mint) + ' 枚 ×1:1' +
+          (pv.mintForfeited > 0 ? ('，上限 ' + pv.mintCap + ' 枚，超出 ' + fmt(pv.mintForfeited) + ' 枚作废') : '') +
+          '）</span><b class="gold-text">+' + fmt(pv.mintConverted) + ' 张</b></li>'
+        : '',
+      '<li class="total"><span>结算到手</span><b>共 ' + fmt(pv.total) + ' 张抽奖卷</b></li>',
+    ].filter(Boolean).join('') : '';
+    modal('放弃本局',
+      '<p>放弃后<b>按当前层结算抽奖卷</b>（分数照常入账）：</p>' +
+      (lines ? '<ul class="settle-calc">' + lines + '</ul>' : '')
+      , [
+      { label: '放弃', cls: 'muted', run: doAbandon },
+      { label: '继续冲塔', cls: 'gold' },
+    ], { small: true });
   }
 
   function beginEndlessRun(opts) {

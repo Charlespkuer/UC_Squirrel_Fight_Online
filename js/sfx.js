@@ -21,6 +21,9 @@
     eatNut: 'eatNut.wav',
     magnetic: 'magnetic.wav',
     luckyStrike: 'luckyStrike.wav',
+    landlordDeal: 'landlord-deal.mp3', landlordCard: 'landlord-card.mp3', landlordBomb: 'landlord-bomb.mp3',
+    landlordWin: 'landlord-win.mp3',
+    landlordLoss: 'landlord-loss.mp3',
     win: 'win.mp3',
     lose: 'lose.mp3',
   };
@@ -33,6 +36,8 @@
     fakeDie: [590, .52], guijia: [60, .32], yeqiuPunch: [10, .35],
     masterCome: [5, .48], spiritOut: [25, .43], tongling: [345, .41],
     absDefense: [15, .60], eatNut: [145, .49], magnetic: [10, .53],
+    landlordDeal: [0, .42], landlordCard: [0, .25], landlordBomb: [0, .36],
+    landlordWin: [0, .65], landlordLoss: [0, .65],
     luckyStrike: [70, .55], win: [75, .37], lose: [120, .38],
   };
   const buffers = new Map(), pending = new Map(), active = new Set();
@@ -95,10 +100,14 @@
     pending.set(key, task);
     return task;
   }
-  function prepare() {
+  const battleKeys = [], landlordKeys = [];
+  for (const key of Object.keys(FILES)) {
+    (key.startsWith('landlord') ? landlordKeys : battleKeys).push(key);
+  }
+  function prepare(scene) {
     unlock();
     if (!ctx || !volume() || typeof fetch !== 'function') return Promise.resolve([]);
-    return Promise.all(Object.keys(FILES).map(load));
+    return Promise.all((scene === 'landlord' ? landlordKeys : battleKeys).map(load));
   }
   if (window.addEventListener) {
     // 部分触屏浏览器到抬手才提供用户激活权限。

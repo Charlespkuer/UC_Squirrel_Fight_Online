@@ -2,6 +2,11 @@
 (function () {
   'use strict';
 
+  const {
+    placementOf, setupHomeBar, beginHitBatch, endHitBatch, measureHitBox, addHitArea,
+    routerOf, registerHit, unregisterHit,
+  } = window.SfUiHit;
+
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -184,12 +189,12 @@
     if (!(W > 8)) return src;
     // ⚠ 文本容器的 DOM 就是那个 `<g type="text">` 本身（`__textBox` 挂在它上面），不是 MovieClip。
     const el = clip.g || clip;
-    const svg = el.ownerSVGElement || (el.ownerDocument && el.ownerDocument.querySelector('#ui svg')) || null;
-    const vb = svg ? String(svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number) : null;
-    const rect = svg && svg.getBoundingClientRect ? svg.getBoundingClientRect() : null;
-    const k = (rect && rect.width && vb && vb[2]) ? rect.width / vb[2] : 0;
     let unit = wrapToFieldCache.get(clip);
     if (!unit) {
+      const svg = el.ownerSVGElement || (el.ownerDocument && el.ownerDocument.querySelector('#ui svg')) || null;
+      const vb = svg ? String(svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number) : null;
+      const rect = svg && svg.getBoundingClientRect ? svg.getBoundingClientRect() : null;
+      const k = (rect && rect.width && vb && vb[2]) ? rect.width / vb[2] : 0;
       unit = 0;
       try {
         const node = el.querySelector && el.querySelector('text');
@@ -216,7 +221,7 @@
     }
     if (maxLines && out.length > maxLines) {
       out.length = maxLines;
-      out[maxLines - 1] = out[maxLines - 1].slice(0, Math.max(1, per - 1)) + '…';
+      out[maxLines - 1] = Array.from(out[maxLines - 1]).slice(0, Math.max(1, per - 1)).join('') + '…';
     }
     return out.join('\n');
   }
@@ -610,11 +615,6 @@
 
   const STATE_STAMP = 'stateStamp';
 
-  function placementOf(clip) {
-    const m = String((clip && clip.g && clip.g.__baseMa) || '').split(',').map(Number);
-    if (m.length === 6 && m.every((v) => isFinite(v))) return m;
-    return [1, 0, 0, 1, 0, 0];
-  }
 
   function localScale(clip) {
     const m = placementOf(clip);
@@ -958,10 +958,6 @@
       settleButton(clip);
       node.style.cursor = 'pointer';
       node.style.pointerEvents = 'auto';
-      // setupHomeBar 已经给了固定命中框；再量一次当前帧只是多一次 getBBox。
-      if (!clip.__fixedHit) measureHitBox(clip);
-      // 热区按所有帧的并集铺：这五键的四个帧是"常态/选中/禁用/空"，
-      // `addHitArea` 内部有缓存（`__frameBoxes`），下面两次重铺不会重新量。
       addHitArea(clip, true);
       // ⚠ 每次换帧（悬停进/出）都会重建这个元件的子树，补的那块点击矩形会被一起清掉 ——
       node.addEventListener('mouseenter', () => {
@@ -1007,498 +1003,6 @@
     if (window.__SSDZ_ONLINE__ && window.Online && Online.markMessagesSeen) {
       try { void Online.markMessagesSeen(); } catch (e) {}
     }
-  }
-
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  // CONTRACT: 热区与 addHitArea 共用 {x,y,w,h}，按常态帧缓存，避免悬停时改变尺寸。
-  function measureArtwork(clip, alreadyHidden) {
-    const host = clip.getContentHost ? clip.getContentHost() : clip.g;
-    if (alreadyHidden) {
-      try { return host.getBBox(); } catch (e) { return null; }
-    }
-    const hits = Array.from(host.querySelectorAll('rect[data-hit]'));
-    const displays = hits.map((hit) => hit.style.display);
-    for (const hit of hits) hit.style.display = 'none';
-    try { return host.getBBox(); }
-    finally { hits.forEach((hit, i) => { hit.style.display = displays[i]; }); }
-  }
-  // 无文本元件的画稿包围盒只跟「元件号 + 帧」有关（槽位/卡片底板固定，挂进去的图标
-  // 被缩放在底板内）。同一颗元件会在状态 / 装备 / 挑战页反复出现，重测一次 2~15ms；
-  // 带文本的元件不缓存：名字长度会改变框宽，热区必须按当前实例量。
-  const artworkBoxCache = new Map();
-  function measureHitBox(clip) {
-
-    if (clip.__hitBox && clip.__hitBoxFrame === clip.__shownFrame) return clip.__hitBox;
-    const tagId = clip && clip.tag && clip.tag.id ? String(clip.tag.id) : '';
-    const key = tagId ? tagId + '@' + (clip.__shownFrame == null ? '' : clip.__shownFrame) : '';
-    const cached = key ? artworkBoxCache.get(key) : null;
-    if (cached) { clip.__hitBox = cached; clip.__hitBoxFrame = clip.__shownFrame; return cached; }
-    try {
-      const host = clip.getContentHost ? clip.getContentHost() : clip.g;
-      const hasText = !!(host && host.querySelector && host.querySelector('text'));
-      const b = measureArtwork(clip);
-      if (b && b.width && b.height) {
-        clip.__hitBox = { x: b.x, y: b.y, w: b.width, h: b.height };
-        clip.__hitBoxFrame = clip.__shownFrame;
-        if (key && !hasText) artworkBoxCache.set(key, clip.__hitBox);
-      }
-    } catch (e) {}
-    return clip.__hitBox || null;
-  }
-
-  const HIT_PAD = 0.1;
-  const HIT_PAD_MIN = 2.5;
-  // ⚠ 量"所有帧的并集"必须先量、再包动效壳：拨帧会重建 `<g>` 的子节点。
-  const HOME_BAR = ['button1', 'button2', 'button3', 'button4', 'button5'];
-  const HOME_BAR_PAD = 3;
-
-  // 同一元件号/帧数的按钮并集是静态几何；主页每次重挂都重测 15 次 getBBox 是白烧。
-  const frameUnionCache = new Map();
-  function measureFrameUnion(clip) {
-    const key = (clip && clip.tag && clip.tag.id ? String(clip.tag.id) : '') + '|' + (clip && clip.frames ? clip.frames.length : 1);
-    if (clip && clip.tag && clip.tag.id && frameUnionCache.has(key)) return frameUnionCache.get(key);
-    let box = null;
-    const absorb = (b) => { if (b && b.width && b.height) box = unionBox(box, { x: b.x, y: b.y, w: b.width, h: b.height }); };
-    const keep = clip.frame;
-    const n = clip.frames ? clip.frames.length : 1;
-    for (let i = 0; i < n; i++) {
-      clip.frame = i;
-      try { clip.showFrame(); } catch (e) { continue; }
-      try { absorb(measureArtwork(clip)); } catch (e) {}
-    }
-    if (clip.frame !== keep) { clip.frame = keep; try { clip.showFrame(); } catch (e) {} }
-    if (clip && clip.tag && clip.tag.id && box) frameUnionCache.set(key, box);
-    return box;
-  }
-
-  function toParentBox(clip, box) {
-    const m = placementOf(clip);
-    if (Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return null;
-    return { x: m[0] * box.x + m[4], y: m[3] * box.y + m[5], w: m[0] * box.w, h: m[3] * box.h };
-  }
-
-  function toLocalBox(clip, box) {
-    const m = placementOf(clip);
-    const a = m[0] || 1, d = m[3] || 1;
-    return { x: (box.x - m[4]) / a, y: (box.y - m[5]) / d, w: box.w / a, h: box.h / d };
-  }
-
-  function setupHomeBar(main) {
-    try {
-      const clips = [], boxes = [];
-      for (const n of HOME_BAR) {
-        const c = main.byName(n);
-        if (!c || !c.g) return;
-        clips.push(c);
-        boxes.push(measureFrameUnion(c));
-      }
-      const par = [];
-      for (let i = 0; i < clips.length; i++) {
-        if (!boxes[i]) return;
-        const b = toParentBox(clips[i], boxes[i]);
-        if (!b) return;
-        par.push(b);
-      }
-      let y0 = Infinity, y1 = -Infinity;
-      for (const b of par) { y0 = Math.min(y0, b.y); y1 = Math.max(y1, b.y + b.h); }
-      for (let i = 0; i < clips.length; i++) {
-        const left = i === 0 ? par[i].x - HOME_BAR_PAD : (par[i - 1].x + par[i - 1].w + par[i].x) / 2;
-        const right = i === clips.length - 1 ? par[i].x + par[i].w + HOME_BAR_PAD
-          : (par[i].x + par[i].w + par[i + 1].x) / 2;
-        clips[i].__fixedHit = toLocalBox(clips[i], { x: left, y: y0, w: right - left, h: y1 - y0 });
-      }
-    } catch (e) {  }
-  }
-
-  // 一批热区共用一次布局：`popWrap()` 每次都会搬动子树，紧接着 `getBBox()` 会强制
-  // 重排整页；村庄页十几栋建筑逐个量，就是每次进村 200ms+ 的主线程尖峰。
-  // 调用方在批量 `popWrap()` 前后包 `beginHitBatch()` / `endHitBatch()`。
-  let hitBatch = null;
-  function beginHitBatch() { if (!hitBatch) hitBatch = []; }
-  function endHitBatch() {
-    const list = hitBatch;
-    hitBatch = null;
-    if (!list || !list.length) return;
-    const restores = [];
-    for (const item of list) {
-      const host = item.clip.getContentHost ? item.clip.getContentHost() : item.clip.g;
-      if (!host || !host.querySelectorAll) continue;
-      for (const hit of host.querySelectorAll('rect[data-hit]')) {
-        restores.push([hit, hit.style.display]);
-        hit.style.display = 'none';
-      }
-    }
-    for (const item of list) {
-      const clip = item.clip;
-      let base = null;
-      if (clip.__hitBox && clip.__hitBoxFrame === clip.__shownFrame) base = clip.__hitBox;
-      else {
-        const tagId = clip && clip.tag && clip.tag.id ? String(clip.tag.id) : '';
-        const key = tagId ? tagId + '@' + (clip.__shownFrame == null ? '' : clip.__shownFrame) : '';
-        if (key) base = artworkBoxCache.get(key) || null;
-        if (!base) {
-          const host = clip.getContentHost ? clip.getContentHost() : clip.g;
-          const hasText = !!(host && host.querySelector && host.querySelector('text'));
-          const b = measureArtwork(clip, true);
-          if (b && b.width && b.height) {
-            base = { x: b.x, y: b.y, w: b.width, h: b.height };
-            if (key && !hasText) artworkBoxCache.set(key, base);
-          }
-        }
-        if (base) {
-          clip.__hitBox = base;
-          clip.__hitBoxFrame = clip.__shownFrame;
-        }
-      }
-      item.base = base;
-    }
-    for (const [hit, display] of restores) hit.style.display = display;
-    for (const item of list) commitHitArea(item.clip, item.animate, item.base, false);
-  }
-
-  function addHitArea(clip, animate) {
-    try {
-      const fixed = clip.__fixedHit;
-      if (!fixed && hitBatch) { hitBatch.push({ clip: clip, animate: animate }); return; }
-      let base = null;
-      if (fixed) base = { x: fixed.x, y: fixed.y, w: fixed.w, h: fixed.h };
-      else {
-        base = measureHitBox(clip);
-        if (!base) {
-          try {
-            const b = measureArtwork(clip);
-            if (b && b.width && b.height) base = { x: b.x, y: b.y, w: b.width, h: b.height };
-          } catch (e) {}
-        }
-      }
-      commitHitArea(clip, animate, base, !!fixed);
-    } catch (e) {  }
-  }
-
-  function commitHitArea(clip, animate, base, fixed) {
-    let box = null;
-    const merge = (b) => {
-      if (!b || !b.width || !b.height) return;
-      if (!box) { box = { x: b.x, y: b.y, w: b.width, h: b.height }; return; }
-      const x = Math.min(box.x, b.x), y = Math.min(box.y, b.y);
-      const x2 = Math.max(box.x + box.w, b.x + b.width), y2 = Math.max(box.y + box.h, b.y + b.height);
-      box = { x: x, y: y, w: x2 - x, h: y2 - y };
-    };
-    if (fixed) box = { x: base.x, y: base.y, w: base.w, h: base.h };
-    else {
-      if (base) merge({ x: base.x, y: base.y, width: base.w, height: base.h });
-      if (animate && clip.frames && clip.frames.length > 1) {
-        // 同一元件号/帧数的并集是静态几何，跨页面重挂也复用（见 measureFrameUnion）；
-        // 逐实例重测会在村庄/状态页每次进入时多烧几十毫秒。
-        const union = clip.__frameUnion || (clip.__frameUnion = measureFrameUnion(clip));
-        if (union) merge({ x: union.x, y: union.y, width: union.w, height: union.h });
-      }
-    }
-    if (!box || !box.w || !box.h) return;
-
-    const padX = fixed ? 0 : Math.max(box.w * HIT_PAD, HIT_PAD_MIN);
-    const padY = fixed ? 0 : Math.max(box.h * HIT_PAD, HIT_PAD_MIN);
-    let r = clip.__hitArea;
-    if (r && !r.parentNode) r = null;
-    if (!r) {
-      r = document.createElementNS(SVG_NS, 'rect');
-      r.setAttribute('fill', 'transparent');
-      r.setAttribute('pointer-events', 'all');
-      r.setAttribute('data-hit', '1');
-      clip.__hitArea = r;
-      clip.g.appendChild(r);
-    }
-    for (const [name, value] of [['x', box.x - padX], ['y', box.y - padY],
-      ['width', box.w + padX * 2], ['height', box.h + padY * 2]]) {
-      if (r.getAttribute(name) !== String(value)) r.setAttribute(name, value);
-    }
-    // 铺完就把这颗元件登记进"点击路由"（见上面那一大段注释）：热区只当尺子，
-    // 真正判定归属的是路由器 —— 否则相邻元件重叠的热区会互相抢，谁画得晚谁赢。
-    registerHit(clip, animate);
-  }
-  // 把一个多帧元件每一帧的包围盒量出来（只量一次，结果缓存在 `__frameBoxes` 上）。
-  function measureFrameBoxes(clip) {
-    const out = [];
-    const keep = clip.frame;
-    const n = clip.frames ? clip.frames.length : 0;
-    for (let i = 0; i < n; i++) {
-      clip.frame = i;
-      try { clip.showFrame(); } catch (e) { continue; }
-      let b = null;
-      try { b = measureArtwork(clip); } catch (e) { b = null; }
-      if (b && b.width && b.height) out.push({ x: b.x, y: b.y, width: b.width, height: b.height });
-    }
-    if (clip.frame !== keep) { clip.frame = keep; try { clip.showFrame(); } catch (e) {} }
-    return out;
-  }
-  // 为什么不能再让每个元件各铺一块透明矩形就完事：
-  // ⚠ 元件自己的指针事件关掉之后 CSS 的 `:hover` 不再触发，悬停观感改由
-  const ROUTER_KEY = '__sfRouter';
-  // 触摸设备判定（只用于放行“没有 pointerdown 的原生 click”这一条 iOS 兜底）。
-  function touchCapable() {
-    try {
-      return ('ontouchstart' in window) ||
-        ((window.navigator && window.navigator.maxTouchPoints) || 0) > 0 ||
-        !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-    } catch (e) { return false; }
-  }
-
-  function unionBox(a, b) {
-    if (!a) return b ? { x: b.x, y: b.y, w: b.w, h: b.h } : null;
-    if (!b) return a;
-    const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-    const x2 = Math.max(a.x + a.w, b.x + b.w), y2 = Math.max(a.y + a.h, b.y + b.h);
-    return { x: x, y: y, w: x2 - x, h: y2 - y };
-  }
-  const inBox = (b, x, y) => !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
-
-  function routerOf(svg) {
-    if (svg[ROUTER_KEY]) return svg[ROUTER_KEY];
-    const list = [];
-    const r = { svg: svg, list: list, hovered: null, downOn: null };
-    // 元件在屏幕坐标里的框：直接问浏览器，不再经 `getScreenCTM()` 换算。
-    // WebKit 209220（iOS 15.5/15.6 仍复现）：getScreenCTM 漏掉祖先 CSS transform 的
-    // `useHit` = 量透明热区（底栏五键的固定选择面积）；否则先暂时藏掉热区，
-    const screenBox = (clip, useHit) => {
-      try {
-        const hit = clip.__hitArea;
-        if (useHit && hit && hit.getBoundingClientRect) {
-          const r = hit.getBoundingClientRect();
-          if (r && r.width > 0 && r.height > 0) return { x: r.left, y: r.top, w: r.width, h: r.height };
-        }
-        const r = clip.g.getBoundingClientRect();
-        if (r && r.width > 0 && r.height > 0) return { x: r.left, y: r.top, w: r.width, h: r.height };
-      } catch (e) {}
-      return null;
-    };
-    // 指针直接落在某个已登记元件的画面像素上：用浏览器的命中测试找归属。
-    // 比“按包围盒猜”更准，也不依赖 CTM；透明热区/空白处再由下面的盒子逻辑兜底。
-    const domPick = (cx, cy) => {
-      if (typeof document === 'undefined' || !document.elementFromPoint) return null;
-      let el = null;
-      try { el = document.elementFromPoint(cx, cy); } catch (e) { return null; }
-      if (!el || !(el === svg || svg.contains(el))) return null;
-      for (let n = el; n && n.nodeType === 1; n = n.parentNode) {
-        for (const e of list) {
-          if (e.clip && e.clip.g === n && e.clip.g.isConnected !== false) return e;
-        }
-        if (n === svg) break;
-      }
-      return null;
-    };
-    // 按当前布局刷新每个元件的"内容框 / 热区"（屏幕坐标）。
-    // 命中框按「视图矩形 + 元件当前帧」缓存：pointermove 每帧重算会让每个登记件都
-    // 先改 display 再 getBoundingClientRect（同步 flush 布局），鼠标一滑就是十几次强制布局。
-    const refresh = () => {
-      let viewKey = '';
-      const pendingBoxes = [];
-      try {
-        const sr = svg.getBoundingClientRect();
-        viewKey = sr.left + '|' + sr.top + '|' + sr.width + '|' + sr.height;
-      } catch (e) { viewKey = ''; }
-      for (let i = list.length - 1; i >= 0; i--) {
-        const e = list[i];
-        if (!e.clip.g || e.clip.g.isConnected === false) {
-          if (r.hovered === e) r.hovered = null;
-          if (r.downOn === e) r.downOn = null;
-          list.splice(i, 1);
-        }
-      }
-      for (const e of list) {
-        let hidden = false;
-        for (let n = e.clip.g; n && n !== svg; n = n.parentNode) {
-          if ((n.style && (n.style.display === 'none' || n.style.visibility === 'hidden')) ||
-              (n.getAttribute && n.getAttribute('visibility') === 'hidden')) { hidden = true; break; }
-        }
-        if (hidden) { e.content = e.pad = null; e.__boxKey = ''; continue; }
-
-        // `__shownFrame` 换了才可能改包围盒；缩放/窗口变化由 viewKey 兜住。
-        let ancestorFrames = '';
-        for (let parent = e.clip.parent; parent; parent = parent.parent) {
-          ancestorFrames += '|' + (parent.__shownFrame == null ? '' : parent.__shownFrame);
-        }
-        const boxKey = viewKey + ancestorFrames + '|' + (e.clip.__shownFrame == null ? '' : e.clip.__shownFrame) +
-          '|' + (e.clip.__hitBoxFrame == null ? '' : e.clip.__hitBoxFrame) +
-          '|' + (e.clip.__fixedHit ? 'f' : '');
-        if (e.content && e.__boxKey === boxKey) continue;
-        e.__boxKey = boxKey;
-        if (e.clip.__fixedHit) {
-          e.content = screenBox(e.clip, true);
-          e.pad = null;
-          continue;
-        }
-        pendingBoxes.push(e);
-      }
-      // 隐藏热区与读取布局分批执行，避免每个按钮交替写样式、读取布局。
-      const hiddenHits = [];
-      try {
-        for (const e of pendingBoxes) {
-          const hit = e.clip.__hitArea;
-          if (hit && hit.style) { hiddenHits.push([hit, hit.style.display]); hit.style.display = 'none'; }
-        }
-        for (const e of pendingBoxes) {
-          const box = screenBox(e.clip, false);
-          e.content = box;
-          if (box) {
-            const px = Math.max(box.w * HIT_PAD, HIT_PAD_MIN * 2), py = Math.max(box.h * HIT_PAD, HIT_PAD_MIN * 2);
-            e.pad = { x: box.x - px, y: box.y - py, w: box.w + px * 2, h: box.h + py * 2 };
-          } else e.pad = null;
-        }
-      } finally {
-        for (const [hit, display] of hiddenHits) hit.style.display = display;
-      }
-    };
-    const pick = (cx, cy) => {
-
-      if (r.enabled === false) return null;
-      // 指针直接落在可见画稿上时走浏览器命中测试，不必先把所有元件的屏幕框重算一遍。
-      const dom = domPick(cx, cy);
-      if (dom) return dom;
-      refresh();
-
-      for (const e of list) {
-        if (!e.clip.g || e.clip.g.isConnected === false) continue;
-        if (!e.clip.__fixedHit) continue;
-        if (inBox(e.content, cx, cy)) return e;
-      }
-
-      let best = null, bestArea = Infinity;
-      for (const e of list) {
-        if (!e.clip.g || e.clip.g.isConnected === false) continue;
-        if (!inBox(e.content, cx, cy)) continue;
-        const area = e.content.w * e.content.h;
-        if (area < bestArea) { bestArea = area; best = e; }
-      }
-      if (best) return best;
-      let bestDist = Infinity;
-      for (const e of list) {
-        if (!e.clip.g || e.clip.g.isConnected === false) continue;
-        if (!inBox(e.pad, cx, cy)) continue;
-        const dx = cx - (e.content.x + e.content.w / 2), dy = cy - (e.content.y + e.content.h / 2);
-        const d = dx * dx + dy * dy;
-        if (d < bestDist) { bestDist = d; best = e; }
-      }
-      return best;
-    };
-    const shellOf = (e) => (e && e.clip.g ? e.clip.g.querySelector(':scope > g.uc-pop') : null);
-    const fire = (e, type, extra) => {
-      if (!e || !e.clip.g || typeof MouseEvent !== 'function') return;
-      const init = Object.assign({ bubbles: false, cancelable: true, view: window }, extra || {});
-      try { e.clip.g.dispatchEvent(new MouseEvent(type, init)); } catch (err) {}
-    };
-    const enter = (e) => {
-      const sh = shellOf(e);
-      if (sh) sh.classList.add('sf-hover');
-      fire(e, 'mouseenter', { clientX: r.lastX, clientY: r.lastY });
-    };
-    const leave = (e, toNode) => {
-      const sh = shellOf(e);
-      if (sh) { sh.classList.remove('sf-hover'); sh.classList.remove('pressed'); }
-      fire(e, 'mouseleave', { clientX: r.lastX, clientY: r.lastY, relatedTarget: toNode || null });
-    };
-    r.move = (cx, cy) => {
-      r.lastX = cx; r.lastY = cy;
-      if (r.enabled === false) return;
-      const win = pick(cx, cy);
-      if (win === r.hovered) return;
-      const prev = r.hovered;
-      r.hovered = win;
-      if (prev) leave(prev, win ? win.clip.g : null);
-      if (win) enter(win);
-    };
-    r.clear = () => {
-      if (r.hovered) { leave(r.hovered, null); r.hovered = null; }
-      const sh = shellOf(r.downOn);
-      if (sh) sh.classList.remove('pressed');
-      r.downOn = null;
-    };
-    r.hit = (cx, cy) => pick(cx, cy);
-
-    r.setEnabled = (on) => {
-      const want = on !== false;
-      if (r.enabled === want) return false;
-      r.enabled = want;
-      if (!want) r.clear();          // 关掉时先把当前悬停态收干净，否则会留一行亮着
-      return true;
-    };
-    r.isEnabled = () => r.enabled !== false;
-
-    svg.style.pointerEvents = 'auto';
-    svg.addEventListener('pointermove', (ev) => r.move(ev.clientX, ev.clientY));
-    svg.addEventListener('pointerleave', () => {
-      if (!r.releasedOn) r.cancelled = true;
-      r.clear();
-    });
-    svg.addEventListener('pointercancel', () => { r.cancelled = true; r.releasedOn = null; r.clear(); });
-    svg.addEventListener('pointerdown', (ev) => {
-      if (ev.button != null && ev.button !== 0) return;
-      r.cancelled = false;
-      r.releasedOn = null;
-      r.move(ev.clientX, ev.clientY);
-      r.downOn = r.hovered;
-      const sh = shellOf(r.hovered);
-      if (sh) { sh.classList.remove('pressed'); void sh.getBoundingClientRect(); sh.classList.add('pressed'); }
-    });
-    const release = (ev) => {
-      r.move(ev.clientX, ev.clientY);
-      const sh = shellOf(r.downOn);
-      if (sh) sh.classList.remove('pressed');
-      r.releasedOn = r.downOn === r.hovered ? r.downOn : null;
-    };
-    svg.addEventListener('pointerup', release);
-    svg.addEventListener('click', (ev) => {
-
-      if (ev.__sfSynth) return;
-      r.move(ev.clientX, ev.clientY);
-      const e = r.hovered;
-      const down = r.releasedOn || r.downOn;
-      r.downOn = null;
-      r.releasedOn = null;
-      if (!e) return;
-      // ⚠ iOS 15 的 WKWebView 有一类“只合成 click、不派发 pointerdown/up”的轻点
-      // （Safari 在 SVG 上的既有行为，见 touch-fallback 的注释）。这时 down 为空，
-      // 鼠标拖拽仍保留 down === e 的校验（down 非空且不一致时下面照样 return）。
-      const touchClickWithoutDown = ev.detail > 0 && !down && !r.cancelled && touchCapable();
-      if (ev.detail > 0 && !touchClickWithoutDown && (r.cancelled || down !== e)) return;
-      fire(e, 'click', { clientX: ev.clientX, clientY: ev.clientY, button: 0, detail: 1 });
-    });
-    svg[ROUTER_KEY] = r;
-    return r;
-  }
-
-  function registerHit(clip, animate) {
-    const svg = (clip && clip.g && clip.g.ownerSVGElement) || null;
-    if (!svg) return null;
-    const r = routerOf(svg);
-    if (clip.g.style.pointerEvents !== 'none') clip.g.style.pointerEvents = 'none';
-    const hit = clip.__hitArea;
-    if (hit && hit.getAttribute('pointer-events') !== 'none') hit.setAttribute('pointer-events', 'none');
-    const existing = r.list.find((e) => e.clip === clip);
-    if (existing) { existing.animate = !!animate; return r; }
-    // ⚠ 已经登记过的元件的子孙不再单独登记。反过来的情况（先登记了子孙、再登记祖先）
-    // 为什么必须这么做：`popWrap()` 会顺带给被包的元件量一次热区 —— 底栏五键选中帧上那颗
-    const isAncestor = (a, b) => { for (let c = b; c; c = c.parent) if (c === a) return true; return false; };
-    if (r.list.some((e) => e.clip && e.clip !== clip && isAncestor(e.clip, clip))) return r;
-    for (let i = r.list.length - 1; i >= 0; i--) {
-      const e = r.list[i];
-      if (!e.clip || e.clip.g.isConnected === false || isAncestor(clip, e.clip)) {
-        if (r.hovered === e) r.clear();
-        r.list.splice(i, 1);
-      }
-    }
-    r.list.push({ clip: clip, animate: !!animate, content: null, pad: null });
-
-    return r;
-  }
-
-  function unregisterHit(clip) {
-    const svg = (clip && clip.g && clip.g.ownerSVGElement) || null;
-    const r = svg && svg[ROUTER_KEY];
-    if (!r) return;
-    const i = r.list.findIndex((e) => e.clip === clip);
-    if (r.hovered && r.hovered.clip === clip) r.clear();
-    if (r.downOn && r.downOn.clip === clip) r.downOn = null;
-    if (i >= 0) r.list.splice(i, 1);
   }
 
   const PRESS_MS = 170;
@@ -1663,7 +1167,7 @@
   const FOCUS_HIDE_CLASS = 'sf-focus-hide';
 
   function setHomeRouterEnabled(svg, on) {
-    const r = svg && svg[ROUTER_KEY];
+    const r = window.SfUiHit.currentRouter(svg);
     return !!(r && r.setEnabled && r.setEnabled(on !== false));
   }
 
@@ -2009,9 +1513,15 @@
       addHitArea(clip);
     });
     clip.g.addEventListener('mouseleave', idle);
-    clip.g.addEventListener('click', (e) => { e.stopPropagation(); pressFlash(clip, 1, onFire); });
+    // pressFlash 的逐帧回调会运行两次，导航动作只能提交一次。
+    function activate() {
+      if (clip.g.isConnected === false) return;
+      pressFlash(clip, 1);
+      onFire();
+    }
+    clip.g.addEventListener('click', (e) => { e.stopPropagation(); activate(); });
     clip.g.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onFire(); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) activate(); }
     });
   }
 
@@ -2346,7 +1856,6 @@
     const rel = name => (view.familyClips && view.familyClips[name]) || (home && home.byName ? home.byName(name) : null);
     // ① 村庄页也走静态页策略（与状态页 / 挑战页 / 地点弹窗页同一套机制，见 render.js）：
     // ⚠ 建筑等级牌子（mc1/mc3/mc4 里的 `num` → `num1`/`num2`）不能进 `blankNames`：
-    // ⚠ 为什么不再用"事后扫一遍再 pinFrame"：`measureFrameBoxes()`（量热区时会临时把元件
     if (view.setStaticPolicy) {
       // `blankNames` 只列位图数字精灵（`num` → 里面那对 `num1`/`num2`）：
       // ⚠ 建筑等级不写进牌子是有意的 —— 实测原版 mc1 只在第 1 帧里放了 `num`，
@@ -2747,20 +2256,14 @@
         });
       } catch (e) {}
     }
-    // ④ 建筑也可点击，与胶囊共用悬停组。多帧表示建筑等级/征战开关，
-    // 热区仍取所有状态帧的并集。measureFrameBoxes必须在popWrap前执行，
+    // 建筑各帧对应等级和开关状态，热区取所有帧的并集。
     for (const name in VILLAGE_MC_ACTIONS) {
       try {
         const clip = rel(name);
         if (!clip || !clip.g) continue;
         clip.g.style.cursor = 'pointer';
         clip.g.style.pointerEvents = 'auto';
-        measureHitBox(clip);
-        // 拨帧量"所有帧的并集"必须在 `popWrap()` 之前：它每拨一帧都会重建 `<g>` 的子节点，
-        // 会把动效壳与已经铺好的热区一起清掉。量完结果缓存在 `__frameBoxes` 上，后面重铺不再重量。
-        measureFrameBoxes(clip);
-        popWrap(clip);
-        addHitArea(clip, true);
+        popWrap(clip, true);
         const shell = clip.g.querySelector(':scope > g.uc-pop');
         if (shell) wirePopPress(shell);
         const key = VILLAGE_MC_ACTIONS[name];
@@ -2778,7 +2281,7 @@
     }
     // 祭坛牌子搬进 mc1 的 uc-pop 壳，和神迹/幻兽一样随本体一起缩放、点按。
     try { bridgeAltarSign(); } catch (e) {}
-    // ⚠ 关键：上面每一步 `measureFrameBoxes()` / `popWrap()` / 悬停切帧都会重建立绘子树，
+    // ⚠ 关键：上面每一步 `测量热区` / `popWrap()` / 悬停切帧都会重建立绘子树，
     try { paintBuildingNumbers(); paintBuildTimers(); } catch (e) {}
 
     try { syncRepair(); } catch (e) {}
@@ -2804,7 +2307,6 @@
       // 量包围盒（缓存到 `__hitBox`；用常态帧，免得悬停时热区忽大忽小）
       measureHitBox,
       // 按包围盒铺一块透明点击区；`animate` = 按所有帧的并集铺（多帧状态精灵用）。
-      // ⚠ 铺完会把这颗元件登记进"点击路由"（见 ui-main.js 里那段注释）：热区只是尺子，
       addHitArea,
 
       registerHit,
@@ -2812,8 +2314,6 @@
       unregisterHit,
 
       routerOf,
-      // 把一个多帧元件每一帧的包围盒量出来（结果缓存在 `__frameBoxes`）
-      measureFrameBoxes,
 
       popWrap,
 

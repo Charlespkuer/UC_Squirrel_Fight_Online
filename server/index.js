@@ -24,6 +24,7 @@ const api = {
   social: require('./api/social'),
   apprentice: require('./api/apprentice'),
   ladder: require('./api/ladder'),
+  landlord: require('./game/landlord'),
   campaign: require('./api/campaign'),
   forum: require('./api/forum'),
   // 家族系统封存中；解封时恢复：family: require('./api/family'),
@@ -128,6 +129,8 @@ const ROUTES = [
   ['POST', '/api/forum/admin/prune', api.forum.prune, { auth: true, body: true }],
 
 
+  ['GET', '/api/landlord', api.landlord.current, { auth: true }],
+  ['POST', '/api/landlord', api.landlord.action, { auth: true, body: true }],
   ['GET', '/api/campaign/bosses', api.campaign.bosses, { auth: true }],
   ['POST', '/api/campaign/queue', api.campaign.joinQueue, { auth: true, body: true }],
   ['POST', '/api/campaign/random', api.campaign.randomMatch, { auth: true, body: true }],
@@ -827,6 +830,7 @@ function start(port) {
   maintenance.startScheduler();
   const holiday = require('./game/holiday');
   holiday.startScheduler();
+  api.landlord.startScheduler();
   memory.startScheduler();
   enforcement.startScheduler();
   // 征战结算不再只能靠玩家轮询触发（否则那个 GET 要替整房跑 4 场模拟 + 逐人结算）。
@@ -856,6 +860,7 @@ function start(port) {
     memory.stopScheduler();
     backup.stopScheduler();
     enforcement.stopScheduler();
+    api.landlord.stopScheduler();
     try { require('./game/campaign').stopScheduler(); } catch (_) {}
   });
   const p = port == null ? config.port : port;

@@ -7,6 +7,8 @@
 const fs = require('fs');
 const path = require('path');
 const root = path.resolve(__dirname, '..');
+const exists = file => fs.existsSync(path.join(root, file));
+const entry = exists('scripts/index-online.html') ? 'scripts/index-online.html' : 'scripts/index.html';
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 const json = (file) => JSON.parse(read(file));
 const help = [
@@ -15,7 +17,7 @@ const help = [
   'node tools/ssfight-index.cjs --id 4730                元件 id 或宿主 id',
   'node tools/ssfight-index.cjs --page challenge --name info',
   'node tools/ssfight-index.cjs --code routerOf,fitText   当前声明位置；未找到声明时查引用',
-  '--code 范围：js/ssfight/**/*.js 与 js/classic-ui.js、classic-extras.js、classic-fusion.js。',
+  '--code 查经典界面与 js/ssfight。at 指向维护源码，runtime 指向构建后的加载位置。',
   '可组合 name/id/code；--page 只筛素材包，--limit 默认 40。',
 ];
 
@@ -46,17 +48,37 @@ function sourceFiles(dir) {
       : entry.name.endsWith('.js') ? [dir + '/' + entry.name] : []);
 }
 
+const classicFiles = ['js/classic-ui.js', 'js/classic-extras.js', 'js/classic-fusion.js'];
+
+function codeFiles() {
+  const bundles = new Set(json('src-game/build.json').bundles);
+  return sourceFiles('js/ssfight').concat(classicFiles.filter(exists)).flatMap(runtime => {
+    const output = read(runtime);
+    const name = runtime.slice('js/'.length, -'.js'.length);
+    if (!bundles.has(name)) return [{ file: runtime, lines: output.split('\n') }];
+    const parts = ['src-game/common/', 'src-game/'].map(dir => dir + name)
+      .filter(exists).flatMap(sourceFiles);
+    return parts.sort((a, b) => path.basename(a).localeCompare(path.basename(b))).map(file => {
+      const source = read(file).trimEnd();
+      // 源文件刚改、尚未重建时，仍能定位源码，但不能把行号指到旧产物。
+      const start = output.indexOf('\n' + source + '\n');
+      const line = start < 0 ? null : output.slice(0, start + 1).split('\n').length;
+      return { file, lines: source.split('\n'), runtime, line };
+    });
+  });
+}
+
 function loadedScripts() {
-  const html = read('scripts/index-online.html');
+  const html = read(entry);
   return [...html.matchAll(/<script\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi)]
-    .filter((match) => match[2].startsWith('js/ssfight/'))
+    .filter((match) => match[2].startsWith('js/ssfight/') || classicFiles.includes(match[2]))
     .map((match) => {
       const file = match[2];
       const source = read(file);
       return {
         file,
         entryLine: html.slice(0, match.index).split('\n').length,
-        exports: [...new Set([...source.matchAll(/\bwindow\.(Sf\w+)\s*=/g)].map((m) => m[1]))],
+        exports: [...new Set([...source.matchAll(/\bwindow\.(Sf\w+|Classic\w+|UI)\s*=(?!=)/g)].map((m) => m[1]))],
       };
     });
 }
@@ -64,11 +86,11 @@ function loadedScripts() {
 function codeSearch(query, files) {
   const declarations = [], references = [];
   const needle = query.toLowerCase();
-  for (const file of files) {
-    const lines = read(file).split('\n');
+  for (const { file, lines, runtime, line: first } of files) {
     lines.forEach((line, index) => {
       if (!line.toLowerCase().includes(needle)) return;
       const item = { at: file + ':' + (index + 1), source: line.trim().slice(0, 240) };
+      if (runtime) item.runtime = first ? runtime + ':' + (first + index) : runtime + '（待重新构建）';
       references.push(item);
       const declaration = line.match(/^\s*(?:async\s+)?function\s+([\w$]+)\s*\(/)
         || line.match(/^\s*(?:const|let|var)\s+([\w$]+)\s*=/)
@@ -94,7 +116,7 @@ function run(options) {
   const filteredFields = texts.fields.filter((field) => bundles.some(([key]) => key === field.bundle));
   const output = {};
   if (!options.names.length && !options.ids.length && !options.code.length) {
-    output.entry = 'scripts/index-online.html';
+    output.entry = entry;
     output.classicScripts = loadedScripts();
     output.indexBundles = bundles.map(([key, value]) => ({ key, file: value.bundle, names: Object.keys(value.names).length }));
     output.usage = help;
@@ -116,16 +138,13 @@ function run(options) {
     return queryResult(query, matched, fields);
   });
   if (options.code.length) {
-    const files = sourceFiles('js/ssfight').concat(
-      ['js/classic-ui.js', 'js/classic-extras.js', 'js/classic-fusion.js']
-        .filter((file) => fs.existsSync(path.join(root, file)))
-    );
+    const files = codeFiles();
     output.code = options.code.map((query) => {
       const result = codeSearch(query, files);
       return { query: result.query, kind: result.kind, ...take(result.matches, options.limit) };
     });
   }
-  output.scope = '代码范围：js/ssfight/**/*.js 与 classic-ui/extras/fusion 三个经典模块；素材未命中不证明原版没有该元件，byName 仍受当前宿主和帧限制。';
+  output.scope = '代码覆盖 js/ssfight 与 classic-ui、classic-extras、classic-fusion。at 指向维护源码，runtime 标明对应的构建产物。素材索引未命中不代表原版没有该元件，byName 受宿主和帧限制。';
   return output;
 }
 

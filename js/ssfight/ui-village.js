@@ -229,11 +229,6 @@
   // 让元件停在某一帧（不自己播）。这些按钮是"状态精灵"，只能停帧不能 play。
   const stopAt = (clip, n) => SfRender.stopAt(clip, n);
 
-  function refreshShell(clip) {
-    SfUiMain.toolkit.refreshShell(clip, true);
-  }
-
-
   function wireClickable(clip, onFire, opts) {
     if (!T() || !clip || !clip.g) return;
     const hoverFrame = (opts && opts.hover != null) ? Number(opts.hover) : 2;
@@ -318,16 +313,12 @@
     if (t && b) {
       const info = State.buildingUpInfo(b.level);
       t.setText(clipOf(view, 'text2'),
-        '1.参加竞技场时有' + info.expRate + '%几率获得双倍经验奖励\n'
-        + '2.参加竞技场时有' + info.propRate + '%几率获得双倍碎片奖励\n'
-        + '3.挑战关卡时有' + info.goldRate + '%几率获得双倍金松果奖励');
+        '每日随机一项，结算时有' + info.hatchRate + '%几率翻倍\n'
+        + '竞技场经验、碎片或召唤证竞技场孵化点\n'
+        + '关卡金松果');
     }
-    // text3：当日状态（原版 `showTempleBuff` :9858；没有 buff 就清空）。
-    // ⚠ 必须连同 `buffDate` 一起判：buffId 是跨天保留的存档字段，
     const claimed = b ? State.buildingBuffClaimed('altar') : false;
-    const buffText = !claimed ? '' : b.buffId === 1 ? '本日特殊状态：竞技场经验双倍奖励！'
-      : b.buffId === 2 ? '本日特殊状态：竞技场碎片双倍奖励！'
-        : b.buffId === 3 ? '本日特殊状态：关卡金松果双倍！' : '';
+    const buffText = claimed ? '今日：' + State.altarBuffLabel(b.buffId) + '有几率翻倍' : '';
     setTextByName(view, 'text3', buffText);
     // 服务端才是权威：领取失败 / 已领过 / 响应丢失时也要按最新存档重画，
     // 否则按钮会停在“未领取”，玩家反复点只看到“今天已经领过了”，像卡在页面里。
@@ -428,7 +419,7 @@
       t.setText(clipOf(view, 'text22'), atMax ? '' : '小时');
       // text3 是 3957 f5 的字段（3845，约 207×35，12 号字）：短行 + 显式换行，
       const desc = atMax ? '已达最高等级'
-        : key === 'altar' ? ('三项双倍几率 ' + info.expRate + '%→' + next.expRate + '%')
+        : key === 'altar' ? ('四项双倍几率 ' + info.expRate + '%→' + next.expRate + '%')
           : key === 'miracle' ? '随机属性点 +1'
             : ('升级后领导力 ' + leadNow + '→' + leadNext + '\n存储格 ' + capNow + '→' + (capNow + 1) + '　孵化点 +200');
       t.setText(clipOf(view, 'text3'), desc);
@@ -513,7 +504,7 @@
       const key = String(evolveDraft[i] || '');
       const pet = byKey.get(key);
       if (!pet || seen.has(key)) continue;
-      // 目标可以在出战队伍里（进化后由 State 把新幻兽补回队伍）；材料不能出战。
+      // 出战幻兽能作目标，不能作材料。进化后是否下阵由 State 判定。
       if (i > 0 && (team.has(key) || (out[0] && pet.grade !== byKey.get(out[0]).grade))) continue;
       out[i] = key;
       seen.add(key);
@@ -930,8 +921,6 @@
     const target = byKey.get(slots[0]);
     if (index > 0 && !target) { toast('请先选择第 1 格的目标幻兽'); return; }
     const used = new Set(slots.filter((k, i) => i !== index && k));
-    // 第 1 格是目标：出战中的幻兽也可以当目标（进化后会留在队伍里）；
-    // 后两格是材料，出战幻兽不能当材料。
     let choices = index === 0 ? list.slice() : list.filter((p) => !team.has(p.key));
     if (index > 0) {
       choices = choices.filter((p) => p.key !== target.key && !used.has(p.key) && p.grade === target.grade);
@@ -986,7 +975,7 @@
       if (!current[0] || !current[1] || !current[2]) { toast('请先选满3只同星级幻兽'); return; }
       // 联机版：进化产物由服务端掷（async 动作）。
       const r = await StateCall('evolvePet', current[0], current.slice(1));
-      toast(r.ok ? ('进化成功：' + r.pet.name + '（' + r.pet.grade + '★）') : r.msg);
+      toast(r.msg || (r.ok ? '进化成功：' + r.pet.name + '（' + r.pet.grade + '★）' : '进化失败'));
       if (r.ok) {
         evolveDraft = ['', '', ''];
         selectedPetKey = r.pet.key;
